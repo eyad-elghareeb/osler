@@ -154,6 +154,12 @@ pub struct Calc {
     /// which wraps it over two lines (an initially-decimal or
     /// approximate result stays on one line and scrolls).
     sd_wrap: bool,
+    /// S⇔D converted a Fix/Sci/sci-magnitude rectangular result
+    /// to polar: the device keeps the real part on the middle
+    /// line and shows `+∠θi` below it (black-box device face,
+    /// e.g. Fix2 `3.00` / `∠53.13i`), unlike S⇔D after a
+    /// ▶r∠θ conversion, which wraps `r` / `∠θ`.
+    sd_polar_re: bool,
     /// FACT on an empty expression: blank display, no cursor.
     fact_blank: bool,
     const_conv_first: Option<i32>,
@@ -182,6 +188,13 @@ pub struct Calc {
     superscript_entered: bool,
     /// Explicit engineering exponent while ENG form shows.
     eng: Option<i32>,
+    /// LineIO result line shows Ans while typing over a result;
+    /// AC, mode entry and selecting LineIO reset it to 0 even
+    /// though Ans itself survives (black-box round 8 lane C).
+    ans_bottom: bool,
+    /// SOLVE result `=` re-prompt: no Disp indicator, unlike a
+    /// first Solve-for-X prompt showing stored X (black-box).
+    solve_reprompt: bool,
     ans: Cx,
     pre_ans: Cx,
     vars: [Cx; 9], // A B C D E F M X Y
@@ -335,10 +348,10 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: None, before_fraction_den: false,
-            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, ans_rat: None, pre_ans_rat: None, ans_exact: None, pre_ans_exact: None, var_exact: [None, None, None, None, None, None, None, None, None], result_exact_value: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, ans_rat: None, pre_ans_rat: None, ans_exact: None, pre_ans_exact: None, var_exact: [None, None, None, None, None, None, None, None, None], result_exact_value: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, sd_polar_re: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true, line_output: false, superscript_entered: false,
-            eng: None, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
+            eng: None, ans_bottom: false, solve_reprompt: false, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
             stat_kind: StatType::OneVar, stat_cells: Vec::new(), stat_cursor: (0, 0),
             stat_scroll: 0, stat_input: String::new(), stat_return_editor: false, stat_freq: false, stat_fresh_type: false, pending_stat_type: None, dist_return: 0, verify_placeholder: true,
@@ -476,6 +489,7 @@ impl Calc {
         self.fact_text = None;
         self.pol_text = None;
         self.sd_wrap = false;
+        self.sd_polar_re = false;
         self.fact_blank = false;
         self.decimal_only = false;
         self.result_grid_exact = None;
@@ -725,12 +739,29 @@ impl Calc {
                 Some(d) => d.format_display(self.fix, self.sci, self.norm2, None),
                 None => format_value(v.abs(), self.fix, self.sci, self.norm2, None),
             };
-            let theta = if v.abs() < 1e-12 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
+            let theta = if v.abs() == 0.0 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
             let theta = if theta == 0.0 { 0.0 } else { theta };
-            return format!("{}\u{2220}{}", r_text,
-                format_value(theta, self.fix, self.sci, self.norm2, None));
+            // Fix0 polar components keep the decimal point
+            // (`5.∠53.`, black-box), like rectangular Fix0.
+            let dot = |t: String| {
+                if self.fix == Some(0) && !t.contains('.') && !t.contains('\u{d7}') {
+                    format!("{t}.")
+                } else {
+                    t
+                }
+            };
+            // A zero angle displays as the bare modulus
+            // (`4`, not `4∠0`, black-box).
+            if theta == 0.0 {
+                return dot(r_text);
+            }
+            return format!("{}\u{2220}{}", dot(r_text),
+                dot(format_value(theta, self.fix, self.sci, self.norm2, None)));
         }
-        if v.im.abs() < 1e-12 {
+        // A component drops only when exactly zero: the device
+        // shows `1+1×10^-13i` and `1×10^-20+2×10^-20i`
+        // (black-box); dust is snapped in the evaluator.
+        if v.im == 0.0 {
             return match v.decimal() {
                 Some(d) if !self.math_io || self.line_output => {
                     d.format_display_sig(self.fix, self.sci, self.norm2, self.eng, 10)
@@ -756,7 +787,7 @@ impl Calc {
         } else {
             dot(fmt(v.im.abs(), v.dec_im.map(|d| d.abs())))
         };
-        if v.re.abs() < 1e-12 {
+        if v.re == 0.0 {
             return if v.im < 0.0 { format!("-{}i", im) } else { format!("{}i", im) };
         }
         format!("{}{}{}i", re, if v.im < 0.0 { "-" } else { "+" }, im)
@@ -1346,7 +1377,7 @@ impl Calc {
     const MOVE_TOKENS: &[&str] = &[
         "sinh⁻¹(", "cosh⁻¹(", "tanh⁻¹(", "sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "asinh(", "acosh(", "atanh(",
         "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log_[",
-        "log(", "ln(", "Abs(", "det(", "Trn(", "Angle(", "GCD(", "LCM(", "Pol(",
+        "log(", "ln(", "Abs(", "det(", "Trn(", "Ref(", "Rref(", "Angle(", "GCD(", "LCM(", "Pol(",
         "Rec(", "RanInt#(", "Intg(", "Int(", "Rnd(", "Not(", "Neg(",
         "arg(", "Conjg(", "P(", "Q(", "R(", "▶r∠θ", "▶a+bi", "d/dx(", "√(", "∛(", "∫(", "Σ(", "∏(",
         "\u{E051}10^", "×10^", "^(1/", "√[", "10^", "e^", "MatAns", "VctAns", "MatA",
@@ -1616,11 +1647,17 @@ impl Calc {
             let root = matches!(text, "√(" | "∛(");
             let function = text.ends_with('(')
                 && text.chars().next().is_some_and(|c| c.is_alphabetic());
-            if (in_frac_slot && (root || function || text == "("))
+            if (in_frac_slot && (root || function || text == "(" || text == "log_["))
                 || (slot_start && text == "^")
             {
                 self.pending_stmts.clear();
-                let inserted = if root || function || text == "(" {
+                let inserted = if text == "log_[" {
+                    // Log-base template in a fraction slot is
+                    // closed up front (`log_[]()/`), or the
+                    // outer slash is captured as a fraction in
+                    // the base (black-box `(log_2(3))/4`).
+                    format!("{text}]()")
+                } else if root || function || text == "(" {
                     format!("{text})")
                 } else {
                     text.to_string()
@@ -1755,6 +1792,7 @@ impl Calc {
             self.cursor = self.expr.len();
             self.exited.clear();
             self.clear_result();
+            self.ans_bottom = true;
             if wraps { return; } // prefix already includes the function
         } else if self.overwrite && !self.math_io {
             // INS overwrite (LineIO): the typed key replaces the
@@ -2391,6 +2429,7 @@ impl Calc {
             // ◀ after a result enters editing at the end; the
             // next ◀ is the first step left.
             self.clear_result();
+            self.ans_bottom = true;
             self.hist_pos = None;
             self.exited.clear();
             self.cursor = self.expr.len();
@@ -2490,6 +2529,7 @@ impl Calc {
             // ▶ after a result enters editing at the start; the
             // next ▶ is the first step right.
             self.clear_result();
+            self.ans_bottom = true;
             self.hist_pos = None;
             self.exited.clear();
             self.cursor = 0;
@@ -2653,6 +2693,29 @@ impl Calc {
                             self.exited.push(den);
                         }
                         return;
+                    }
+                    // A function argument filling a fraction
+                    // numerator: ▶ drops to the outer
+                    // denominator (`sin(1)/` ▶, black-box),
+                    // unlike a radicand, which ▶ leaves inside
+                    // the numerator (`√(2)3/`).
+                    SlotKind::Arg if self.cursor == slot.end
+                        && template_slots(&self.expr).into_iter().any(|n| {
+                            n.kind == SlotKind::FracNum
+                                && n.start <= slot.outer_start
+                                && slot.outer_end <= n.end
+                        }) =>
+                    {
+                        if let Some(num) = template_slots(&self.expr).into_iter().find(|n| {
+                            n.kind == SlotKind::FracNum
+                                && n.start <= slot.outer_start
+                                && slot.outer_end <= n.end
+                        }) {
+                            if let Some(den) = self.slot_pair(&num, SlotKind::FracDen) {
+                                self.cursor = den.start;
+                                return;
+                            }
+                        }
                     }
                     SlotKind::FracNum if self.cursor == slot.end => {
                         if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
@@ -3083,6 +3146,20 @@ impl Calc {
                         return;
                     }
                     SlotKind::Exponent => {
+                        // An exponent filling a fraction
+                        // numerator: ▼ drops to the outer
+                        // denominator (`2^3/` ▼, black-box).
+                        if let Some(num) = self.slots_at_cursor().into_iter().find(|n| {
+                            n.kind == SlotKind::FracNum
+                                && n.start <= slot.outer_start
+                                && slot.outer_end <= n.end
+                        }) {
+                            if let Some(den) = self.slot_pair(&num, SlotKind::FracDen) {
+                                self.cursor = den.start;
+                                self.exited.clear();
+                                return;
+                            }
+                        }
                         if self.cursor == slot.end && !self.exited.contains(&slot) {
                             self.exited.push(slot);
                         } else {
@@ -3094,6 +3171,24 @@ impl Calc {
                         return;
                     }
                     SlotKind::Arg | SlotKind::RootBody => {
+                        // A function argument filling a fraction
+                        // numerator: ▼ drops straight to the
+                        // outer denominator (`sin(1)/` ▼, then a
+                        // digit fills the denominator), it does
+                        // not exit past the fraction.
+                        if slot.kind == SlotKind::Arg {
+                            if let Some(num) = self.slots_at_cursor().into_iter().find(|s| {
+                                s.kind == SlotKind::FracNum
+                                    && s.start <= slot.outer_start
+                                    && slot.outer_end <= s.end
+                            }) {
+                                if let Some(den) = self.slot_pair(&num, SlotKind::FracDen) {
+                                    self.cursor = den.start;
+                                    self.exited.clear();
+                                    return;
+                                }
+                            }
+                        }
                         self.cursor = slot.end;
                         self.exit_delimited_box(&slot);
                         self.exited.clear();
@@ -3372,6 +3467,7 @@ impl Calc {
                     self.pol_text = self.divr_text(&text);
                 }
                 self.sd_wrap = false;
+                self.sd_polar_re = false;
                 // SHIFT+= in CMPLX still answers the exact form
                 // when both components are fractions (1/2+1/2i,
                 // 3/5+4/5i measured); a surd or single-fraction
@@ -3726,6 +3822,7 @@ impl Calc {
                     // root now the stored X shown on the prompt
                     // (recorded continue-solving flow).
                     96 => {
+                        self.solve_reprompt = true;
                         self.pending_solve = Some(expr);
                         self.prompt_cursor = 0;
                         self.screen = Screen::Prompt {
@@ -4214,6 +4311,7 @@ impl Calc {
         if alpha && matches!(code, 70 | 37 | 53 | 69 | 85 | 19) { return; }
         match code {
             66 => { // AC: also returns INS overwrite to insert
+                self.ans_bottom = false;
                 self.verify_placeholder = true;
                 self.expr.clear(); self.cursor = 0; self.overwrite = false;
                 self.exited.clear(); self.hist_pos = None; self.clear_result();
@@ -4322,9 +4420,13 @@ impl Calc {
                             || self.result_display()
                                 .map_or(false, |t| t.contains("×10^")))
                         && self.result_polar != Some(true)
-                        && matches!(self.result, Some(Value::Scalar(c)) if c.im.abs() > 1e-12)
+                        && matches!(self.result, Some(Value::Scalar(c)) if c.im != 0.0)
                     {
                         self.result_polar = Some(true);
+                        // The S⇔D polar conversion lands in the
+                        // two-line form (r / ∠θ, black-box).
+                        self.sd_wrap = true;
+                        self.sd_polar_re = true;
                         return;
                     }
                     if self.result_exact.is_none() && self.result_rat.is_none() {
@@ -4383,10 +4485,19 @@ impl Calc {
                 }
             }
             6 => { // CALC / SOLVE
-                if self.mode == Mode::Verify && !alpha {
+                self.solve_reprompt = false;
+                if alpha && matches!(self.mode, Mode::Comp | Mode::Cmplx | Mode::Verify) {
+                    // ALPHA+CALC is the = key in COMP/CMPLX/VERIFY;
+                    // inert in STAT/MATRIX/VECTOR/BASE-N (black-box).
                     self.insert("=");
-                } else if matches!(self.mode, Mode::Cmplx | Mode::BaseN) && shift {
-                    // SOLVE is not available in CMPLX/BASE-N (black-box).
+                } else if !matches!(self.mode, Mode::Comp | Mode::Cmplx) {
+                    // CALC prompts only in COMP/CMPLX and SOLVE only
+                    // in COMP: in STAT/MATRIX/VECTOR/BASE-N/VERIFY
+                    // the key is inert and typing continues in the
+                    // expression (black-box round 8 lane C; hex
+                    // letters are not CALC variables either).
+                } else if self.mode == Mode::Cmplx && shift {
+                    // SOLVE is not available in CMPLX (black-box).
                 } else if shift {
                     if self.expr.is_empty() && self.result.is_none() {
                         // SOLVE on a blank entry is inert (black-box).
@@ -4412,16 +4523,10 @@ impl Calc {
                         self.solve_queue.clear();
                         self.screen = Screen::Prompt { label: "X=".into(), input: String::new(), kind: PromptKind::SolveGuess };
                     }
-                } else if alpha {
-                    self.insert("=");
                 } else {
                     // CALC: prompt for each variable in the expression
                     // (in order of first appearance), then evaluate.
-                    // In BASE-N, A-F are hex digits, not variables:
-                    // CALC on `F` evaluates instead of prompting.
-                    let vars: Vec<char> = calc_variables(&self.expr).into_iter()
-                        .filter(|v| self.mode != Mode::BaseN || !"ABCDEF".contains(*v))
-                        .collect();
+                    let vars: Vec<char> = calc_variables(&self.expr);
                     if vars.is_empty() {
                         self.equals(false);
                     } else {
@@ -4931,6 +5036,7 @@ impl Calc {
         self.verify_placeholder = true;
         self.expr.clear(); self.cursor = 0; self.overwrite = false;
         self.exited.clear(); self.hist_pos = None; self.clear_result();
+        self.ans_bottom = false;
         self.screen = Screen::Expr;
         match mode {
             Mode::Stat => { self.stat_fresh_type = true; self.open_stat_type_menu() }
@@ -5069,13 +5175,32 @@ impl Calc {
             self.insert(CONVERSIONS[idx].0);
         }
     }
-    fn menu_press(&mut self, kind: MenuKind, count: usize, code: u32) {
+    fn menu_press(&mut self, kind: MenuKind, count: usize, mut code: u32) {
         // SHIFT/ALPHA inside a menu arm and eat the next key;
-        // the menu stays (black-box MODE S:1, S:MODE S:1).
+        // the menu stays (black-box MODE S:1, S:MODE S:1),
+        // except pressing the menu's own SHIFT+digit again,
+        // which cancels it like AC (black-box round 8 lane C:
+        // SHIFT+4 in the MATRIX menu, SHIFT+1 in STAT, ...).
         if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
         if code == 23 { self.alpha = !self.alpha; self.shift = false; return; }
         if self.shift || self.alpha {
-            self.shift = false; self.alpha = false; return;
+            let opener = match kind {
+                MenuKind::StatMenu | MenuKind::StatMenuEditor => Some(0),
+                MenuKind::CmplxMenu => Some(16),
+                MenuKind::BaseWhich | MenuKind::BaseOp => Some(32),
+                MenuKind::MatrixMenu | MenuKind::MatrixMenu2
+                | MenuKind::MatrixMenuEditor => Some(1),
+                MenuKind::VectorMenu | MenuKind::VectorMenuEditor => Some(17),
+                MenuKind::VerifyOp => Some(33),
+                MenuKind::Const => Some(2),
+                MenuKind::Conv => Some(18),
+                MenuKind::Clr => Some(34),
+                _ => None,
+            };
+            let cancel = self.shift && opener == Some(code);
+            self.shift = false; self.alpha = false;
+            if !cancel { return; }
+            code = 66;
         }
         if code == 66 {
             self.const_conv_first = None;
@@ -5187,12 +5312,15 @@ impl Calc {
                 _ => {}
             }
         }
-        // MATRIX menu ▼ scrolls to a single-line Dim/Data face
-        // (black-box); ▲ returns to the full menu. Only 1/2
-        // select there.
+        // MATRIX menu ▼ scrolls to the two items below the fold,
+        // renumbered on a single line, 1:Ref 2:Rref, the rest of
+        // the menu blank below it (black-box round 8 lane C:
+        // ▼ again stays, ▲ returns to the full menu, 1/2 insert
+        // Ref(/Rref(, other digits are eaten).
         if kind == MenuKind::MatrixMenu && code == 54 {
-            self.screen = Screen::Menu { title: "1:Dim   2:Data".into(),
-                items: vec![], kind: MenuKind::MatrixMenu2 };
+            self.screen = Screen::Menu { title: "MATRIX".into(),
+                items: vec!["1:Ref".into(), "2:Rref".into()],
+                kind: MenuKind::MatrixMenu2 };
             return;
         }
         if kind == MenuKind::MatrixMenu2 && code == 39 { self.open_matrix_menu(); return; }
@@ -5297,7 +5425,15 @@ impl Calc {
                 // indicator, with decimal results except
                 // fraction-template results, which stay exact.
                 1 => self.screen = Screen::Menu { title: "Result Format?".into(), items: vec!["1:MathO".into(), "2:LineO".into()], kind: MenuKind::SetupDisplay },
-                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.line_output = true; self.exited.clear(); }
+                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.line_output = true; self.exited.clear();
+                    // Selecting LineIO clears the entry/result and
+                    // the bottom line reads 0 (black-box), unlike
+                    // switching back to MathIO, which keeps them.
+                    if matches!(self.mode, Mode::Comp | Mode::Cmplx) {
+                        self.expr.clear(); self.cursor = 0;
+                        self.clear_result(); self.hist_pos = None;
+                        self.ans_bottom = false;
+                    } }
                 3 => self.angle = Angle::Deg,
                 4 => self.angle = Angle::Rad,
                 5 => self.angle = Angle::Gra,
@@ -5550,7 +5686,12 @@ impl Calc {
             // SHIFT+4 MATRIX menu. A digit the menu does not offer
             // leaves the menu open (as the STAT type menu does),
             // rather than dropping to a blank expression.
-            MenuKind::MatrixMenu | MenuKind::MatrixMenu2 | MenuKind::MatrixMenuEditor => match digit {
+            MenuKind::MatrixMenu2 => match digit {
+                1 => self.insert("Ref("),
+                2 => self.insert("Rref("),
+                _ => self.open_matrix_menu(),
+            },
+            MenuKind::MatrixMenu | MenuKind::MatrixMenuEditor => match digit {
                 1 => self.open_matrix_which(MenuKind::MatrixDimWhich),
                 2 => self.open_matrix_which(MenuKind::MatrixDataWhich),
                 3 => self.insert("MatA"),
@@ -6284,6 +6425,169 @@ impl Calc {
             }
         }
     }
+
+    /// TABLE f(X)=/g(X)= template editing (black-box round 8):
+    /// the prompt is a template editor like COMP, not flat text.
+    /// The fraction key opens a numerator box (`/` with the
+    /// cursor before it), ▼/▶ drop to the denominator, ▲ rises
+    /// back to the numerator end, ▶ leaves a log base for its
+    /// argument and steps through calculus slots. The input
+    /// string keeps the COMP spelling (`1/2`, `log_[2](X`,
+    /// `∫(X,0,1`, `Abs(X`) so rendering and evaluation share
+    /// the COMP paths.
+    fn table_template_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) -> bool {
+        if !matches!(kind, PromptKind::TableFunc(_)) || self.shift || self.alpha {
+            return false;
+        }
+        let cur = self.prompt_cursor.min(input.len());
+        // Fraction key.
+        if code == 5 {
+            let prev = input[..cur].chars().last();
+            if prev == Some('^') {
+                // Exponent fraction is group-scoped, as in COMP
+                // (`2^{1/2}`, `10^{1/2}`).
+                input.insert_str(cur, &format!("{GROUP_OPEN}/{GROUP_CLOSE}"));
+                self.prompt_cursor = cur + GROUP_OPEN.len_utf8();
+            } else if prev.is_some_and(|c| c.is_alphanumeric() || matches!(c, ')' | '²' | '³' | '!' | 'π' | '°')) {
+                input.insert(cur, '/');
+                self.prompt_cursor = cur + 1;
+            } else if input[..cur].matches('(').count() > input[..cur].matches(')').count()
+            {
+                // Fraction inside a template argument / radicand
+                // / log base is group-scoped (`sin({X/2})`,
+                // `√({1/2})`, `log_[{1/2}]`), so ▼ stays inside
+                // the template instead of closing it.
+                input.insert_str(cur, &format!("{GROUP_OPEN}/{GROUP_CLOSE}"));
+                self.prompt_cursor = cur + GROUP_OPEN.len_utf8();
+            } else {
+                input.insert(cur, '/');
+                self.prompt_cursor = cur;
+            }
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        if code == 54 || code == 39 {
+            // Log base: ▼ enters the argument, as in COMP.
+            if code == 54 && Self::table_log_base_open(&input, cur) {
+                input.insert_str(cur, "](");
+                self.prompt_cursor = cur + 2;
+                self.screen = Screen::Prompt { label, input, kind };
+                return true;
+            }
+            if code == 54 {
+                // Numerator -> denominator: the next slash with
+                // no operator between cursor and it. Close any
+                // unclosed template in the numerator first
+                // (`sin(1/` ▼ is `sin(1)/` in the denominator).
+                if let Some(slash) = input[cur..].find('/').map(|i| cur + i) {
+                    let between = &input[cur..slash];
+                    if !between.contains(['+', '-', '×', '÷', ',', '=']) {
+                        let opens = input[..slash].matches('(').count();
+                        let closes = input[..slash].matches(')').count();
+                        // A group-scoped slash is inside its
+                        // template: ▼ only moves to its
+                        // denominator, closing nothing.
+                        if input[..slash].contains(GROUP_OPEN)
+                            && !input[..slash].contains(GROUP_CLOSE)
+                        {
+                            self.prompt_cursor = slash + 1;
+                            self.screen = Screen::Prompt { label, input, kind };
+                            return true;
+                        }
+                        let mut at = slash;
+                        for _ in closes..opens {
+                            // Only close templates opened in this
+                            // numerator: a slash inside a radicand
+                            // (`√(1/2`) is the inner fraction's.
+                            if input[..slash].rfind('(').is_some_and(|o| {
+                                input[o..slash].contains("√(") || input[o..slash].contains("∛(")
+                            }) && opens - closes == 1 {
+                                break;
+                            }
+                            input.insert(at, ')');
+                            at += 1;
+                        }
+                        self.prompt_cursor = at + 1;
+                        self.screen = Screen::Prompt { label, input, kind };
+                        return true;
+                    }
+                }
+                // ▼ in a denominator / elsewhere stays put.
+                self.screen = Screen::Prompt { label, input, kind };
+                return true;
+            }
+            // ▲: denominator -> numerator end.
+            if let Some(slash) = input[..cur].rfind('/') {
+                let between = &input[slash + 1..cur];
+                if !between.contains(['+', '-', '×', '÷', ',', '=']) {
+                    self.prompt_cursor = slash;
+                    self.screen = Screen::Prompt { label, input, kind };
+                    return true;
+                }
+            }
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        false
+    }
+
+    /// Cursor is in an unclosed log-base box (`log_[2`).
+    fn table_log_base_open(input: &str, cur: usize) -> bool {
+        match input[..cur].rfind("log_[") {
+            Some(at) => !input[at..cur].contains("](") && !input[cur..].starts_with("]("),
+            None => false,
+        }
+    }
+
+    /// ▶ in the TABLE function prompt, template-aware: returns
+    /// true when it handled the key (log base, calculus slot,
+    /// fraction numerator, unclosed template at the end).
+    fn table_right(&mut self, label: String, mut input: String, kind: PromptKind) -> bool {
+        let cur = self.prompt_cursor.min(input.len());
+        if Self::table_log_base_open(&input, cur) {
+            input.insert_str(cur, "](");
+            self.prompt_cursor = cur + 2;
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        // Calculus slots: ▶ at a slot end inserts the separator
+        // (or the closing paren after the last slot).
+        for (tok, slots) in [("∫(", 3usize), ("Σ(", 3), ("∏(", 3), ("d/dx(", 2)] {
+            if let Some(at) = input[..cur].rfind(tok) {
+                let rest = &input[at + tok.len()..cur];
+                if !rest.contains(')') && cur >= input.len() {
+                    let commas = rest.matches(',').count();
+                    if commas + 1 < slots {
+                        input.insert(cur, ',');
+                    } else {
+                        input.insert(cur, ')');
+                    }
+                    self.prompt_cursor = cur + 1;
+                    self.screen = Screen::Prompt { label, input, kind };
+                    return true;
+                }
+            }
+        }
+        // Fraction numerator end: ▶ drops to the denominator.
+        if input[cur..].starts_with('/') {
+            self.prompt_cursor = cur + 1;
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        // ▶ at the end of an unclosed template stays (it leaves
+        // the box); the recorded wrap-to-start is for a plain
+        // finished function.
+        if cur >= input.len()
+            && (input.matches('(').count() > input.matches(')').count()
+                || ((input.contains('/') || input.contains('^'))
+                    && !input.ends_with(['/', '^'])))
+        {
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        false
+    }
+
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
         if code == 66 && self.shift && matches!(kind, PromptKind::DistParam) {
             self.shift = false; self.alpha = false;
@@ -6324,9 +6628,19 @@ impl Calc {
             }
             return;
         }
+        // TABLE template keys (fraction, ▲/▼ slot moves).
+        if self.table_template_press(label.clone(), input.clone(), kind.clone(), code) {
+            return;
+        }
         // TABLE function prompt cursor: ◀ moves left a token, ▶
         // moves right and wraps from the end to the start
         // (recorded); typing inserts at the cursor.
+        if matches!(kind, PromptKind::TableFunc(_)) && code == 55
+            && self.table_right(label.clone(), input.clone(), kind.clone())
+        {
+            self.shift = false; self.alpha = false;
+            return;
+        }
         if matches!(kind, PromptKind::TableFunc(_)) && matches!(code, 38 | 55) {
             self.shift = false; self.alpha = false;
             let cur = self.prompt_cursor.min(input.len());
@@ -6414,10 +6728,24 @@ impl Calc {
             }
             return;
         }
+        // In CMPLX the ENG key is i, in a CALC prompt too
+        // (black-box round 8 lane C).
+        if code == 19 && !self.alpha && self.mode == Mode::Cmplx
+            && matches!(kind, PromptKind::CalcVar(_)
+                | PromptKind::SolveVar(_) | PromptKind::SolveGuess) {
+            self.shift = false;
+            let cur = self.prompt_cursor.min(input.len());
+            input.insert(cur, 'i');
+            self.prompt_cursor = cur + 1;
+            self.screen = Screen::Prompt { label, input, kind };
+            return;
+        }
         // ENG at a CALC/SOLVE prompt steps the stored value's
         // engineering form on the bottom line (black-box: X=0
-        // prompt ENG shows `0×10^0`).
-        if code == 19 && !self.alpha && matches!(kind,
+        // prompt ENG shows `0×10^0`), but only before anything
+        // is typed: with a typed value ENG/SHIFT+ENG are inert
+        // and the stored value stays plain (round 8 lane C).
+        if code == 19 && !self.alpha && input.is_empty() && matches!(kind,
             PromptKind::CalcVar(_) | PromptKind::SolveVar(_)
             | PromptKind::SolveGuess) {
             let var = match kind {
@@ -6490,6 +6818,12 @@ impl Calc {
             let alpha = self.alpha;
             self.shift = false; self.alpha = false;
             let text = self.prompt_key_text(code, shift, alpha);
+            // ∫ / d/dx / Σ templates do not exist in the TABLE
+            // function prompt: the keys are eaten (black-box
+            // `f(X)=∫` stays `f(X)=`, `∫X` is just `X`).
+            let text = if matches!(kind, PromptKind::TableFunc(_))
+                && (code == 22 || (shift && code == 86))
+            { "" } else { text };
             // SHIFT+digit eaten in DIST prompt (SHIFT+0 Rnd excepted)
             let text = if matches!(kind, PromptKind::DistParam) && shift
                 && matches!(code, 0|16|32|1|17|33|2|18|34) { "" } else { text };
@@ -6555,6 +6889,10 @@ impl Calc {
                 }
             }
             PromptKind::SolveVar(var) => {
+                // Prompt ENG form is display-only for the stored
+                // value; it does not carry into the result or the
+                // next prompt (black-box round 8 lane C).
+                self.eng = None;
                 // Empty = accepts the stored value shown on the
                 // prompt; a typed value replaces it.
                 if !input.is_empty() {
@@ -6570,6 +6908,7 @@ impl Calc {
                 }
             }
             PromptKind::SolveGuess => {
+                self.eng = None;
                 // Empty = the stored X shown on the prompt is the
                 // initial value (recorded stored-X solve).
                 let guess = if input.is_empty() { self.vars[7].re } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
@@ -6601,6 +6940,7 @@ impl Calc {
                 }
             }
             PromptKind::CalcVar(var) => {
+                self.eng = None;
                 // Empty = accepts the stored value shown on the prompt.
                 if !input.is_empty() {
                     let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
@@ -7507,6 +7847,30 @@ impl Calc {
                 screen[11] |= 0x80;
             }
         }
+        if !self.math_io && matches!(self.screen, Screen::Expr)
+            && matches!(self.mode, Mode::Comp | Mode::Cmplx)
+            && self.result.is_none()
+            && (self.ans_bottom || self.expr.is_empty())
+        {
+            screen[11] |= 0x80;
+        }
+        // A CALC/SOLVE prompt showing a nonzero stored value
+        // lights Disp (black-box round 8 lane C).
+        if let Screen::Prompt { kind, .. } = &self.screen {
+            let var = match kind {
+                PromptKind::CalcVar(v) | PromptKind::SolveVar(v) => Some(*v),
+                PromptKind::SolveGuess => Some('X'),
+                _ => None,
+            };
+            if let Some(idx) = var.and_then(|v| "ABCDEFMXY".find(v)) {
+                let stored = self.vars[idx];
+                if (stored.re != 0.0 || stored.im != 0.0)
+                    && !self.solve_reprompt
+                {
+                    screen[11] |= 0x80;
+                }
+            }
+        }
         if matches!(self.screen, Screen::Menu {
             kind: MenuKind::Mode | MenuKind::Setup | MenuKind::MatrixDim
                 | MenuKind::DistType | MenuKind::BaseWhich
@@ -7725,8 +8089,19 @@ impl Calc {
         // with a small base, x⁻¹ / x² as a superscript cell, a
         // mixed fraction with no separator (13/4). Wide entry
         // scrolls in 8-dot columns like MathIO.
-        if !self.math_io && matches!(self.screen, Screen::Expr)
-            && matches!(self.mode, Mode::Comp | Mode::Cmplx)
+        // STAT/MATRIX/VECTOR calculation screens are linear
+        // even in MathIO (black-box round 8 lane C: 1/2 and
+        // X² draw flat there, Ans stays on the result line).
+        if matches!(self.screen, Screen::Expr)
+            && ((!self.math_io && matches!(self.mode, Mode::Comp | Mode::Cmplx))
+                // Typed entry only: STAT token faces and result
+                // faces keep the MathIO rendering below.
+                || (matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector)
+                    && !self.expr.is_empty() && self.result.is_none()
+                    && !["Σ", "x\u{304}", "y\u{304}", "x\u{302}", "ŷ",
+                         "minX", "maxX", "minY", "maxY", "med", "Q1", "Q3",
+                         "σ", "sx", "sy", "Reg", "▶t", "P(", "Q(", "R("]
+                        .iter().any(|t| self.expr.contains(t))))
         {
             #[derive(Clone, Copy, PartialEq)]
             enum Cell { Ch(char), SciMark, TenMark, Sup(char), SupInv }
@@ -7956,7 +8331,10 @@ impl Calc {
             }
             let result = match self.result_display() {
                 Some(text) => text.replace('/', "⌐").replace(' ', "⌐"),
-                None => self.format_cx(self.ans),
+                None if self.ans_bottom
+                    || matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector) =>
+                    self.format_cx(self.ans),
+                None => "0".into(),
             };
             let result = self.disp_text(&result);
             // LineIO complex result wraps: the real part on the
@@ -7964,7 +8342,7 @@ impl Calc {
             // result line, both right-aligned (black-box 3+4i).
             let wrap = match (self.mode, &self.result) {
                 (Mode::Cmplx, Some(Value::Scalar(c)))
-                    if c.re.abs() >= 1e-12 && c.im.abs() >= 1e-12
+                    if c.re != 0.0 && c.im != 0.0
                         && self.result_polar != Some(true)
                         && !result.contains('∠') =>
                 {
@@ -8036,21 +8414,41 @@ impl Calc {
             // measured). An initially-decimal result stays on one
             // line and scrolls instead.
             let wrap_re = match (self.mode, self.form, &self.result) {
-                // Polar result wraps: r on the middle line,
+                // Polar result wraps only once S⇔D has put it
+                // in the two-line form: r on the middle line,
                 // ∠θ on the result line (black-box S⇔D polar).
+                // A fresh ▶r∠θ conversion / polar-setup result
+                // stays on one line (and scrolls if wide).
                 (Mode::Cmplx, ResultForm::Decimal, Some(Value::Scalar(c)))
                     if self.result_polar == Some(true)
+                        && self.sd_wrap
                         && !self.cmplx_polar
-                        && c.im.abs() >= 1e-12
+                        && c.im != 0.0
                         && self.pol_text.is_none() =>
                 {
                     let text = self.format_cx(*c);
                     text.split_once('∠').map(|(r, th)| {
-                        (r.to_string(), format!("∠{th}"))
+                        if self.sd_polar_re {
+                            // Device face: real part above,
+                            // `+∠θi` below (see sd_polar_re).
+                            let rect = self.format_cx_form(*c, false);
+                            let bytes = rect.as_bytes();
+                            let mut split = rect.len();
+                            for i in 1..bytes.len() {
+                                if (bytes[i] == b'+' || bytes[i] == b'-')
+                                    && bytes[i - 1] != b'^'
+                                {
+                                    split = i;
+                                }
+                            }
+                            (rect[..split].to_string(), format!("{}∠{th}i", &rect[split..split + 1]))
+                        } else {
+                            (r.to_string(), format!("∠{th}"))
+                        }
                     })
                 }
                 (Mode::Cmplx, ResultForm::Decimal, Some(Value::Scalar(c)))
-                    if c.re.abs() >= 1e-12 && c.im.abs() >= 1e-12
+                    if c.re != 0.0 && c.im != 0.0
                         && self.result_exact.is_some() && self.sd_wrap
                         && self.result_polar != Some(true)
                         && self.pol_text.is_none() =>
@@ -8076,7 +8474,13 @@ impl Calc {
                 }
                 _ => None,
             };
-            let result = if self.mode == Mode::BaseN && self.result.is_none() {
+            // The S⇔D-polar device face (`3.00` / `+∠53.13i`)
+            // draws flat at the 6-dot pitch; the MathIO parser
+            // would space the ∠ operator out.
+            let flat_wrap = self.sd_polar_re && wrap_re.is_some();
+            let result = if flat_wrap {
+                None
+            } else if self.mode == Mode::BaseN && self.result.is_none() {
                 Some((basen::format_value(
                     self.ans.re as i32 as u32, self.base_kind()), false))
             } else {
@@ -8131,10 +8535,15 @@ impl Calc {
                 matches!(self.mode, Mode::Matrix | Mode::Vector),
                 (self.blink_ticks / 20_000) % 2 == 1,
             ) {
-                if let Some((re, _)) = &wrap_re {
+                if let Some((re, im)) = &wrap_re {
                     let re = self.disp_text(re);
                     let x0 = 97usize.saturating_sub(6 * re.chars().count()).max(1);
                     draw_text9(&mut screen, x0, 13, &re);
+                    if flat_wrap {
+                        let im = self.disp_text(im);
+                        let x0 = 97usize.saturating_sub(6 * im.chars().count()).max(1);
+                        draw_text9(&mut screen, x0, 23, &im);
+                    }
                 }
                 if self.mode == Mode::BaseN {
                     // Dec/Hex/Bin/Oct label above the result line.
@@ -8325,8 +8734,10 @@ impl Calc {
                     let text = format!("{label}{input}");
                     let cur = self.prompt_cursor.min(input.len());
                     let cursor = label.len() + cur;
-                    let ok = crate::mathio::try_render_flat_abs(
-                        &mut screen, &text, Some(cursor),
+                    // Abs( draws its bars in the TABLE prompt
+                    // too (black-box `f(X)=|X|`), like COMP.
+                    let ok = crate::mathio::try_render(
+                        &mut screen, &text, Some(cursor), &[], None,
                     );
                     // Recorded cursor faces the generic inverted
                     // cell misses: at the start of the function

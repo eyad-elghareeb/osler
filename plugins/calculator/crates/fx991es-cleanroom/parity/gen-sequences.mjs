@@ -595,5 +595,59 @@ for (const [id, keys, note] of [
   ["eng-calc-prompt", "A:X + 1 CALC ENG", "ENG at CALC prompt"],
 ]) add(7, "round7", id, keys, note);
 
+// Round 8 lane A: TABLE template geometry, nested-template
+// vertical layout, lone-`)`/factorial cursor (2027-01-02).
+for (const [id, keys, note] of [
+  ["table-frac-template", "MODE 7 frac 1 down 2", "TABLE fraction template"],
+  ["table-frac-x", "MODE 7 frac A:X down 2", "TABLE fraction with X"],
+  ["table-sqrt-frac", "MODE 7 sqrt frac 1 down 2", "TABLE radicand fraction"],
+  ["table-pow-frac", "MODE 7 A:X pow frac 1 down 2", "TABLE exponent fraction"],
+  ["table-abs-bars", "MODE 7 S:hyp A:X", "TABLE Abs bars"],
+  ["table-sin-frac", "MODE 7 sin frac A:X down 2", "TABLE sin of fraction"],
+  ["table-int-eaten", "MODE 7 int A:X right 0 right 1", "integral key eaten in TABLE"],
+  ["table-frac-exit", "MODE 7 frac 1 down 2 right + 3", "TABLE fraction exit then operator"],
+  ["nest-frac-sin", "frac sin 1 right down 2", "function in numerator, no close bracket"],
+  ["nest-frac-tenpow", "frac S:log 2 right down 3", "10^ in numerator small base"],
+  ["nest-tenpow-frac", "S:log frac 1 down 2", "10^ tall fraction exponent"],
+  ["nest-frac-logbase", "frac logbase 2 right 3 right down 4", "log-base in numerator"],
+  ["lone-rparen", ")", "lone close paren full-size"],
+  ["lone-rparen-digit", ") 5", "lone close paren then digit"],
+  ["lone-factorial", "S:xinv", "lone factorial full-size"],
+  ["lone-factorial-digit", "S:xinv 5", "lone factorial then digit"],
+]) add(8, "round8-laneA", id, keys, note);
+// Round 8 lane B: CMPLX two-line/polar render + unary-minus spacing.
+for (const [id, keys, note] of [
+  ["unary-after-plus", "3 + NEG 5 =", "narrow unary minus after binary +"],
+  ["unary-after-minus", "3 - NEG 5 =", "narrow unary minus after binary -"],
+  ["unary-double-neg", "NEG NEG 5 =", "narrow second leading sign"],
+  ["cmplx-neg-both", "MODE 2 NEG 3 + NEG 4 ENG =", "CMPLX unary minus after +"],
+  ["polar-conv-oneline", "MODE 2 3 + 4 ENG = S:2 3 =", "fresh polar conversion stays one line"],
+  ["polar-conv-sd-wrap", "MODE 2 3 + 4 ENG = S:2 3 = SD", "S<=>D polar wraps r / angle"],
+  ["polar-theta0", "MODE 2 4 = S:2 3 =", "zero angle shows bare modulus"],
+  ["polar-fix0", "S:MODE 6 0 S:MODE down 3 2 MODE 2 3 + 4 ENG =", "Fix0 polar keeps decimal points"],
+  ["sci-factor-i", "MODE 2 2 EXP 3 ENG =", "i leaves the x10^ exponent slot"],
+  ["sci-factor-x", "2 EXP 3 A:X", "factor leaves the x10^ exponent slot"],
+  ["cmplx-sci-sum-i", "MODE 2 1 EXP 2 0 + 1 EXP 2 0 ENG =", "CMPLX sci sum one-line compression"],
+  ["cmplx-tiny-imag", "MODE 2 1 EXP NEG 2 0 + 2 EXP NEG 2 0 ENG =", "tiny components both display"],
+  ["polar-conv-neg-im", "MODE 2 3 - 4 ENG = S:2 3 =", "negative angle one line"],
+]) add(8, "cmplx-unary", id, keys, note);
+// Round 8 lane C: matrix menu scroll (Ref/Rref below the fold),
+// mode-roundtrip retention (LineIO Ans bottom), ENG at a typed
+// CALC value, BASE-N hex CALC face (2027-01-02).
+for (const [id, keys, note] of [
+  ["matrix-menu-ref", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down", "Ref/Rref below the fold"],
+  ["matrix-ref-entry", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down 1 S:4 3 )", "Ref(MatA) entry"],
+  ["matrix-rref-entry", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down 2 S:4 3 )", "Rref(MatA) entry"],
+  ["matrix-menu-shift-cancel", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 S:4", "SHIFT+4 cancels menu"],
+  ["eng-calc-typed", "A:X + 1 CALC 1 2 3 4 5 ENG", "ENG inert at typed CALC value"],
+  ["eng-calc-typed-eq", "A:X + 1 CALC 1 2 3 4 5 ENG =", "typed ENG does not carry to result"],
+  ["cmplx-calc-eng-i", "MODE 2 A:X + 1 CALC ENG =", "ENG is i in CMPLX CALC prompt"],
+  ["basen-hex-calc-typed", "MODE 4 pow hexA hexB CALC", "CALC inert on typed hex"],
+  ["stat-calc-inert", "MODE 3 1 1 = AC A:X + 1 CALC 1 2 3 4", "CALC inert in STAT"],
+  ["matrix-solve-inert", "MODE 6 1 5 1 = 2 = 3 = 4 = AC A:X sq - 2 S:CALC", "SOLVE inert in MATRIX, linear entry"],
+  ["stat-linear-frac", "MODE 3 1 1 = AC 1 frac 2", "STAT entry is linear"],
+  ["lineio-ans-roundtrip", "S:MODE 2 1 / 2 = MODE 2 MODE 1 Ans =", "Ans survives mode roundtrip"],
+]) add(8, "round8-lane-c", id, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

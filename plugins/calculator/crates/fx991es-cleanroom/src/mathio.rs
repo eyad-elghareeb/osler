@@ -170,7 +170,6 @@ struct Parser {
     chars: Vec<(usize, char)>,
     pos: usize,
     end: usize,
-    sci_entry: bool,
     flat_slash: bool,
     depth: usize,
     /// MATRIX/VECTOR entry: `Abs(` is flat text, not bars.
@@ -192,7 +191,7 @@ struct Parser {
 
 const FUNCTIONS: &[&str] = &[
     "sin", "cos", "tan", "sinh", "cosh", "tanh", "sinh⁻¹", "cosh⁻¹", "tanh⁻¹", "asinh", "acosh", "atanh", "log", "ln", "Abs",
-    "GCD", "LCM", "Pol", "Rec", "RanInt#", "Intg", "Int", "Rnd", "arg", "Conjg", "det", "Trn", "Neg", "Not",
+    "GCD", "LCM", "Pol", "Rec", "RanInt#", "Intg", "Int", "Rnd", "arg", "Conjg", "det", "Trn", "Ref", "Rref", "Neg", "Not",
     "Angle",
 ];
 /// Longest-first names the editor can insert; anything else alphabetic is
@@ -220,7 +219,7 @@ const NAMES: &[&str] = &[
     "PreAns", "MatAns", "VctAns", "RanInt#", "sin⁻¹", "cos⁻¹", "tan⁻¹", "asinh", "acosh",
     "atanh", "sinh⁻¹", "cosh⁻¹", "tanh⁻¹", "sinh", "cosh", "tanh", "Conjg", "Angle", "Intg", "MatA", "MatB", "MatC", "VctA",
     "VctB", "VctC", "sin", "cos", "tan", "log", "Abs", "GCD", "LCM", "Pol", "Rec", "Ran#", "det",
-    "Trn", "Int", "Rnd", "Ans", "nCr", "nPr", "arg", "ln",
+    "Trn", "Rref", "Ref", "Int", "Rnd", "Ans", "nCr", "nPr", "arg", "ln",
     // Scientific-constant symbols (base_subscript; trailing _ = none).
     "λ_cp", "λ_cn", "atm_", "m_p", "m_n", "m_e", "m_µ", "a_0", "µ_N", "µ_B", "r_e",
     "λ_c", "γ_p", "R_∞", "µ_p", "µ_e", "µ_n", "µ_µ", "N_A", "V_m", "c_0", "c_1",
@@ -234,7 +233,6 @@ impl Parser {
             chars: s.char_indices().collect(),
             pos: 0,
             end: s.len(),
-            sci_entry: false,
             flat_slash: false,
             depth: 0,
             flat_abs: false,
@@ -381,12 +379,13 @@ impl Parser {
                         exp: Box::new(exp),
                         op: b,
                     };
-                    // A result's imaginary unit follows the whole
-                    // scientific term (`4.0×10^0i`, black-box Sci
-                    // complex result); a typed entry's exponent
-                    // slot captures instead, so entry parsing
-                    // keeps the old shape.
-                    if !self.sci_entry && self.starts_atom() {
+                    // A following factor binds to the whole
+                    // scientific term, result or typed entry
+                    // (`4.0×10^0i`, `2×10^3X`, `2×10^3(4)`,
+                    // black-box): the ×10^ exponent is an
+                    // integer slot a factor leaves, unlike a
+                    // plain power exponent.
+                    if self.starts_atom() {
                         let right = self.parse_implicit();
                         left = row(vec![left, right]);
                     }
@@ -482,7 +481,12 @@ impl Parser {
                 c.is_ascii_digit()
                     || c == '.'
                     || c == LITERAL_CLOSE
-                    || matches!(c, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾' | '▶' | '^' | ALPHA_FRAC)
+                    || matches!(c, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾' | '▶' | '^' | ALPHA_FRAC | '!')
+                    // A lone `)` with nothing to close is a
+                    // full-size glyph on the entry line, not a
+                    // flat-fallback face (black-box `)`, `1)`,
+                    // `)5`); inside a paren it still closes it.
+                    || (c == ')' && self.depth == 0)
                     || ('\u{E030}'..='\u{E038}').contains(&c)
                     || c.is_alphabetic()
                     || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ' | '°' | 'ℓ')
@@ -522,7 +526,8 @@ impl Parser {
             return Ast::PermComb { letter, span: (start, start + 3), between: false };
         }
         if !self.starts_atom()
-            && !(boxed && matches!(self.peek(), Some('-' | '−' | '+')))
+            && !((boxed || self.narrow_sign)
+                && matches!(self.peek(), Some('-' | '−' | '+')))
         {
             if boxed {
                 return self.placeholder();
@@ -732,7 +737,9 @@ impl Parser {
     fn parse_paren(&mut self) -> Ast { self.parse_paren_boxed(false) }
     fn parse_paren_boxed(&mut self, boxed: bool) -> Ast {
         let (open, _) = self.bump().unwrap(); // '('
+        self.depth += 1;
         let body = self.parse_args_boxed(boxed);
+        self.depth -= 1;
         self.skip_spaces();
         let close = self.eat(')');
         Ast::Paren {
@@ -748,6 +755,7 @@ impl Parser {
     /// tolerated like every other template. Returns the slots and
     /// the comma byte positions between them.
     fn parse_template_args(&mut self, slots: usize) -> (Vec<Ast>, Vec<usize>) {
+        self.depth += 1;
         let outer_stop_comma = std::mem::replace(&mut self.stop_comma, true);
         let outer_separators = self.slot_separators;
         let mut args = Vec::new();
@@ -768,6 +776,7 @@ impl Parser {
         }
         self.skip_spaces();
         self.eat(')');
+        self.depth -= 1;
         self.stop_comma = outer_stop_comma;
         self.slot_separators = outer_separators;
         (args, commas)
@@ -1064,7 +1073,9 @@ impl Parser {
         // MATRIX/VECTOR entry (recorded vector/017).
         if name == "Abs" && !self.flat_abs && self.peek() == Some('(') {
             let (open, _) = self.bump().unwrap();
+            self.depth += 1;
             let body = self.parse_args_boxed(true);
+            self.depth -= 1;
             self.skip_spaces();
             let close = self.eat(')');
             return Ast::Abs { body: Box::new(body), open, close };
@@ -1136,7 +1147,6 @@ fn parse_expr_entry(s: &str) -> Option<Ast> {
 
 fn parse_expr_entry_flat_abs(s: &str, flat_abs: bool) -> Option<Ast> {
     let mut parser = Parser::new(s);
-    parser.sci_entry = true;
     parser.flat_abs = flat_abs;
     parser.parse_top()
 }
@@ -1145,7 +1155,6 @@ fn parse_expr_entry_flat_abs(s: &str, flat_abs: bool) -> Option<Ast> {
 /// fraction key stays a flat slash (recorded prompt faces).
 fn parse_expr_prompt(s: &str) -> Option<Ast> {
     let mut parser = Parser::new(s);
-    parser.sci_entry = true;
     parser.flat_slash = true;
     parser.parse_top()
 }
@@ -1576,6 +1585,7 @@ enum LNode {
     Sub {
         base: Box<Layout>,
         sub: Box<Layout>,
+        sub_dy: i32,
     },
     Paren {
         body: Box<Layout>,
@@ -1596,7 +1606,7 @@ enum LNode {
     Abs { body: Box<Layout>, open: usize, close: Option<usize> },
     Recur { span: Span },
     PermComb { letter: char, span: Span, between: bool },
-    PowBox { base: String, exp: Box<Layout> },
+    PowBox { base: String, exp: Box<Layout>, small: bool, base_top: i32 },
     RootBox { index_text: Option<String> },
     SigmaBox { log: bool },
     Integral {
@@ -1649,9 +1659,11 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                 text.chars().count() as i32
             };
             Layout {
-                // A lone unary minus is a 3-dot cell, not a full
-                // 5-dot one (`5+-3`, `--5` entry faces, black-box).
-                w: if text == "\u{E050}" { 3 } else if n == 0 { 0 } else { n * size.adv() - 1 },
+                // A narrow unary minus is a 3-dot glyph in a
+                // full 5-dot cell (same 6-dot advance as the
+                // binary minus, blank to its right): `5+-3`,
+                // `--5` entry faces, black-box.
+                w: if text == "\u{E050}" { 5 } else if n == 0 { 0 } else { n * size.adv() - 1 },
                 h: size.h(),
                 axis: size.axis(),
                 node: LNode::Text(text.clone(), size, *span),
@@ -1663,7 +1675,24 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             let mut axis = 0;
             let mut below = 0;
             for (i, item) in items.iter().enumerate() {
-                let child = layout(item, size, sci_result);
+                let mut child = layout(item, size, sci_result);
+                // A function argument in a small slot draws no
+                // closing bracket and takes no width for it
+                // (`sin(1)/2`, `1/sin(1)`, black-box); a plain
+                // small paren keeps both brackets (`(1)/2`).
+                if size == Size::Small && i > 0 {
+                    let prev_fn = matches!(&items[i - 1],
+                        Ast::Text(t, _) if FUNCTIONS.contains(&t.as_str())
+                            || matches!(&items[i - 1], Ast::InvName { .. }));
+                    if prev_fn {
+                        if let LNode::Paren { closed, .. } = &mut child.node {
+                            if *closed {
+                                *closed = false;
+                                child.w -= 6;
+                            }
+                        }
+                    }
+                }
                 // Function name hugs its parenthesis: `sin(`, not `sin (`.
                 // A following token sits two dots further right
                 // after an Abs template and one after a 10^/e^
@@ -1794,13 +1823,33 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             if let Ast::Text(t, _) = &**base {
                 if t == "10" || (t == "e" && matches!(&**exp, Ast::Placeholder(_))) {
                     let exp_lay = layout(exp, Size::Small, sci_result);
+                    // The narrow base's bottom sits five rows
+                    // below the exponent's bottom, however tall
+                    // the exponent template is (black-box
+                    // `10^2`, `10^√2`, `10^(1/2)`); in a small
+                    // slot (fraction numerator) the base is the
+                    // 5-row face and the whole box is 9 tall for
+                    // a plain exponent (`(10^2)/3`).
+                    let small = size == Size::Small;
+                    // A plain exponent keeps the recorded
+                    // 11-tall box; taller exponent templates
+                    // push the base down with them.
+                    let (h, axis, base_top) = if small {
+                        (exp_lay.h + 2, exp_lay.h - 2, exp_lay.h - 3)
+                    } else if exp_lay.h <= 6 {
+                        (11, 6, 4)
+                    } else {
+                        (exp_lay.h + 6, exp_lay.h, exp_lay.h - 1)
+                    };
                     return Layout {
                         w: 6 + exp_lay.w,
-                        h: 11,
-                        axis: 6,
+                        h,
+                        axis,
                         node: LNode::PowBox {
                             base: t.clone(),
                             exp: Box::new(exp_lay),
+                            small,
+                            base_top,
                         },
                     };
                 }
@@ -1833,13 +1882,22 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
         Ast::Sub { base, sub, .. } => {
             let base = layout(base, size, sci_result);
             let sub = layout(sub, Size::Small, sci_result);
+            // Subscript drop: full base drops it below the axis
+            // (`log_2(3)`), a small-slot base keeps it two rows
+            // higher (`(log_2(3))/4` numerator, black-box).
+            let sub_dy = if size == Size::Small {
+                (base.axis - 1).max(0)
+            } else {
+                base.axis + 1
+            };
             Layout {
                 w: base.w + 1 + sub.w,
-                h: base.h.max(base.axis + 1 + sub.h),
+                h: base.h.max(sub_dy + sub.h),
                 axis: base.axis,
                 node: LNode::Sub {
                     base: Box::new(base),
                     sub: Box::new(sub),
+                    sub_dy,
                 },
             }
         }
@@ -1853,7 +1911,10 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             // A tall bracket is a 3-dot curve; the body sits
             // 6 dots in and the closing curve follows one dot
             // after the body ((1/2) and 8^(2/3) measured).
-            let (pad, close_pad) = if body.h == 9 { (6, 6) } else { (6, 4) };
+            // A small-slot paren is three full cells
+            // (`(1)/2` numerator, black-box); a tall body
+            // takes the 3-dot curve with a 4-dot close pad.
+            let (pad, close_pad) = if body.h == 9 || body.h == 6 { (6, 6) } else { (6, 4) };
             Layout {
                 w: body.w + pad + if close.is_some() && !empty { close_pad } else { 0 },
                 h: body.h,
@@ -2525,13 +2586,13 @@ fn draw(
                 }
             }
         }
-        LNode::Sub { base, sub } => {
+        LNode::Sub { base, sub, sub_dy } => {
             draw(base, screen, x, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             draw(
                 sub,
                 screen,
                 x + base.w + 1,
-                y + base.axis + 1,
+                y + sub_dy,
                 cursor,
                 cursor_exited,
                 cursor_before,
@@ -2546,7 +2607,15 @@ fn draw(
             pad,
         } => {
             let pad = *pad;
-            if lay.h == 9 {
+            if lay.h == 6 {
+                for (r, bits) in glyph6('(').iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            plot(screen, x + col, y + r as i32, false);
+                        }
+                    }
+                }
+            } else if lay.h == 9 {
                 for (r, bits) in glyph9('(').iter().enumerate() {
                     for col in 0..5 {
                         if bits & (1 << (4 - col)) != 0 {
@@ -2559,7 +2628,15 @@ fn draw(
             }
             draw(body, screen, x + pad, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if *closed {
-                if lay.h == 9 {
+                if lay.h == 6 {
+                    for (r, bits) in glyph6(')').iter().enumerate() {
+                        for col in 0..5 {
+                            if bits & (1 << (4 - col)) != 0 {
+                                plot(screen, x + pad + body.w + 1 + col, y + r as i32, false);
+                            }
+                        }
+                    }
+                } else if lay.h == 9 {
                     for (r, bits) in glyph9(')').iter().enumerate() {
                         for col in 0..5 {
                             if bits & (1 << (4 - col)) != 0 {
@@ -2809,16 +2886,18 @@ fn draw(
                 }
             }
         }
-        LNode::PowBox { base, exp } => {
+        LNode::PowBox { base, exp, small, base_top } => {
+            let base_top = *base_top;
+            let base_h = if *small { 5 } else { 7 };
             if base == "10" {
-                for dy in 4..=10 {
+                for dy in base_top..base_top + base_h {
                     plot(screen, x, y + dy, false);
                     plot(screen, x + 2, y + dy, false);
                     plot(screen, x + 4, y + dy, false);
                 }
                 for dx in 2..=4 {
-                    plot(screen, x + dx, y + 4, false);
-                    plot(screen, x + dx, y + 10, false);
+                    plot(screen, x + dx, y + base_top, false);
+                    plot(screen, x + dx, y + base_top + base_h - 1, false);
                 }
             } else {
                 let rows: [&[i32]; 7] = [
@@ -2826,7 +2905,7 @@ fn draw(
                 ];
                 for (r, cols) in rows.iter().enumerate() {
                     for col in *cols {
-                        plot(screen, x + col, y + 4 + r as i32, false);
+                        plot(screen, x + col, y + base_top + r as i32, false);
                     }
                 }
             }
@@ -3824,8 +3903,10 @@ mod tests {
             None
         ));
         assert!(s.iter().any(|b| *b != 0));
-        // Unparseable leftover.
-        assert!(!try_render(&mut s, "1+)", None, &[], None));
+        // A lone `)` is a full-size glyph, not leftover junk
+        // (black-box round 8); a stray `]` still falls back.
+        assert!(try_render(&mut s, "1+)", None, &[], None));
+        assert!(!try_render(&mut s, "1+]", None, &[], None));
     }
 
     #[test]

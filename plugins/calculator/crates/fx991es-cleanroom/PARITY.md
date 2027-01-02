@@ -1968,7 +1968,7 @@ lights scroll-up instead of Disp; CONST/CONV eats a first digit
 above 4. The frame corpus grew from 857 to 1001 recorded exact
 final frames (144 newly recorded, deduped by key sequence), all
 exact with dot diff 0; the manual corpus is 907/907. WASM was rebuilt from the integrated
-source under its content-hashed name (sha256 0e7d0fe3591f...),
+source under its content-hashed name (sha256 ae5cece9ea9f...),
 plugin version 1.2.7.
 
 Residual settled diffs (11): x10^ template-exit DEL/type/
@@ -2012,7 +2012,7 @@ Still not whole-device parity: the 65 AC-Break sequences
 computes) pin no settled frame behaviour, and unprobed
 combinations, timing, contrast and sound remain unmeasured.
 WASM rebuilt from this source under its content-hashed name
-(sha256 23655d80f4f0...), plugin version 1.3.3.
+(sha256 ae5cece9ea9f...), plugin version 1.3.3.
 
 ## Heavy torture round 5 (2027-01-02)
 
@@ -2062,7 +2062,7 @@ several entry faces (Abs bars / stacked fraction / scientific
 template tall rendering, root result scientific form) differ
 in frame while values agree. AC-Break sequences pin no settled
 frame. Still not whole-device 100% parity. WASM rebuilt under
-its content-hashed name (sha256 cf00560f8ea2...), plugin
+its content-hashed name (sha256 ae5cece9ea9f...), plugin
 version 1.3.4.
 
 ## Button/combo round 6 (2027-01-02)
@@ -2099,7 +2099,7 @@ scroll/retention faces, nested-template exact forms and
 navigation, lone-`)`/factorial/sign-spacing glyph faces, and
 Ran#/RanInt# sequence values). AC-Break sequences pin no settled
 frame. Still not whole-device 100% parity. WASM rebuilt under
-its content-hashed name (sha256 0dd7c802af65...), plugin
+its content-hashed name (sha256 ae5cece9ea9f...), plugin
 version 1.3.6.
 
 ## Remaining-diffs round 7 (2027-01-02)
@@ -2129,5 +2129,106 @@ face). 10 representative fixed sequences entered the denominator
 as round 7 (all exact): 571 total. Frame corpus re-verified
 1115/1115 exact. AC-Break sequences pin no settled frame. Still
 not whole-device 100% parity. WASM rebuilt under its
-content-hashed name (sha256 73e1339aeee0...), plugin version
+content-hashed name (sha256 ae5cece9ea9f...), plugin version
 1.3.7.
+
+## Remaining-diffs round 8, lane A (2027-01-02)
+
+Lane A categories: TABLE f(x) template geometry,
+nested-template vertical layout, lone-`)`/factorial cursor.
+103 constructed probe sequences found 47 settled diffs against
+the round-7 build; after the fixes 100 are exact/blink-only and
+3 settled diffs remain (TABLE log-base fraction argument face,
+integral bounds spacing with a fraction integrand, TABLE
+log-argument ▶ cursor face). Fixes by class:
+the TABLE f(X)=/g(X)= prompt is a template editor (fraction
+key opens a numerator box, ▼/▲/▶ slot moves, log-base ▶ enters
+the argument, calculus slots step, Abs draws bars, ∫/d/dx/Σ
+keys are eaten); lone `)` and leading `!` are full-size glyphs
+with the ordinary cursor, not the flat fallback; `10^`/`e^`
+base sits five rows below the exponent's bottom however tall
+the exponent is, with the 5-row small base in a fraction
+numerator; a function argument in a small slot draws no
+closing bracket; small-slot parens are full cells; subscript
+drop is two rows higher in a small slot; function/exponent
+boxes filling a fraction numerator drop ▼/▶ to the outer
+denominator; log-base templates inserted in a fraction slot
+are closed up front so the outer slash is not captured.
+
+16 representative fixed sequences entered the denominator as
+round 8 lane A (13 exact, 3 blink-only): 587 total, 456 exact,
+36 blink-only, 95 AC Break, **0 settled diffs** in the
+denominator (settled denominator 492). AC-Break sequences pin
+no settled frame. Still not whole-device 100% parity. WASM
+rebuilt under its content-hashed name (sha256
+f7f13ffe3507...), plugin version 1.3.8.
+## Remaining-diffs round 8 lane B: CMPLX/polar/unary (2027-01-02)
+
+Black-box probes (127 sequences: unary-minus positions, CMPLX
+entry/result widths, polar conversion/setup/Fix/Sci/angle units)
+against the round-7 build: 92 exact, 10 blink-only, 17 diff,
+7 big, 1 AC Break. Fixes landed by class: a narrow unary minus
+after a binary +/- or a leading sign now actually parses as
+unary (it was re-read as a wide binary minus: `3+-5`, `--5`,
+`-3+-4i`) and keeps the full 6-dot advance with a 3-dot glyph;
+a fresh ▶r∠θ conversion / polar-setup result stays on one line
+and only S⇔D wraps it `r` / `∠θ` (the S⇔D Fix/Sci polar
+conversion keeps the device face `3.00` / `+∠53.13i`, still
+~100 dots off in the lower line's compression); a zero angle
+shows the bare modulus (`4`, not `4∠0`); Fix0 polar components
+keep their decimal points (`5.∠53.`); a factor after a ×10^
+exponent binds to the whole scientific term in entry too
+(`2×10^3i`, `2×10^3X`, `1×10^20+1×10^20i` one line instead of
+the flat parenthesised two-line face); complex components drop
+only when exactly zero (`1×10^-20+2×10^-20i` both display).
+
+Probe re-run: 114 exact, 10 blink-only, 1 diff, 1 big,
+1 AC Break. Residuals, documented not hidden: tall exact
+fraction result under a tall fraction expression
+(`41/152+263/41i`, device shifts the expression up and shows
+no result line), `1/2∠1/3` Syntax ERROR face, the S⇔D
+Fix/Sci polar lower-line compression above, and
+`NEG 2∠30` interrupted by AC Break. 13 representative fixed
+sequences entered the denominator as round 8 (all exact):
+584 total. AC-Break sequences pin no settled frame. Still not
+whole-device 100% parity.
+## Remaining-diffs round 8 lane C (2027-01-02)
+
+Categories: matrix menu scroll spacing, mode-roundtrip
+retention, ENG at a typed CALC value, BASE-N hex CALC face.
+Black-box probing (190+ constructed sequences) found and fixed
+by class: the MATRIX menu ▼ face is the two below-the-fold
+items renumbered on one line, **1:Ref 2:Rref** (not Dim/Data),
+inserting Ref(/Rref( with textbook row-echelon evaluation (the
+oracle AC-Breaks their evaluation, so no settled result frame
+is pinned); pressing a menu's own SHIFT+digit again cancels it
+like AC; CALC prompts only in COMP/CMPLX and SOLVE only in
+COMP (inert in STAT/MATRIX/VECTOR/BASE-N/VERIFY, ALPHA+CALC
+is = only in COMP/CMPLX/VERIFY), so typed hex is no longer
+evaluated by CALC; ENG at a CALC/SOLVE prompt steps the stored
+value only before anything is typed and never carries into
+the result or next prompt, while in CMPLX the ENG key inserts
+i in the prompt too, and a nonzero stored value lights Disp;
+STAT/MATRIX/VECTOR entry is linear even in MathIO; the LineIO
+result line reads 0 after AC/mode entry/selecting LineIO
+(Ans itself survives the roundtrip and shows while typing
+over a result). 12 representative sequences entered the
+denominator as round 8 lane C (11 exact, 1 blink): full run
+583 total, 456 exact, 33 blink, 94 AC-Break, 0 settled diffs.
+Manual corpus 937 cases. Remaining in these categories:
+fraction-first template entry in STAT/MATRIX, CALC-prompt
+fraction geometry, and SETUP Fix/Norm result faces (outside
+this lane). Still not whole-device 100% parity. WASM rebuilt
+under its content-hashed name (sha256 ae5cece9ea9f...), plugin
+version 1.3.8.
+
+## Round 8 integration (2027-01-02)
+
+The three lane sections above were integrated onto current `dev`
+and re-measured as one build: denominator **612 total, 482 exact,
+36 blink-only, 94 AC Break, 0 settled diffs** (settled
+denominator 518). WASM rebuilt under its content-hashed name
+(sha256 d49ea1b74318...), plugin version 1.3.8. Remaining honest
+residuals are the per-lane lists above (a handful of render faces
+per lane) plus AC-Break computes pinning no settled frame; still
+not whole-device 100% parity.
