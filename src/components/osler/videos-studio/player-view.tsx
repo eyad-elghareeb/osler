@@ -41,6 +41,7 @@ import {
 import { settings, videoWatch, videoProgress } from "@/lib/osler/storage";
 import { useVideoWatch } from "@/hooks/use-video-watch";
 import { cn } from "@/lib/utils";
+import { PluginActionMenu } from "@plugins/_host/action-menu";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -866,6 +867,13 @@ export function VideoPlayerView({
             <ChevronRight className={cn("size-4", rtl && "rtl-flip-x")} />
           </Button>
         )}
+        {/* Generic plugin actions (video.toolbar): renders only when
+            an installed plugin consented to ui.videoToolbar; context
+            is the authored video id + node uid, never title/stream. */}
+        <PluginActionMenu
+          surface="video"
+          context={{ videoRef: video.rawId, packUid: video.nodeUid }}
+        />
         <PlayerWatchedToggle
           watched={isWatched}
           onToggle={toggleWatched}

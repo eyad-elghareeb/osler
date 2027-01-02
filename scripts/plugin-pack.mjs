@@ -2,7 +2,7 @@
 /**
  * Scaffold and pack an Osler plugin source (offline, local files only).
  *
- *   node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook|question|flashcard|article|command-palette|notes]
+ *   node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook|question|flashcard|article|command-palette|notes|video]
  *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --index <index.json> --manifest-url <github-raw-url>
  *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
  *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --print-sha
@@ -33,7 +33,7 @@ function help() {
   console.log(`Scaffold and pack an Osler plugin source (offline).
 
 Usage:
-  node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook|question|flashcard|article|command-palette|notes]
+  node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook|question|flashcard|article|command-palette|notes|video]
   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --index <index.json> --manifest-url <github-raw-url>
   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --print-sha
@@ -163,6 +163,7 @@ function init(dir, id, name, surfaces = ["all"]) {
     ["article", "lesson.toolbar", "ui.lessonToolbar"],
     ["command-palette", "command.palette", "ui.commandPalette"],
     ["notes", "notes.actions", "ui.notesActions"],
+    ["video", "video.toolbar", "ui.videoToolbar"],
   ]) {
     if (!want(surface)) continue;
     permissions.add(permission);

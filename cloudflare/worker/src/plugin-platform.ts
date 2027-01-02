@@ -56,6 +56,7 @@ export const PLUGIN_PERMISSIONS = [
   "ui.lessonToolbar",
   "ui.commandPalette",
   "ui.notesActions",
+  "ui.videoToolbar",
   "network.declared",
   "webhooks.send",
   "notifications.send",
@@ -74,6 +75,7 @@ export const PLUGIN_SLOTS = [
   "admin.cohortTabs",
   "floating.widgets",
   "notes.actions",
+  "video.toolbar",
   "context.menu",
 ] as const;
 
@@ -102,6 +104,9 @@ export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
  * declarative actions run through this table (note id only — never the
  * note title/body), while the official drawing host widget keeps its
  * own first-party door and needs no ui.notesActions consent.
+ * video.toolbar context is the authored video id + its node uid only —
+ * never the title, description, stream URL or source id, so a paid or
+ * signed stream address cannot ride to a plugin service.
  */
 export const PLUGIN_ACTION_SURFACES = {
   question: {
@@ -133,6 +138,12 @@ export const PLUGIN_ACTION_SURFACES = {
     permission: "ui.notesActions",
     toggle: "notesActions",
     contextKeys: ["noteId"],
+  },
+  video: {
+    slot: "video.toolbar",
+    permission: "ui.videoToolbar",
+    toggle: "videoToolbar",
+    contextKeys: ["videoRef", "packUid"],
   },
 } as const;
 export type PluginActionSurface = keyof typeof PLUGIN_ACTION_SURFACES;

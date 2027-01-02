@@ -32,7 +32,10 @@ runtime in `plugins/_host/`, not a plugin).
   `command.palette`/`ui.commandPalette` as global-search commands,
   `notes.actions`/`ui.notesActions` in the notes-editor menu (note id
   only, never title/body; the official drawing host widget in that
-  slot needs no such consent);
+  slot needs no such consent),
+  `video.toolbar`/`ui.videoToolbar` in the video player header
+  (context `{videoRef, packUid}` authored ids only, never title or
+  stream URL/source id);
   context is ids only, link/event/progress confirm first),
   dashboard card (≤1, opt-in hidden), quiz theme
   (≤5, numeric OKLCH + layout enums, contrast-validated, never
@@ -56,7 +59,7 @@ runtime in `plugins/_host/`, not a plugin).
 
 ```bash
 npm run plugin:init -- my-plugin --id com.example.my-plugin --name "My plugin"
-#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page|question|flashcard|article|command-palette|notes
+#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page|question|flashcard|article|command-palette|notes|video
 # edit manifest.json (EN+AR, real domains, minimal permissions)
 node scripts/validate-plugin-manifest.mjs plugins/my-plugin/manifest.json
 # local ZIP (manifest.json + README + LICENSE only, <=512 KiB):

@@ -37,7 +37,7 @@ export function PluginActionMenu({
 }: {
   surface: ActionSurface;
   /** Identifiers only — the server keeps just the keys this surface owns. */
-  context: { packUid?: string; questionRef?: string; cardId?: string; articleRef?: string; noteId?: string };
+  context: { packUid?: string; questionRef?: string; cardId?: string; articleRef?: string; noteId?: string; videoRef?: string };
   disabled?: boolean;
   disabledTitle?: string;
   placement?: "bottom" | "top";

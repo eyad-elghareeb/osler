@@ -1,15 +1,15 @@
 {
   "$schema": "../_schema/manifest.schema.json",
   "id": "com.example.study-timer",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "apiVersion": 1,
   "name": {
     "en": "Study timer",
     "ar": "مؤقّت مذاكرة"
   },
   "description": {
-    "en": "Declarative example: custom page + navigation, settings, search entry, context-menu action, dashboard card, quiz theme, question/flashcard/article/command-palette/notes actions, progress read/write, and an event your own service receives.",
-    "ar": "مثال تعريفي: صفحة مخصصة وتنقّل وإعدادات وعنصر بحث وأكشن قائمة سياق وكارت داشبورد وسمة أسئلة وأكشنز أسئلة وفلاش كاردز ومقالات وأوامر بحث وملاحظات وقراءة/كتابة تقدم، وحدث تستقبله خدمتك الخاصة."
+    "en": "Declarative example: custom page + navigation, settings, search entry, context-menu action, dashboard card, quiz theme, question/flashcard/article/command-palette/notes/video actions, progress read/write, and an event your own service receives.",
+    "ar": "مثال تعريفي: صفحة مخصصة وتنقّل وإعدادات وعنصر بحث وأكشن قائمة سياق وكارت داشبورد وسمة أسئلة وأكشنز أسئلة وفلاش كاردز ومقالات وأوامر بحث وملاحظات وفيديو وقراءة/كتابة تقدم، وحدث تستقبله خدمتك الخاصة."
   },
   "author": "Example",
   "license": "MIT",
@@ -29,6 +29,7 @@
     "ui.lessonToolbar",
     "ui.commandPalette",
     "ui.notesActions",
+    "ui.videoToolbar",
     "plugin.settings",
     "progress.read",
     "progress.write",
@@ -150,6 +151,20 @@
         "description": {
           "en": "Study timer page from global search",
           "ar": "صفحة مؤقّت المذاكرة من البحث العام"
+        },
+        "kind": "page",
+        "target": "com.example.study-timer.page"
+      },
+      {
+        "id": "com.example.study-timer.video",
+        "slot": "video.toolbar",
+        "label": {
+          "en": "Open Study timer from this video",
+          "ar": "افتح مؤقّت المذاكرة من الفيديو ده"
+        },
+        "description": {
+          "en": "Opens the timer page; the event carries only the video and pack ids — never the title or stream link.",
+          "ar": "بيفتح صفحة المؤقّت؛ والحدث بيحمل بس معرّفات الفيديو والحزمة — أبدًا العنوان أو رابط البث."
         },
         "kind": "page",
         "target": "com.example.study-timer.page"

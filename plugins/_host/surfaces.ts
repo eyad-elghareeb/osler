@@ -141,6 +141,7 @@ export const ACTION_SURFACES = {
   lesson: { slot: "lesson.toolbar", permission: "ui.lessonToolbar", toggle: "lessonToolbar" },
   commandPalette: { slot: "command.palette", permission: "ui.commandPalette", toggle: "commandPalette" },
   notes: { slot: "notes.actions", permission: "ui.notesActions", toggle: "notesActions" },
+  video: { slot: "video.toolbar", permission: "ui.videoToolbar", toggle: "videoToolbar" },
 } as const;
 export type ActionSurface = keyof typeof ACTION_SURFACES;
 
@@ -256,6 +257,7 @@ export async function runSurfaceAction(
     cardId?: string;
     articleRef?: string;
     noteId?: string;
+    videoRef?: string;
     confirm?: boolean;
     confirmAction?: (info: SurfaceConfirmInfo) => Promise<boolean>;
   },
@@ -301,6 +303,7 @@ export async function runSurfaceAction(
     ...(options.cardId ? { cardId: options.cardId } : {}),
     ...(options.articleRef ? { articleRef: options.articleRef } : {}),
     ...(options.noteId ? { noteId: options.noteId } : {}),
+    ...(options.videoRef ? { videoRef: options.videoRef } : {}),
   }, confirm);
   if (result?.kind === "widget" && typeof result.target === "string") {
     if (typeof window !== "undefined") {
