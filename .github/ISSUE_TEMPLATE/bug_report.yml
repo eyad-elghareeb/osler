@@ -78,6 +78,16 @@ body:
     attributes:
       label: Screenshots or recording
       description: Drag images here. If the UI is in Arabic, say so, since layout bugs often only show in RTL.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: What fixed looks like
+      description: The behaviour that would let a maintainer close this issue, and any workaround people can use until then.
+  - type: textarea
+    id: starting-points
+    attributes:
+      label: Starting points (optional)
+      description: Files, components, or a suspected cause, if you have them. Helps a contributor pick this up cold.
   - type: checkboxes
     attributes:
       label: Checks
