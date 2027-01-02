@@ -1192,6 +1192,73 @@ export function scrubbedSearchRecents(raw: string | null, itemId?: string): stri
   return next === raw ? null : next;
 }
 
+/** Plain-text preview for cards/search rows: markdown markers are
+ *  noise in a two-line clamp ("# Shock **types**" reads as syntax,
+ *  not content). Links already lost their destinations at clean time;
+ *  their labels stay. */
+export function previewText(value: string | undefined, maxChars = 240): string {
+  if (!value) return "";
+  return value
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
+    .replace(/(\*\*|__)(.*?)\1/g, "$2")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1$2")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxChars);
+}
+
+/** Identity of an item's content for duplicate-import detection.
+ *  Restoring a backup onto a device that already holds it (or
+ *  importing the same file twice) used to double the library and
+ *  split progress across twins. The fingerprint covers every
+ *  student-visible field plus the folder name; image identity is
+ *  count + alt/caption per list, because stored images are
+ *  re-encoded on intake so their bytes legitimately differ from the
+ *  file's. Ids and timestamps never count. */
+export function itemFingerprint(
+  item: MyItem | PendingItem,
+  folderName: string | null,
+): string {
+  const list = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+  const imageShape = (value: Array<{ alt?: string; caption?: string }> | undefined) =>
+    list(value).map((image) => [image?.alt ?? "", image?.caption ?? ""]);
+  return JSON.stringify([
+    item.kind,
+    item.qtype ?? "",
+    item.title,
+    item.stem,
+    item.body ?? "",
+    item.passage ?? "",
+    list(item.options),
+    list(item.correct),
+    item.scoring ?? "",
+    item.explanation ?? "",
+    item.modelAnswer ?? "",
+    list(item.rubric).map((r) => [r?.criterion ?? "", r?.points ?? 0]),
+    item.maxScore ?? 0,
+    item.wordLimit ?? 0,
+    list(item.children).map((c) => [c?.label ?? "", c?.question ?? "", c?.modelAnswer ?? ""]),
+    item.emqTheme ?? "",
+    item.emqInstruction ?? "",
+    list(item.subs).map((sub) => [
+      sub?.stem ?? "",
+      list(sub?.options),
+      list(sub?.correct),
+      sub?.multiple === true,
+      sub?.explanation ?? "",
+      imageShape(sub?.images),
+    ]),
+    item.difficulty ?? 0,
+    (folderName ?? "").toLowerCase(),
+    list(item.tags).map((tag) => tag.toLowerCase()).sort(),
+    imageShape(item.images),
+    imageShape(item.explanationImages),
+  ]);
+}
+
 /* ── Launch spec ─────────────────────────────────────────────────────────
  * The transient `?myContent=<spec>` hand-off from the plugin page to the
  * QBank studio. A mode (all/due/wrong/flagged/item) plus the folder/tag
