@@ -103,6 +103,10 @@ enum Ast {
         body: Box<Ast>,
         open: usize,
         close: Option<usize>,
+        /// A template bracket the device always draws, typed
+        /// close or not (the `log_[base](arg)` argument box);
+        /// a plain function argument draws no `)` until typed.
+        template: bool,
     },
     Overline(Box<Ast>, bool),
     /// `mantissa×10^exp` scientific notation: the ×10 mark is small,
@@ -746,6 +750,7 @@ impl Parser {
             body: Box::new(body),
             open,
             close,
+            template: false,
         }
     }
 
@@ -935,7 +940,7 @@ impl Parser {
                     cb
                 });
                 if matches!(body, Ast::Sci { .. }) {
-                    Ast::Paren { body: Box::new(body), open, close }
+                    Ast::Paren { body: Box::new(body), open, close, template: false }
                 } else {
                     body
                 }
@@ -1097,7 +1102,10 @@ impl Parser {
                 // The log argument is a template slot: an empty
                 // argument draws the hollow box (parity framework
                 // round 1), unlike a plain function argument.
-                let paren = self.parse_paren_boxed(true);
+                let mut paren = self.parse_paren_boxed(true);
+                if let Ast::Paren { template, .. } = &mut paren {
+                    *template = true;
+                }
                 // A literal `)` typed in the log argument box
                 // (Syntax ERROR on `=`), as in a radical.
                 if self.peek() == Some(')') {
@@ -1120,6 +1128,7 @@ impl Parser {
                         body: Box::new(Ast::Placeholder(usize::MAX)),
                         open: usize::MAX,
                         close: Some(usize::MAX),
+                        template: true,
                     },
                 ]);
             }
@@ -1355,8 +1364,14 @@ fn ast_span(ast: &Ast) -> Span {
         Ast::Sub { base, sub, close } => {
             (ast_span(base).0, close.map_or(ast_span(sub).1, |c| c + 1))
         }
-        Ast::Paren { body, open, close } => {
-            (*open, close.map_or(ast_span(body).1, |c| c + 1))
+        Ast::Paren { body, open, close, .. } => {
+            // MAX marks the synthetic log-base argument box:
+            // its span is the body's, not a byte position.
+            let body_span = ast_span(body);
+            (
+                if *open == usize::MAX { body_span.0 } else { *open },
+                close.and_then(|c| c.checked_add(1)).unwrap_or(body_span.1),
+            )
         }
         Ast::Overline(inner, _) => ast_span(inner),
         Ast::Sci { mantissa, exp, .. } => (ast_span(mantissa).0, ast_span(exp).1),
@@ -1421,7 +1436,7 @@ fn collect_slots(ast: &Ast, out: &mut Vec<Slot>) {
             out.push(Slot { kind: SlotKind::RootBody, start, end, outer_start, outer_end, op: Some(*op), close: *close });
             collect_slots(body, out);
         }
-        Ast::Paren { body, open, close } => {
+        Ast::Paren { body, open, close, .. } => {
             if *open != usize::MAX {
                 let (outer_start, outer_end) = ast_span(ast);
                 let (start, end) = ast_span(body);
@@ -1615,6 +1630,7 @@ enum LNode {
         upper: Box<Layout>,
         span: Span,
         limit_w: i32,
+        dx_gap: i32,
         small: bool,
     },
     Sigma {
@@ -1901,12 +1917,13 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                 },
             }
         }
-        Ast::Paren { body, open, close } => {
+        Ast::Paren { body, open, close, template } => {
             // An empty argument shows no closing bracket, only
             // the cursor in the box (`sin(□)1/2` at a numerator
             // start draws `sin(` then the following numerator);
             // the bracket appears once the box is filled.
-            let empty = matches!(&**body, Ast::Text(t, _) if t.is_empty());
+            let empty = matches!(&**body, Ast::Text(t, _) if t.is_empty())
+                && !*template;
             let body = layout(body, size, sci_result);
             // A tall bracket is a 3-dot curve; the body sits
             // 6 dots in and the closing curve follows one dot
@@ -1916,12 +1933,13 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             // takes the 3-dot curve with a 4-dot close pad.
             let (pad, close_pad) = if body.h == 9 || body.h == 6 { (6, 6) } else { (6, 4) };
             Layout {
-                w: body.w + pad + if close.is_some() && !empty { close_pad } else { 0 },
+                w: body.w + pad
+                    + if (close.is_some() || *template) && !empty { close_pad } else { 0 },
                 h: body.h,
                 axis: body.axis,
                 node: LNode::Paren {
                     body: Box::new(body),
-                    closed: close.is_some() && !empty,
+                    closed: (close.is_some() || *template) && !empty,
                     open: *open,
                     close: *close,
                     pad,
@@ -2028,13 +2046,34 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             node: LNode::SigmaBox { log: *log },
         },
         Ast::Integral { integrand, lower, upper, span } => {
+            // The trailing dx sits three dots after an integrand
+            // ending in a tall closing bracket/bar (`∫((1/2))dx`,
+            // `∫(log_[2](1/2))dx`), one dot after anything else
+            // (a plain fraction/power/root integrand included).
+            fn ends_tall_bracket(ast: &Ast, size: Size, sci: bool) -> bool {
+                match ast {
+                    Ast::Row(items) => items.last()
+                        .map_or(false, |last| ends_tall_bracket(last, size, sci)),
+                    Ast::Paren { close, template, .. } => {
+                        (close.is_some() || *template)
+                            && layout(ast, size, sci).h > 9
+                    }
+                    Ast::Abs { .. } => layout(ast, size, sci).h > 9,
+                    _ => false,
+                }
+            }
+            let dx_gap = if ends_tall_bracket(integrand, size, sci_result) {
+                3
+            } else {
+                1
+            };
             let integrand = layout(integrand, size, sci_result);
             let lower = layout(lower, Size::Small, sci_result);
             let upper = layout(upper, Size::Small, sci_result);
             let limit_w = upper.w.max(lower.w).max(5);
             let axis = 10.max(integrand.axis + 3);
             let integrand_x = 6 + limit_w + 2;
-            let dx_x = integrand_x + integrand.w + 1;
+            let dx_x = integrand_x + integrand.w + dx_gap;
             Layout {
                 w: dx_x + 11,
                 h: (axis + 9).max(axis + integrand.h - integrand.axis),
@@ -2045,6 +2084,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                     upper: Box::new(upper),
                     span: *span,
                     limit_w,
+                    dx_gap,
                     small: size == Size::Small,
                 },
             }
@@ -3008,7 +3048,7 @@ fn draw(
             }
             box_at(screen, x + 12, y + 17, 5, 6);
         }
-        LNode::Integral { integrand, lower, upper, span, limit_w, small } => {
+        LNode::Integral { integrand, lower, upper, span, limit_w, dx_gap, small } => {
             let axis = lay.axis;
             if cursor == Some(span.0) {
                 claim_cursor(cursor_rect, (x - 1, y + axis - 4, 2, 9));
@@ -3048,7 +3088,7 @@ fn draw(
             // Trailing dx at the baseline: full-height d, small
             // x. Inside a small slot both shrink to the 6-row
             // face (black-box integral in a fraction numerator).
-            let dx_x = x + integrand_x + integrand.w + 1;
+            let dx_x = x + integrand_x + integrand.w + dx_gap;
             if *small {
                 for (r, bits) in glyph6('d').iter().enumerate() {
                     for col in 0..5 {
@@ -3121,10 +3161,17 @@ fn draw(
                 plot(screen, dx, y + axis + 10, false);
             }
             draw(lower, screen, x + 12, y + axis + 6, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
-            // (argument)
+            // (argument): a tall argument (a fraction, a power)
+            // gets tall brackets spanning it, the closing one
+            // a dot closer than the one-line face.
             let paren_y = y + axis - 4;
-            for (dx, dy) in [(2, 0), (1, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (1, 7), (2, 8)] {
-                plot(screen, x + left_w + 1 + dx, paren_y + dy, false);
+            let tall = arg.h > 9;
+            if tall {
+                draw_bracket(screen, x + left_w + 1, y + axis - arg.axis, arg.h, true);
+            } else {
+                for (dx, dy) in [(2, 0), (1, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (1, 7), (2, 8)] {
+                    plot(screen, x + left_w + 1 + dx, paren_y + dy, false);
+                }
             }
             let arg_x = left_w + 6;
             if let LNode::Placeholder(_, pos) = arg.node {
@@ -3149,9 +3196,13 @@ fn draw(
                     }
                 }
             }
-            let close_x = arg_x + arg.w + 2;
-            for (dx, dy) in [(0, 0), (1, 1), (2, 2), (2, 3), (2, 4), (2, 5), (2, 6), (1, 7), (0, 8)] {
-                plot(screen, x + close_x + dx, paren_y + dy, false);
+            if tall {
+                draw_bracket(screen, x + arg_x + arg.w + 1, y + axis - arg.axis, arg.h, false);
+            } else {
+                let close_x = arg_x + arg.w + 2;
+                for (dx, dy) in [(0, 0), (1, 1), (2, 2), (2, 3), (2, 4), (2, 5), (2, 6), (1, 7), (0, 8)] {
+                    plot(screen, x + close_x + dx, paren_y + dy, false);
+                }
             }
         }
         LNode::Deriv { func, point, span } => {
@@ -3372,6 +3423,24 @@ fn draw_bracket(screen: &mut [u8; 512], x: i32, y: i32, h: i32, left: bool) {
 
 /* ── Entry point ─────────────────────────────────────────────────────── */
 
+/// Draw one decimal result line right-aligned with its top at
+/// LCD row `y_top` (13 for the middle line of a two-line complex
+/// result), with the result-line scientific form (`3.0×10^0`
+/// compresses the ×10 mark and raises the exponent, black-box
+/// S⇔D Sci face). Returns false when the text does not parse as
+/// a one-line result or is wider than the LCD.
+pub fn draw_result_line(screen: &mut [u8; 512], text: &str, y_top: i32) -> bool {
+    let Some(ast) = parse_expr(text) else { return false };
+    let lay = layout(&ast, Size::Full, true);
+    if lay.h > 9 || lay.w > LCD_W - 1 {
+        return false;
+    }
+    let mut none = None;
+    draw(&lay, screen, LCD_W - lay.w, y_top - 1, None, &[], None,
+        &mut none, false, false);
+    true
+}
+
 /// Paint the expression (and result, when present) as MathIO templates.
 /// Returns `false` without touching `screen` when the caller should use
 /// the flat rendering instead: unparseable input, or a stacked height
@@ -3476,7 +3545,12 @@ fn try_render_inner(
             // editing (black-box triple nesting + result).
             let expr_y = if beside && expr_lay.h > LCD_H {
                 LCD_H - expr_lay.h
-            } else if 1 + expr_lay.h <= result_y || beside {
+            } else if 1 + expr_lay.h < result_y || beside {
+                // A tall entry over a tall result shifts up one
+                // row, leaving a blank row between them, when
+                // their columns meet (41/152+263/41i exact result
+                // under the same tall entry, black-box); beside
+                // results keep the usual top row.
                 1
             } else {
                 0

@@ -470,6 +470,8 @@ pub fn glyph6(c: char) -> [u8; 6] {
         '^' => [4,10,17,0,0,0],
         '_' => [0,0,0,0,0,31],
         '/' => [0,1,2,4,8,16],
+        // Editor bottom-line fraction separator (1┘2, black-box).
+        '⌐' => [0,0,0,2,2,14],
         '=' => [0,0,31,0,31,0],
         '·' => [0,0,12,12,0,0],
         // Relational operators, as recorded on the INEQ relation

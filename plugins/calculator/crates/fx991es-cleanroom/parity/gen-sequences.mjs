@@ -649,5 +649,86 @@ for (const [id, keys, note] of [
   ["lineio-ans-roundtrip", "S:MODE 2 1 / 2 = MODE 2 MODE 1 Ans =", "Ans survives mode roundtrip"],
 ]) add(8, "round8-lane-c", id, keys, note);
 
+// Round 9 lane A: render faces (2027-01-02): the log-base
+// argument bracket always draws, TABLE prompt ▶ leaves/wraps
+// templates as in COMP, and a fraction integrand steps to the
+// integral/sigma bounds with the dx spacing of its ending.
+for (const [id, keys, note] of [
+  ["logbase-arg-bracket", "logbase 2 right 8", "log-base argument bracket draws unclosed"],
+  ["logbase-frac-arg-bracket", "logbase 2 right frac 1 down 2", "tall log-base argument bracket"],
+  ["table-logbase-frac-arg", "MODE 7 logbase 2 right frac 1 down 2", "TABLE log-base fraction argument"],
+  ["table-log-right-wrap", "MODE 7 log A:X right", "TABLE log argument right wraps"],
+  ["table-log-right-type", "MODE 7 log A:X right 5", "TABLE log right then type at start"],
+  ["table-sin-right-type", "MODE 7 sin A:X right 5", "TABLE sin right then type at start"],
+  ["table-sqrt-right-type", "MODE 7 sqrt A:X right 5", "TABLE radicand right closes"],
+  ["table-abs-right-type", "MODE 7 S:hyp A:X right 5", "TABLE Abs right closes"],
+  ["table-logbase-right-type", "MODE 7 logbase 2 right A:X right 5", "TABLE log-base argument right closes"],
+  ["table-frac-right-type", "MODE 7 frac 1 down 2 right 5", "TABLE fraction right exits"],
+  ["table-pow-right-type", "MODE 7 A:X pow 2 right 5", "TABLE exponent right exits"],
+  ["table-sin-pow-right", "MODE 7 sin A:X pow 2 right 5", "TABLE nested exponent right exits"],
+  ["int-frac-bounds", "int frac 1 down 2 right right 0 right 1", "fraction integrand to bounds"],
+  ["int-frac-down-bounds", "int frac 1 down 2 down 0 up 1", "fraction integrand down to lower bound"],
+  ["int-paren-frac-bounds", "int ( frac 1 down 2 right ) right 0 right 1", "tall-bracket integrand dx spacing"],
+  ["int-sin-frac-bounds", "int sin frac 1 down 2 down 0 up 1", "sin-of-fraction integrand bounds"],
+  ["int-logbase-frac-bounds", "int logbase 2 right frac 1 down 2 down 0 up 1", "log-base fraction integrand dx spacing"],
+  ["sigma-frac-bounds", "S:logbase frac 1 down 2 right right 0 right 1", "sigma fraction argument tall brackets"],
+]) add(9, "round9-laneA", id, keys, note);
+// Round 8 lane B render residuals: tall exact result under a
+// tall entry, fraction/mixed angle operand, S<=>D Fix/Sci/polar
+// two-line wrap (2027-01-02).
+for (const [id, keys, note] of [
+  ["tall-exact-cmplx", "MODE 2 frac 4 1 down 1 5 2 right + frac 2 6 3 down 4 1 right ENG =", "tall exact result shifts entry up"],
+  ["angle-frac-entry", "MODE 2 2 S:NEG frac 1 down 3 right", "fraction angle operand entry"],
+  ["angle-frac-frac-entry", "MODE 2 frac 1 down 2 right S:NEG frac 1 down 3 right", "fraction modulus and angle entry"],
+  ["angle-mixed-entry", "MODE 2 2 S:NEG S:frac 1 right 1 down 3 right", "mixed angle operand entry"],
+  ["ncr-frac-entry", "5 S:/ frac 1 down 3 right", "fraction after nCr"],
+  ["verify-frac-entry", "MODE down 2 1 S:6 4 frac 1 down 2 right", "fraction after VERIFY relation"],
+  ["sd-fix2-wrap", "S:MODE 6 2 MODE 2 3 + 4 ENG = SD", "S<=>D Fix2 wraps rect two lines"],
+  ["sd-fix2-unwrap", "S:MODE 6 2 MODE 2 3 + 4 ENG = SD SD", "second S<=>D unwraps"],
+  ["sd-sci2-wrap", "S:MODE 7 2 MODE 2 3 + 4 ENG = SD", "S<=>D Sci2 wraps with compressed x10"],
+  ["sd-sci-magnitude-wrap", "MODE 2 1 EXP 2 0 + 1 EXP 2 0 ENG = SD", "S<=>D sci magnitude wraps rect"],
+  ["sd-sci-small-wrap", "MODE 2 1 EXP NEG 2 0 + 2 EXP NEG 2 0 ENG = SD", "S<=>D tiny sci wraps rect"],
+  ["sd-polar-setup-wrap", "S:MODE down 3 2 MODE 2 3 + 4 ENG = SD", "S<=>D polar setup wraps r/angle"],
+  ["sd-polar-setup-exact", "S:MODE down 3 2 MODE 2 1 + ENG = SD", "S<=>D polar exact to decimal wrap"],
+  ["sd-fix2-real", "S:MODE 6 2 3 = SD", "S<=>D Fix2 real stays decimal"],
+  ["sd-fix2-imag", "S:MODE 6 2 MODE 2 4 ENG = SD", "S<=>D Fix2 imag-only stays one line"],
+  ["sd-fix2-log-wrap", "S:MODE 6 2 MODE 2 log 2 ) + log 3 ) ENG = SD", "S<=>D Fix2 decimal-only wraps"],
+]) add(8, "round8-laneB-render", id, keys, note);
+// Round 9 lane C render faces: fraction-first linear entry in
+// STAT/MATRIX/VECTOR, CALC/SOLVE prompt geometry, SETUP
+// Fix/Sci/Norm result faces (2027-01-02).
+for (const [id, keys, note] of [
+  ["stat-editor-frac-first", "MODE 3 1 frac 1 down 2", "STAT cell fraction-first linear"],
+  ["stat-editor-logbase", "MODE 3 1 logbase 2 right 8", "STAT cell log key is plain log("],
+  ["stat-expr-frac-first", "MODE 3 1 1 = AC frac 1 down 2", "STAT expr fraction-first linear"],
+  ["stat-expr-sqrt-decimal", "MODE 3 1 1 = AC sqrt 2 =", "STAT scalar result decimal, linear expr"],
+  ["stat-expr-pow-decimal", "MODE 3 1 1 = AC 2 pow 3 =", "STAT power linear expr"],
+  ["matrix-editor-frac-first", "MODE 6 1 5 frac 1 down 2", "MATRIX cell fraction-first linear"],
+  ["matrix-expr-frac-first", "MODE 6 1 5 1 = 2 = 3 = 4 = AC frac 1 down 2", "MATRIX expr fraction-first linear"],
+  ["vector-expr-frac-first", "MODE down 1 1 2 1 = 2 = AC frac 1 down 2", "VECTOR expr fraction-first linear"],
+  ["calc-frac-first", "A:X + 1 CALC frac 1 down 2", "CALC prompt fraction-first linear"],
+  ["calc-frac-exact", "A:X + 1 CALC frac 1 down 2 =", "CALC typed fraction keeps exact form"],
+  ["calc-sqrt-exact", "A:X + 1 CALC sqrt 2 =", "CALC typed root keeps exact form"],
+  ["calc-logbase-plain", "A:X + 1 CALC logbase 2 right 8 =", "CALC log key is plain log("],
+  ["calc-frac-nested", "A:X + 1 CALC frac frac 1 down 2 right down 3 =", "CALC nested fraction linear"],
+  ["solve-frac-value", "A:X sq - 2 S:CALC frac 3 down 2 =", "SOLVE guess fraction linear"],
+  ["fix-after-result", "1 / 3 = S:MODE 6 2", "Fix chosen after result re-derives exact"],
+  ["fix-after-sd", "1 / 3 = SD S:MODE 6 2", "Fix after S<=>D restores exact"],
+  ["norm-after-sd", "1 / 3 = SD S:MODE 8 2", "Norm after S<=>D restores exact"],
+  ["sci-after-sd", "1 / 3 = SD S:MODE 7 2", "Sci after S<=>D restores exact"],
+  ["fix0-after-result", "1 / 3 = S:MODE 6 0", "Fix0 after result"],
+  ["fix2-eng", "S:MODE 6 2 1 2 3 4 5 = ENG", "ENG wins over Fix display"],
+  ["eng-sd-inert", "S:MODE 6 2 1 2 3 4 5 = ENG SD", "S<=>D inert while ENG form shows"],
+  ["norm-small-after", "0 . 0 0 0 0 1 = S:MODE 8 1", "Norm after small result re-derives exact"],
+  ["stat-int-eaten", "MODE 3 1 1 = AC int A:X right 0 right 1", "integral key eaten in STAT"],
+  ["matrix-int-eaten", "MODE 6 1 5 1 = 2 = 3 = 4 = AC int A:X", "integral key eaten in MATRIX"],
+  ["stat-sigma-flat", "MODE 3 1 1 = AC S:logbase A:X right 0 right 1", "Sigma flat on STAT screen"],
+  ["lineio-sigma-flat", "S:MODE 2 S:logbase A:X right 0 right 1", "Sigma flat in LineIO"],
+  ["stat-editor-up-cursor", "MODE 3 1 1 2 up 3", "STAT cell up moves entry cursor to start"],
+  ["stat-q-empty-ans", "MODE 3 1 1 = 2 = 3 = AC S:1 5 2 =", "Distr Q( empty argument is Ans"],
+  ["stat-sin-result", "MODE 3 1 1 = AC sin 2 =", "STAT sin linear result face"],
+  ["dist-r-sci-band", "MODE 3 1 1 = 2 = 3 = AC S:1 5 3 3 ) =", "Distr sci result keeps small x10 band"],
+]) add(9, "round9-lane-c", id, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

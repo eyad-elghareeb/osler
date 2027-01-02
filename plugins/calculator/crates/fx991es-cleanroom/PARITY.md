@@ -2232,3 +2232,153 @@ denominator 518). WASM rebuilt under its content-hashed name
 residuals are the per-lane lists above (a handful of render faces
 per lane) plus AC-Break computes pinning no settled frame; still
 not whole-device 100% parity.
+
+## Round 9 lane A: render faces (2027-01-02)
+
+The three round-8 lane A residuals, probed by class (32 core
+sequences before: 4 exact, 12 blink-masked settled faces, 15
+diff, 1 big; after: 30 exact, 2 blink. 21 neighbour sequences
+after: 17 exact, 3 blink, 1 diff). Fixes: the `log_[base](arg)` argument
+bracket is a template bracket and always draws, tall with a
+fraction argument, in COMP and TABLE alike (a plain function
+argument still draws no `)` until typed); TABLE f(X)= ▶ leaves
+the innermost template as in COMP — a plain function/paren
+argument wraps to the start (`log(X` ▶ `5` is `5log(X`, the
+cursor face that was the residual), a radicand/Abs/log-base
+argument closes with `)`, a fraction denominator/exponent is
+grouped so following input binds outside it; a fraction (or
+exponent) integrand steps to the integral/sigma bounds with
+▶▶/▼/▲ instead of re-entering the denominator, the trailing
+dx sits three dots after an integrand ending in a tall closing
+bracket/bar and one dot otherwise, and a tall sigma argument
+gets tall brackets. 18 representative sequences entered the
+denominator as round 9 lane A (17 exact, 1 blink): **630 total,
+503 exact, 33 blink-only, 94 AC Break, 0 settled diffs**
+(settled denominator 536). Frame corpus 1130. Residual from
+the neighbour probes, documented not hidden: ▼ from a
+derivative fraction function (`d/dx(1/2` ▼ `3`, diff 75) and
+the tall-Abs/sqrt-fraction integrand vertical faces. Still not
+whole-device 100% parity. WASM rebuilt under its
+content-hashed name (sha256 b02aec70520c...), plugin version
+1.3.9.
+
+## Round 8 lane B render faces (2027-01-02)
+
+The three render residuals left by the lane B section above were
+re-probed black-box by class (72 constructed sequences: tall
+entry/result columns, fraction/mixed operands after `∠` and
+neighbouring operators, S⇔D under Fix/Sci/sci-magnitude/polar
+setup/conversion, real/imag-only, exact/decimal-only). Against
+the round-8 integration build: 47 exact, 2 blink-only, 14 diff,
+9 big. After the fixes: **70 exact, 2 blink-only, 0 diff, 0 big**
+(the 2 blink-only are pre-existing indicator-phase cases).
+
+Corrections to the earlier reading, established cell-by-cell:
+the S⇔D Fix2 face for `3+4i` is `3.00` / `+4.00i` — there is no
+`∠` overlay and no angle digits; the diagonal strokes are the
+ordinary `4` glyph. The earlier `+∠53.13i` description (and the
+clean-room code that drew it, ~100 dots off) was a misreading.
+Likewise `1/2∠1/3` is not a Syntax ERROR on the device: it
+renders both fractions at one level and computes (slowly — a
+single `=` can still show the entry during the settle scan).
+
+Fixes by class: when a tall exact result's column meets a tall
+entry's column with no blank row between, the entry shifts up
+one row (`41/152+263/41i` entry rows 1-15, result rows 17-31;
+beside-column results keep the usual top row); a fraction
+template opens after `∠`, `nCr`/`nPr`, VERIFY relations and the
+dot product, scoped so `2∠1/3` reads as 2∠(1/3), and a mixed
+template after an operator is scoped the same way (the unscoped
+mixed template after `∠` also panicked on a char boundary —
+fixed); S⇔D with no displayable exact form (plain exact
+suppressed under Fix/Sci, sci-notation magnitude, polar setup
+with no exact polar form) toggles the two-line decimal wrap in
+CMPLX instead of converting to polar — rectangular `3.00` /
+`+4.00i`, Sci components compressing `×10^` on both lines
+(`3.0×10^0` / `+4.0×10^0i`), polar setup `5` / `∠53.13010235` —
+while a ▶r∠θ conversion still only wraps, an exact-displayable
+form still cycles exact/decimal, a rectangular decimal with no
+exact form in Norm stays inert one-line, Fix/Sci real results
+stay decimal (`3` under Fix2 stays `3.00`), and imag-only
+Fix/Sci S⇔D stays one line (it previously crashed the WASM).
+
+16 representative fixed sequences entered the denominator as
+round 8 `round8-laneB-render` (all exact): full run **628 total,
+498 exact, 36 blink-only, 94 AC Break, 0 settled diffs**
+(settled denominator 534). Frame corpus 1135/1135 exact (11 new
+final frames recorded; slow computes whose final frame is still
+the entry pin nothing). Manual corpus 952 cases. WASM rebuilt
+under its content-hashed name (sha256 f1f6493fb699...), plugin
+version 1.3.9. Residuals, documented not hidden: `NEG 2∠30`
+still interrupted by AC Break and pins no settled frame; slow
+ROM computes (tall exact CMPLX, angle-fraction `=`) can leave
+the final frame pre-result even when the settle scan matches;
+unprobed combinations, timing, contrast and sound remain
+unmeasured. Still not whole-device 100% parity.
+
+## Round 9 lane C render faces (2027-01-02)
+
+Scope: the round 8 lane C residuals — fraction-first template
+entry in STAT/MATRIX, CALC-prompt fraction geometry, SETUP
+Fix/Norm result faces — probed by neighbouring class
+(218 constructed sequences). The main 80-sequence probe went
+from 42 exact, 9 blink-only, 19 diff, 6 big, 4 AC Break to
+74 exact, 6 blink-only, 0 settled diffs. Fixes landed by
+class: STAT/MATRIX/VECTOR calculation screens and editor
+bottom lines, CALC/SOLVE typed prompts, DIST parameter and
+TABLE Start/End/Step prompts all edit linearly (fraction key
+is the ┘ separator in entry order, `√(2`, `2^(3`, the log key
+is plain `log(` there — only TABLE f(X)= keeps the log-base
+template — ∫/d/dx keys are eaten on the linear screens while
+Σ/∏ are flat, ▶ leaves a fraction but not a power, ▲ in a
+STAT cell moves the entry cursor to the start); a typed CALC
+value keeps its exact form (`1┘2` in `X+1` answers `3/2`);
+STAT/MATRIX/VECTOR scalar results are decimal with the
+linear expression face, a Distr sci result keeps the small
+×10 band, and an empty Distr argument shows `Q(Ans`;
+choosing Fix/Sci/Norm re-derives the result form from
+scratch (exact form returns even after S⇔D, plain integers
+follow the new Fix/Sci, ENG form is dropped, DMS stays),
+ENG wins over the Fix display while Sci still bounds its
+mantissa, S⇔D is inert while the ENG form shows, and Fix0
+keeps its decimal point (`3.`). A linear-render crash on an
+unclosed log base is fixed.
+
+30 representative fixed sequences entered the denominator as
+round 9 lane C: full run **642 total, 511 exact, 37
+blink-only, 94 AC Break, 0 settled diffs** (settled
+denominator 548); 35 newly exact final frames recorded
+(frame corpus 1159, 1158 exact on a single render, one 12-dot cursor-blink phase). AC-Break sequences pin no settled
+frame. Residuals, documented not hidden: a STAT/MATRIX
+fraction-template result shows its decimal in a small band
+and S⇔D cycles small/wide decimal instead of exact
+(`1┘2 =` is small `0.5`, ~51 dots; the value is right), and
+Σ evaluation is AC-Break-interrupted on the oracle. Still
+not whole-device 100% parity. WASM rebuilt under its
+content-hashed name (sha256 363d1298d3aa...), plugin
+version 1.3.9.
+
+## Round 9 integration (2027-01-02)
+
+Lanes A (TABLE/integral/log faces), B (CMPLX tall/angle/S-D
+wrap) and C (linear entry, Fix/Norm) integrated on the
+round-8 base: denominator sequences unioned (18 + 16 + 30 new,
+regenerated deterministically), frame/manual corpora unioned,
+and the one semantic conflict resolved in lane B's favour —
+its removal of the misread S-D polar-overlay state stands, and
+lane C's result-form reset no longer touches that removed
+state. One WASM rebuilt for the integrated engine under its
+content-hashed name (sha256 5308aa568821...), plugin version
+1.3.9; the three lane WASM assets are gone.
+
+Full black-box harness on the integrated build: **676 total,
+548 exact, 34 blink-only, 94 AC Break, 0 settled diffs**
+(settled denominator 582). Frame corpus 1176 cases, 1175
+exact on a single render with one 12-dot cursor-blink phase
+(MAX_TOTAL_DOT_DIFF 12). Residuals, documented not hidden:
+lane A's derivative-fraction ▼ face and tall-Abs/sqrt-fraction
+integrand vertical faces; lane C's STAT/MATRIX small-band
+decimal S-D cycle for fraction-template results; AC-Break
+sequences pin no settled frame; unprobed combinations,
+timing, contrast and sound remain unmeasured. Still not
+whole-device 100% parity.
