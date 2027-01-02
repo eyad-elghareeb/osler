@@ -18,6 +18,8 @@
  * nonce (or none) and is refused without being spent.
  */
 
+import { randomNonce } from "./random";
+
 /** localStorage key for the pending nonce (via `@/lib/osler/local`). */
 export const GOOGLE_HANDOFF_BIND_KEY = "osler-google-handoff-bind";
 
@@ -29,7 +31,7 @@ export const GOOGLE_HANDOFF_BIND_SHAPE = /^[A-Za-z0-9_-]{16,128}$/;
 
 /** A fresh nonce for one Google sign-in attempt. */
 export function newGoogleHandoffBind(): string {
-  return `${crypto.randomUUID()}${crypto.randomUUID()}`.replace(/-/g, "");
+  return randomNonce();
 }
 
 /** What starting the flow stores, stamped so a stale nonce cannot be
