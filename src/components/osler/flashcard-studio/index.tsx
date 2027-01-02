@@ -239,7 +239,8 @@ function FlashcardStudioInner({
   const [ankiNode, setAnkiNode] = React.useState<ContentTreeNode | null>(null);
   const [ankiExporting, setAnkiExporting] = React.useState(false);
   const [pluginAnkiRefs, setPluginAnkiRefs] = React.useState<AnkiRef[]>([]);
-  const [pluginAnkiOpen, setPluginAnkiOpen] = React.useState(false);
+  const [pluginExportOpen, setPluginExportOpen] = React.useState(false);
+  const [pluginActionsOpen, setPluginActionsOpen] = React.useState(false);
 
   /* Validate a deep-linked deck so the studio stays mounted on a bad uid.
      A BRANCH uid is valid here: Study All on a folder syncs `?uid=<branch>`
@@ -1314,7 +1315,7 @@ function FlashcardStudioInner({
       // A sheet/panel over the card owns the keyboard. Without this, opening
       // the session sheet from inside study left the digits rating the card
       // hidden behind it and Esc closing the whole session under the sheet.
-      if (sessionDialogOpen || settingsOpen || notesOpen || reportOpen || resetConfirmOpen) return;
+      if (sessionDialogOpen || settingsOpen || notesOpen || reportOpen || resetConfirmOpen || pluginExportOpen || pluginActionsOpen) return;
       const actionId = matchSingleChordBinding(e, bindings, "flashcard");
       if (!actionId) return;
       switch (actionId) {
@@ -1350,7 +1351,7 @@ function FlashcardStudioInner({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, studyNode, bindings, sessionDialogOpen, settingsOpen, notesOpen, reportOpen, resetConfirmOpen]);
+  }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, studyNode, bindings, sessionDialogOpen, settingsOpen, notesOpen, reportOpen, resetConfirmOpen, pluginExportOpen, pluginActionsOpen]);
 
   // The card is a single scrolling surface, not a swipe gallery: a long
   // question or answer scrolls under the thumb instead of paging away. The
@@ -1627,7 +1628,7 @@ function FlashcardStudioInner({
     }
     if (refs.length === 0) { toast({ title: t("flash.anki.empty") }); return; }
     setPluginAnkiRefs(refs.slice(0, 500));
-    setPluginAnkiOpen(true);
+    setPluginExportOpen(true);
   }
 
   /** Export a folder (or leaf deck) to Anki TSV — branches aggregate. */
@@ -2180,7 +2181,7 @@ function FlashcardStudioInner({
           </div>
           {sessionDialog}
           {resetDialog}
-          <PluginAnkiExportDialog open={pluginAnkiOpen} onOpenChange={setPluginAnkiOpen} refs={pluginAnkiRefs} />
+          <PluginAnkiExportDialog open={pluginExportOpen} onOpenChange={setPluginExportOpen} refs={pluginAnkiRefs} />
         </div>
       </div>
     );
@@ -2302,7 +2303,7 @@ function FlashcardStudioInner({
               onClick={() => {
                 haptic("light");
                 setPluginAnkiRefs([{ kind: "flashcard", uid: currentDeckUid, id: sourceCardId(currentCard.reviewId) }]);
-                setPluginAnkiOpen(true);
+                setPluginExportOpen(true);
               }}
               className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
               title={t("anki.export")}
@@ -2313,6 +2314,7 @@ function FlashcardStudioInner({
           ) : null}
           <PluginActionMenu
             surface="flashcard"
+            onOpenChange={setPluginActionsOpen}
             disabled={!flipped}
             disabledTitle={t("plugins.actionsAfterReveal")}
             context={{ packUid: currentDeckUid || studyNode?.uid, cardId: currentCard.reviewId }}
@@ -2645,7 +2647,7 @@ function FlashcardStudioInner({
         subpage={pathNodes.map((folder, depth) => renderFolderPage(folder, depth))}
         onBack={() => popFolder()}
       />
-      <PluginAnkiExportDialog open={pluginAnkiOpen} onOpenChange={setPluginAnkiOpen} refs={pluginAnkiRefs} />
+      <PluginAnkiExportDialog open={pluginExportOpen} onOpenChange={setPluginExportOpen} refs={pluginAnkiRefs} />
       <AnkiExportDialog
         node={ankiNode}
         exporting={ankiExporting}

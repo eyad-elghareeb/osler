@@ -33,6 +33,7 @@ export function PluginActionMenu({
   disabledTitle,
   placement = "bottom",
   buttonClassName,
+  onOpenChange,
 }: {
   surface: ActionSurface;
   /** Identifiers only — the server keeps just the keys this surface owns. */
@@ -41,6 +42,10 @@ export function PluginActionMenu({
   disabledTitle?: string;
   placement?: "bottom" | "top";
   buttonClassName?: string;
+  /** Hosts with session keyboard shortcuts gate them on this: an open menu
+   *  owns the keyboard, so digits/arrows must not act on the card or
+   *  question behind it. */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { t, lang } = useI18n();
   const { toast } = useToast();
@@ -51,6 +56,15 @@ export function PluginActionMenu({
   const [confirmKey, setConfirmKey] = React.useState<string | null>(null);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
+
+  const onOpenChangeRef = React.useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  React.useEffect(() => {
+    onOpenChangeRef.current?.(open);
+  }, [open]);
+  // Unmounting while open must not leave the host gating its keyboard on a
+  // menu that no longer exists.
+  React.useEffect(() => () => onOpenChangeRef.current?.(false), []);
 
   const items = React.useMemo(
     () => (restricted ? [] : eligibleSurfaceActions(surfaces.actions, surface)),
