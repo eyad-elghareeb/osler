@@ -2579,7 +2579,7 @@ function csvRow(cells: unknown[]): string {
   return cells.map(csvEscape).join(",");
 }
 
-function csvResponse(origin: string, log: ExamLogger, filename: string, body: string, nowMs: number): Response {
+export function csvResponse(origin: string, log: ExamLogger, filename: string, body: string, nowMs: number): Response {
   // BOM keeps Excel happy with UTF-8 (student names are often non-ASCII).
   const text = `\uFEFF${body}`;
   return new Response(text, {
@@ -3056,7 +3056,7 @@ async function gradingExportCsv(ctx: ExamRouteCtx, examIdFilter: string | null):
       Array.isArray(it.rubric) ? it.rubric.join(" | ") : "",
     ]));
   }
-  return csvResponse(ctx.origin, ctx.log, "osler-written-grading.csv", "\uFEFF" + lines.join("\r\n"), ctx.now());
+  return csvResponse(ctx.origin, ctx.log, "osler-written-grading.csv", lines.join("\r\n"), ctx.now());
 }
 
 /** Minimal RFC-4180-style CSV row parser: quoted fields, "" escapes, CR/LF/
