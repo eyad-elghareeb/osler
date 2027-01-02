@@ -187,7 +187,18 @@ const CASES: &[(&str, &str, &str)] = &[
     ("calc prompt ac blanks", "A:X + 1 CALC AC 2 + 2 =", "4"),
     ("solve prompt ac blanks", "A:X + 2 A:CALC 5 S:CALC AC 2 + 2 =", "4"),
     ("solve result reprompt", "A:X + 2 A:CALC 5 S:CALC 0 = = 0 =", "3\nL-R=0"),
-    ("calc prompt fraction value", "A:X + 1 CALC 1 frac 2 =", "1.5"),
+    ("calc prompt fraction value", "A:X + 1 CALC 1 frac 2 =", "3/2"),
+    // Round 9 lane C: linear entry faces, exact typed CALC
+    // values, SETUP Fix/Sci/Norm re-deriving the result form.
+    ("calc prompt sqrt value", "A:X + 1 CALC sqrt 2 =", "1+√2"),
+    ("calc prompt log plain", "A:X + 1 CALC logbase 2 right 8 =", "2.447158031"),
+    ("stat sqrt decimal", "MODE 3 1 1 = AC sqrt 2 =", "1.414213562"),
+    ("stat int eaten", "MODE 3 1 1 = AC int A:X right 0 right 1 =", "0"),
+    ("fix after sd exact", "1 / 3 = SD S:MODE 6 2", "1/3"),
+    ("norm after sd exact", "1 / 3 = SD S:MODE 8 2", "1/3"),
+    ("fix2 eng wins", "S:MODE 6 2 1 2 3 4 5 = ENG", "12.345×10^3"),
+    ("eng sd inert", "1 2 3 4 5 = ENG SD", "12.345×10^3"),
+    ("fix0 integer dot", "S:MODE 6 0 1 + 2 =", "3."),
     // ── Calculus templates ─────────────────────────────────────
     ("integral x2", "int A:X sq down 0 up 1 right =", "0.3333333333"),
     ("integral x", "int A:X down 0 up 2 right =", "2"),

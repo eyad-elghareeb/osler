@@ -645,3 +645,33 @@
 8	round8-laneB-render	sd-fix2-real	S:MODE 6 2 3 = SD	S<=>D Fix2 real stays decimal
 8	round8-laneB-render	sd-fix2-imag	S:MODE 6 2 MODE 2 4 ENG = SD	S<=>D Fix2 imag-only stays one line
 8	round8-laneB-render	sd-fix2-log-wrap	S:MODE 6 2 MODE 2 log 2 ) + log 3 ) ENG = SD	S<=>D Fix2 decimal-only wraps
+9	round9-lane-c	stat-editor-frac-first	MODE 3 1 frac 1 down 2	STAT cell fraction-first linear
+9	round9-lane-c	stat-editor-logbase	MODE 3 1 logbase 2 right 8	STAT cell log key is plain log(
+9	round9-lane-c	stat-expr-frac-first	MODE 3 1 1 = AC frac 1 down 2	STAT expr fraction-first linear
+9	round9-lane-c	stat-expr-sqrt-decimal	MODE 3 1 1 = AC sqrt 2 =	STAT scalar result decimal, linear expr
+9	round9-lane-c	stat-expr-pow-decimal	MODE 3 1 1 = AC 2 pow 3 =	STAT power linear expr
+9	round9-lane-c	matrix-editor-frac-first	MODE 6 1 5 frac 1 down 2	MATRIX cell fraction-first linear
+9	round9-lane-c	matrix-expr-frac-first	MODE 6 1 5 1 = 2 = 3 = 4 = AC frac 1 down 2	MATRIX expr fraction-first linear
+9	round9-lane-c	vector-expr-frac-first	MODE down 1 1 2 1 = 2 = AC frac 1 down 2	VECTOR expr fraction-first linear
+9	round9-lane-c	calc-frac-first	A:X + 1 CALC frac 1 down 2	CALC prompt fraction-first linear
+9	round9-lane-c	calc-frac-exact	A:X + 1 CALC frac 1 down 2 =	CALC typed fraction keeps exact form
+9	round9-lane-c	calc-sqrt-exact	A:X + 1 CALC sqrt 2 =	CALC typed root keeps exact form
+9	round9-lane-c	calc-logbase-plain	A:X + 1 CALC logbase 2 right 8 =	CALC log key is plain log(
+9	round9-lane-c	calc-frac-nested	A:X + 1 CALC frac frac 1 down 2 right down 3 =	CALC nested fraction linear
+9	round9-lane-c	solve-frac-value	A:X sq - 2 S:CALC frac 3 down 2 =	SOLVE guess fraction linear
+9	round9-lane-c	fix-after-result	1 / 3 = S:MODE 6 2	Fix chosen after result re-derives exact
+9	round9-lane-c	fix-after-sd	1 / 3 = SD S:MODE 6 2	Fix after S<=>D restores exact
+9	round9-lane-c	norm-after-sd	1 / 3 = SD S:MODE 8 2	Norm after S<=>D restores exact
+9	round9-lane-c	sci-after-sd	1 / 3 = SD S:MODE 7 2	Sci after S<=>D restores exact
+9	round9-lane-c	fix0-after-result	1 / 3 = S:MODE 6 0	Fix0 after result
+9	round9-lane-c	fix2-eng	S:MODE 6 2 1 2 3 4 5 = ENG	ENG wins over Fix display
+9	round9-lane-c	eng-sd-inert	S:MODE 6 2 1 2 3 4 5 = ENG SD	S<=>D inert while ENG form shows
+9	round9-lane-c	norm-small-after	0 . 0 0 0 0 1 = S:MODE 8 1	Norm after small result re-derives exact
+9	round9-lane-c	stat-int-eaten	MODE 3 1 1 = AC int A:X right 0 right 1	integral key eaten in STAT
+9	round9-lane-c	matrix-int-eaten	MODE 6 1 5 1 = 2 = 3 = 4 = AC int A:X	integral key eaten in MATRIX
+9	round9-lane-c	stat-sigma-flat	MODE 3 1 1 = AC S:logbase A:X right 0 right 1	Sigma flat on STAT screen
+9	round9-lane-c	lineio-sigma-flat	S:MODE 2 S:logbase A:X right 0 right 1	Sigma flat in LineIO
+9	round9-lane-c	stat-editor-up-cursor	MODE 3 1 1 2 up 3	STAT cell up moves entry cursor to start
+9	round9-lane-c	stat-q-empty-ans	MODE 3 1 1 = 2 = 3 = AC S:1 5 2 =	Distr Q( empty argument is Ans
+9	round9-lane-c	stat-sin-result	MODE 3 1 1 = AC sin 2 =	STAT sin linear result face
+9	round9-lane-c	dist-r-sci-band	MODE 3 1 1 = 2 = 3 = AC S:1 5 3 3 ) =	Distr sci result keeps small x10 band

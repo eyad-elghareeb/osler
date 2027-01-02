@@ -2647,17 +2647,20 @@ pub fn format_value(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng
     }
 }
 fn format_value_f64(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: Option<i32>) -> String {
-    if v == 0.0 { if let Some(exp) = eng { return format!("0×10^{exp}"); } return match fix { Some(f) => format!("{:.*}", f as usize, 0.0), None => "0".into() }; }
+    if v == 0.0 { if let Some(exp) = eng { return format!("0×10^{exp}"); } return match fix { Some(0) => "0.".into(), Some(f) => format!("{:.*}", f as usize, 0.0), None => "0".into() }; }
+    // ENG form wins over Fix/Sci (black-box, see decimal.rs).
+    if let Some(exp) = eng {
+        let mant = v / 10f64.powi(exp);
+        return format!("{}×10^{}", trim_num(mant, 9), exp);
+    }
     if let Some(f) = fix {
         if v.abs() >= 1e10 { return sci_format(v, 9); }
+        // Fix0 keeps the decimal point (`3.`, black-box).
+        if f == 0 { return format!("{:.0}.", v); }
         return format!("{:.*}", f as usize, v);
     }
     if let Some(s) = sci {
         return sci_format(v, s as usize);
-    }
-    if let Some(exp) = eng {
-        let mant = v / 10f64.powi(exp);
-        return format!("{}×10^{}", trim_num(mant, 9), exp);
     }
     let a = v.abs();
     let use_sci = if norm2 { a >= 1e10 || a < 1e-9 } else { a >= 1e10 || a < 0.01 };

@@ -687,14 +687,15 @@ mod stat_key_tests {
         assert_eq!(stat_token(&mut c, &[4, 1]), "2"); // n unchanged
         // Empty = moves down a column without creating a line,
         // but = on the last data row stays there (black-box
-        // lane B); an arrow commits a typed value before moving.
+        // lane B); arrows while a value is being typed do not
+        // commit it (black-box round 9: 12 ▲ 3 edits 312).
         press(&mut c, &[66, 7, d(1), d(2), UP, UP, 96, 96]);
         assert!(c.result_text().lines().nth(2).unwrap().starts_with("2 >"));
         c.press(DOWN);
-        press(&mut c, &[d(9), UP]); // type 9, arrow commits it
+        press(&mut c, &[d(9), UP]); // type 9, arrow keeps editing
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[4, 1]), "3");
-        assert_eq!(stat_token(&mut c, &[3, 2]), "4.5");
+        assert_eq!(stat_token(&mut c, &[4, 1]), "2");
+        assert_eq!(stat_token(&mut c, &[3, 2]), "-4.5");
     }
 
     #[test]

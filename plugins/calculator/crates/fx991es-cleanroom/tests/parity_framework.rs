@@ -35,6 +35,8 @@ const REQUIRED_TOPICS: &[&str] = &[
     "round9-laneA",
     // Round 8 lane B render residuals.
     "round8-laneB-render",
+    // Round 9 lane C render faces.
+    "round9-lane-c",
 ];
 
 fn ratchet_number(key: &str) -> usize {

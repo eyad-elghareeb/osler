@@ -2314,3 +2314,44 @@ ROM computes (tall exact CMPLX, angle-fraction `=`) can leave
 the final frame pre-result even when the settle scan matches;
 unprobed combinations, timing, contrast and sound remain
 unmeasured. Still not whole-device 100% parity.
+## Round 9 lane C render faces (2027-01-02)
+
+Scope: the round 8 lane C residuals — fraction-first template
+entry in STAT/MATRIX, CALC-prompt fraction geometry, SETUP
+Fix/Norm result faces — probed by neighbouring class
+(218 constructed sequences). The main 80-sequence probe went
+from 42 exact, 9 blink-only, 19 diff, 6 big, 4 AC Break to
+74 exact, 6 blink-only, 0 settled diffs. Fixes landed by
+class: STAT/MATRIX/VECTOR calculation screens and editor
+bottom lines, CALC/SOLVE typed prompts, DIST parameter and
+TABLE Start/End/Step prompts all edit linearly (fraction key
+is the ┘ separator in entry order, `√(2`, `2^(3`, the log key
+is plain `log(` there — only TABLE f(X)= keeps the log-base
+template — ∫/d/dx keys are eaten on the linear screens while
+Σ/∏ are flat, ▶ leaves a fraction but not a power, ▲ in a
+STAT cell moves the entry cursor to the start); a typed CALC
+value keeps its exact form (`1┘2` in `X+1` answers `3/2`);
+STAT/MATRIX/VECTOR scalar results are decimal with the
+linear expression face, a Distr sci result keeps the small
+×10 band, and an empty Distr argument shows `Q(Ans`;
+choosing Fix/Sci/Norm re-derives the result form from
+scratch (exact form returns even after S⇔D, plain integers
+follow the new Fix/Sci, ENG form is dropped, DMS stays),
+ENG wins over the Fix display while Sci still bounds its
+mantissa, S⇔D is inert while the ENG form shows, and Fix0
+keeps its decimal point (`3.`). A linear-render crash on an
+unclosed log base is fixed.
+
+30 representative fixed sequences entered the denominator as
+round 9 lane C: full run **642 total, 511 exact, 37
+blink-only, 94 AC Break, 0 settled diffs** (settled
+denominator 548); 35 newly exact final frames recorded
+(frame corpus 1159, 1158 exact on a single render, one 12-dot cursor-blink phase). AC-Break sequences pin no settled
+frame. Residuals, documented not hidden: a STAT/MATRIX
+fraction-template result shows its decimal in a small band
+and S⇔D cycles small/wide decimal instead of exact
+(`1┘2 =` is small `0.5`, ~51 dots; the value is right), and
+Σ evaluation is AC-Break-interrupted on the oracle. Still
+not whole-device 100% parity. WASM rebuilt under its
+content-hashed name (sha256 363d1298d3aa...), plugin
+version 1.3.9.

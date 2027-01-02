@@ -465,14 +465,16 @@ impl Decimal15 {
         let rounded = self.round_to_places(places as i32);
         if rounded.is_zero() {
             return if places == 0 {
-                "0".into()
+                // Fix0 keeps the decimal point (`0.`, black-box).
+                "0.".into()
             } else {
                 format!("0.{}", "0".repeat(places))
             };
         }
         let plain = rounded.to_plain_string();
         if places == 0 {
-            return plain;
+            // Fix0 keeps the decimal point (`3.`, black-box).
+            return if plain.contains('.') { plain } else { format!("{plain}.") };
         }
         match plain.find('.') {
             Some(i) => {
@@ -530,6 +532,17 @@ impl Decimal15 {
                 None => "0".into(),
             };
         }
+        // ENG form wins over Fix/Sci (black-box: Fix2 12345 ENG
+        // is 12.345×10^3, not 12345.00; Sci2 likewise).
+        if let Some(exp) = eng {
+            // `eng` is the explicit engineering exponent the ENG
+            // key state tracks (see Calc::eng_step).
+            let mantissa = Self { exp: self.exp - exp, ..*self };
+            // Sci still bounds the ENG mantissa's figures
+            // (Sci2 12345 ENG is 12.3×10^3, black-box).
+            let sig = sci.map_or(10, |s| (s.max(0) + 1) as usize);
+            return format!("{}×10^{}", mantissa.round_to_sig(sig).to_plain_string(), exp);
+        }
         if let Some(f) = fix {
             if self.exp >= 10 {
                 return self.sci_string(10);
@@ -538,12 +551,6 @@ impl Decimal15 {
         }
         if let Some(s) = sci {
             return self.sci_string_trailing((s.max(0) + 1) as usize, true);
-        }
-        if let Some(exp) = eng {
-            // `eng` is the explicit engineering exponent the ENG
-            // key state tracks (see Calc::eng_step).
-            let mantissa = Self { exp: self.exp - exp, ..*self };
-            return format!("{}×10^{}", mantissa.round_to_sig(10).to_plain_string(), exp);
         }
         let rounded = self.round_to_sig(sig);
         let use_sci = if norm2 {
