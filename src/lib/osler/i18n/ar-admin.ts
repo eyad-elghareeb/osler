@@ -1154,6 +1154,8 @@ export const arAdmin = {
     "admin.review.publishAll": "نشر الكل",
     "admin.review.discardAll": "تجاهل الكل",
     "admin.review.confirmBulkReject": "رفض {n} مقترح؟",
+    "admin.review.confirmApproveAllTitle": "اعتماد كل المقترحات ({n})؟",
+    "admin.review.confirmApproveAllBody": "كل المقترحات المعلّقة هتتعتمد وتتنشر للطلاب، بما فيها اللي مفتحتهاش.",
     "admin.review.confirmStagedPublishTitle": "نشر الملفات المرحلية؟",
     "admin.review.confirmStagedPublishBody": "ستظهر {files} ملفًا في {folders} مجلدًا للطلاب.",
     "admin.review.confirmStagedDiscardTitle": "تجاهل الملفات المرحلية؟",

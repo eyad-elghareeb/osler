@@ -117,6 +117,12 @@ export function ReviewQueue() {
 
   // Shared bulk-reject reason dialog.
   const [rejectTargets, setRejectTargets] = useState<string[] | null>(null);
+  // Approve-all confirmation: approving publishes to students, and this
+  // button sits beside Approve selected — one misclick used to publish
+  // the whole pending queue with no dialog, while reject-all and the
+  // staged publish/discard pair already confirm. Selected approvals
+  // stay direct: ticking rows is the deliberate act there.
+  const [approveAllConfirm, setApproveAllConfirm] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
 
   // Staged publish/discard confirmation — both are consequential (one ships
@@ -149,7 +155,7 @@ export function ReviewQueue() {
     if (sortedItems.length === 0) return;
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextInput(e.target)) return;
-      if (busy || rejectTargets || stagedConfirm) return;
+      if (busy || rejectTargets || stagedConfirm || approveAllConfirm) return;
       const actionId = matchSingleChordBinding(e, bindings, "admin");
       if (!actionId) return;
       const focusItem = sortedItems[Math.min(focusIdx, sortedItems.length - 1)];
@@ -199,7 +205,7 @@ export function ReviewQueue() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [sortedItems, focusIdx, selectedPending, busy, rejectTargets, stagedConfirm, bindings, router, approveMany]);
+  }, [sortedItems, focusIdx, selectedPending, busy, rejectTargets, stagedConfirm, approveAllConfirm, bindings, router, approveMany]);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -685,7 +691,7 @@ export function ReviewQueue() {
                   size="sm"
                   className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70 active:bg-success-soft"
                   disabled={busy || items.length === 0}
-                  onClick={() => approveMany(items.map((i) => i.id))}
+                  onClick={() => { haptic("selection"); setApproveAllConfirm(true); }}
                 >
                   <CheckCircle2 className="me-1.5 size-3.5" />
                   {t("admin.review.approveAll")}
@@ -1020,6 +1026,25 @@ export function ReviewQueue() {
         packPath={studentPreview?.target_path}
       />
 
+      {/* Approve-all confirmation — publishing the whole queue is the
+          consequential bulk act here, so it confirms like reject-all. */}
+      <AlertDialog open={approveAllConfirm} onOpenChange={(o) => { if (!o && !busy) setApproveAllConfirm(false); }}>
+        <AlertDialogContent className="p-4 sm:p-6">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("admin.review.confirmApproveAllTitle", { n: String(items.length) })}</AlertDialogTitle>
+            <AlertDialogDescription>{t("admin.review.confirmApproveAllBody")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy || items.length === 0}
+              onClick={() => { setApproveAllConfirm(false); void approveMany(items.map((i) => i.id)); }}
+            >
+              {t("admin.review.approveAll")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {/* Bulk reject reason dialog */}
       <AlertDialog open={rejectTargets !== null} onOpenChange={(o) => { if (!o) setRejectTargets(null); }}>
         <AlertDialogContent className="p-4 sm:p-6">

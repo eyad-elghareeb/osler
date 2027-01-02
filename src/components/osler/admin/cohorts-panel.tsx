@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useAdminIdentityOptional } from "@/components/osler/admin/admin-context";
 import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
@@ -53,18 +54,24 @@ import {
 
 function FlagSwitch({
   label,
+  subject,
   checked,
   disabled,
   onChange,
 }: {
   label: string;
+  /** The cohort/semester this switch belongs to: every row repeats the
+   *  same visible "Listed"/"Guests may enter" labels, so the accessible
+   *  name carries the subject or a screen reader hears three identical
+   *  switches with no way to tell which slice each one flips. */
+  subject: string;
   checked: boolean;
   disabled: boolean;
   onChange: (next: boolean) => void;
 }) {
   return (
     <label className="flex min-h-11 items-center gap-2 text-sm">
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} aria-label={label} />
+      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} aria-label={`${label} — ${subject}`} />
       <span>{label}</span>
     </label>
   );
@@ -72,6 +79,7 @@ function FlagSwitch({
 
 export function CohortsPanel() {
   const { t } = useI18n();
+  const identity = useAdminIdentityOptional();
   const { toast } = useToast();
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -185,6 +193,21 @@ export function CohortsPanel() {
     canManageCohort(cohortId) ||
     manageGrants.some((g) => g.cohortId === cohortId && g.semesterId === semesterId);
   const canGrant = isInstance || publishBatches.size > 0;
+  // Revoking mirrors the Worker's mayGrant rank, not just the slice:
+  // a batch_admin (whole-batch or semester-bound) may revoke only a
+  // content_admin below them, never a peer batch_admin — their own
+  // grant included. Offering Revoke on a peer row only ever produced
+  // the Worker's 403 toast after the confirm dialog.
+  const canRevokeGrant = (grant: AdminStaffGrant) =>
+    // The Worker also refuses revoking your own instance grant, so an
+    // instance admin is not offered it on their own row either.
+    !(grant.role === "instance_admin" && !!identity && grant.userId === identity.user.id) &&
+    (isInstance ||
+    (grant.role === "content_admin" &&
+      !!grant.cohortId &&
+      (wholeBatches.has(grant.cohortId) ||
+        (!!grant.semesterId &&
+          manageGrants.some((g) => g.cohortId === grant.cohortId && g.semesterId === grant.semesterId)))));
   const grantableBatches = batches.filter((c) => canManageBatch(c.id));
   const effectiveGrantCohort = grantCohort || grantableBatches[0]?.id || "";
   // Semesters the grant form may bind to: a whole-batch (or instance)
@@ -295,12 +318,14 @@ export function CohortsPanel() {
             <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1">
               <FlagSwitch
                 label={t("admin.cohorts.listed")}
+                subject={cohort.label}
                 checked={cohort.listed}
                 disabled={busy === cohort.id || !canManageCohort(cohort.id)}
                 onChange={(listed) => void run(cohort.id, async () => { await adminApi.updateCohort(cohort.id, { listed }); }, "admin.cohorts.updated")}
               />
               <FlagSwitch
                 label={t("admin.cohorts.guestOpen")}
+                subject={cohort.label}
                 checked={cohort.guestOpen}
                 disabled={busy === cohort.id || !canManageCohort(cohort.id)}
                 onChange={(guestOpen) => void run(cohort.id, async () => { await adminApi.updateCohort(cohort.id, { guestOpen }); }, "admin.cohorts.updated")}
@@ -311,6 +336,7 @@ export function CohortsPanel() {
                 variant="ghost"
                 size="sm"
                 className="min-h-11 gap-1.5"
+                aria-label={`${cohort.status === "archived" ? t("admin.cohorts.restore") : t("admin.cohorts.archive")} — ${cohort.label}`}
                 disabled={busy === cohort.id}
                 onClick={() =>
                   void run(
@@ -348,12 +374,14 @@ export function CohortsPanel() {
                     <span className="ms-auto flex flex-wrap items-center gap-x-5">
                       <FlagSwitch
                         label={t("admin.cohorts.listed")}
+                        subject={`${cohort.label} · ${semester.label}`}
                         checked={semester.listed}
                         disabled={busy === semester.id || !canManageSemester(cohort.id, semester.id)}
                         onChange={(listed) => void run(semester.id, async () => { await adminApi.updateSemester(semester.id, { listed }); }, "admin.cohorts.updated")}
                       />
                       <FlagSwitch
                         label={t("admin.cohorts.guestOpen")}
+                        subject={`${cohort.label} · ${semester.label}`}
                         checked={semester.guestOpen}
                         disabled={busy === semester.id || !canManageSemester(cohort.id, semester.id)}
                         onChange={(guestOpen) => void run(semester.id, async () => { await adminApi.updateSemester(semester.id, { guestOpen }); }, "admin.cohorts.updated")}
@@ -363,6 +391,7 @@ export function CohortsPanel() {
                         variant="ghost"
                         size="sm"
                         className="min-h-11 gap-1.5"
+                        aria-label={`${semester.status === "archived" ? t("admin.cohorts.restore") : t("admin.cohorts.archive")} — ${cohort.label} · ${semester.label}`}
                         disabled={busy === semester.id || !canManageSemester(cohort.id, semester.id)}
                         onClick={() =>
                           void run(
@@ -488,10 +517,10 @@ export function CohortsPanel() {
                 </Badge>
                 <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{grant.cohortId ?? t("admin.staff.global")}</Badge>
                 {grant.semesterId ? <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{grant.semesterId}</Badge> : null}
-                {canGrant && (isInstance || (grant.cohortId && (wholeBatches.has(grant.cohortId) || (grant.semesterId && manageGrants.some((g) => g.cohortId === grant.cohortId && g.semesterId === grant.semesterId))))) ? (
+                {canGrant && canRevokeGrant(grant) ? (
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button type="button" variant="ghost" size="sm" className="ms-auto min-h-11 gap-1.5" disabled={busy === grant.id}>
+                      <Button type="button" variant="ghost" size="sm" className="ms-auto min-h-11 gap-1.5" aria-label={`${t("admin.staff.revoke")} — ${grant.displayName || grant.username || grant.userId}`} disabled={busy === grant.id}>
                         <Trash2 className="size-4" aria-hidden />{t("admin.staff.revoke")}
                       </Button>
                     </AlertDialogTrigger>
