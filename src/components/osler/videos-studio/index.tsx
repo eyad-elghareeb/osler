@@ -55,7 +55,7 @@ import {
 import { setImmersiveMode } from "../immersive-mode";
 import { useToast } from "@/hooks/use-toast";
 import { useI18n } from "../i18n-provider";
-import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState, StaleTreeBanner } from "../ui-primitives";
+import { HubSkeleton, EmptyState, ComingSoonState, InstanceEmptyState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState, StaleTreeBanner } from "../ui-primitives";
 import { NavigationStack } from "../navigation-stack";
 import {
   haptic,
@@ -837,7 +837,7 @@ export function VideosStudio({
               }
             />
           ) : (
-            <ComingSoonState icon={VideoIcon} />
+            <InstanceEmptyState icon={VideoIcon} title={t("videos.empty")} />
           )
         ) : filteredRoots.length === 0 ? (
           <EmptyState icon={Folder} title={t("videos.empty")} description={t("videos.emptyDesc")} />

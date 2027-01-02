@@ -87,7 +87,7 @@
 The Osler design system lives in three places:
 
 1. **CSS design tokens** — `src/app/globals.css` declares the color, radius, and font tokens in the `@theme inline` block, then maps them to light/dark/custom-theme values in `:root`, `.light`, and `.theme-<id>` blocks.
-2. **Shared primitives** — `src/components/osler/ui-primitives.tsx` exports `PageHeader`, `SectionHeading`, `StatTile`, `EmptyState`, `LoadingState`, `OslerCard`, `InteractiveCard`. These are the canonical implementations of those patterns.
+2. **Shared primitives** — `src/components/osler/ui-primitives/` exports `PageHeader`, `SectionHeading`, `StatTile`, `EmptyState`, `LoadingState`, `OslerCard`, `InteractiveCard`. These are the canonical implementations of those patterns.
 3. **CSS utility classes** — `src/app/globals.css` defines `.osler-*` utility classes (`.osler-page`, `.osler-page__inner`, `.osler-page-header`, `.osler-section-heading`, `.osler-card--*`, `.osler-stat-tile--*`, `.osler-empty`, `.osler-loading`, `.osler-icon-btn`) that encode the canonical Tailwind recipe for each pattern.
 
 **When in doubt, prefer primitives over raw Tailwind.** The primitives pull the recipe from one place, so a future tweak to spacing or typography ripples through every view automatically.
@@ -233,7 +233,7 @@ Pick exactly one padding scale per card, and prefer `.osler-card--*` CSS classes
 - **Default** size: `rounded-xl p-4` with `text-2xl font-bold tabular-nums` value.
 - **Compact** size (`compact` prop): `rounded-xl p-3.5` with `text-xl font-bold` value. Use in dense 3-column grids (QBank / Flashcard hub stat bars).
 - The label is always `.osler-stat-tile__label` (`text-2xs` 11px, medium, uppercase, tracking-wider, muted; +10% in Arabic).
-- Never duplicate the StatTile component across views — import from `ui-primitives.tsx`.
+- Never duplicate the StatTile component across views — import from `ui-primitives/`.
 
 ### Empty states (`<EmptyState>`)
 
@@ -394,7 +394,7 @@ Never hardcode `bottom-4` / `bottom-24` for a floating surface. The number is on
 ### What to do when extending the design system
 
 1. **Adding a new semantic token** (e.g. `--info-soft`): declare it in `:root` and `.light`, add it to the `@theme inline` mapping, then verify Tailwind generates `text-info-soft` / `bg-info-soft` utilities by using it in a component.
-2. **Adding a new shared primitive**: add it to `src/components/osler/ui-primitives.tsx`. Export it as a named export. Add a corresponding `.osler-*` CSS class in `globals.css` if the recipe is non-trivial.
+2. **Adding a new shared primitive**: add it to `src/components/osler/ui-primitives/`. Export it as a named export. Add a corresponding `.osler-*` CSS class in `globals.css` if the recipe is non-trivial.
 3. **Adding a new CSS utility class**: declare it in `globals.css` under the `Osler Design System` section. Use `@apply` only with real Tailwind utilities — never `@apply` another custom class (Tailwind v4 rejects that).
 4. **Migrating an existing view**: prefer mechanical, surgical edits that swap hand-rolled Tailwind for the shared primitive. Do not restructure the view's component tree. Keep all behavior identical.
 
@@ -417,10 +417,10 @@ The shared primitives below were added to raise the craft of the existing app wi
 
 | Primitive | Home | Purpose | Pattern source |
 |---|---|---|---|
-| `<SegmentedControl>` | `ui-primitives.tsx` | Compact 2–4 option toggle with a sliding thumb driven by Framer Motion `layout`. Use for Settings, QBank setup, Profile filters. | Origin / Coss UI |
-| `<FormField>` | `ui-primitives.tsx` | Grouped label + control + description / error / hint with consistent vertical rhythm. Composes any input / select / textarea. | Origin UI |
-| `<MetricBar>` | `ui-primitives.tsx` | Compact labelled progress bar for stat tiles and dashboard mini-charts. Reads semantic colors. | Osler |
-| `<ChartCard>` | `ui-primitives.tsx` | Lightweight chart wrapper with title + actions header. Pairs with the analytics primitives below. | Osler |
+| `<SegmentedControl>` | `ui-primitives/` | Compact 2–4 option toggle with a sliding thumb driven by Framer Motion `layout`. Use for Settings, QBank setup, Profile filters. | Origin / Coss UI |
+| `<FormField>` | `ui-primitives/` | Grouped label + control + description / error / hint with consistent vertical rhythm. Composes any input / select / textarea. | Origin UI |
+| `<MetricBar>` | `ui-primitives/` | Compact labelled progress bar for stat tiles and dashboard mini-charts. Reads semantic colors. | Osler |
+| `<ChartCard>` | `ui-primitives/` | Lightweight chart wrapper with title + actions header. Pairs with the analytics primitives below. | Osler |
 | `<ChartContainer>` / `<ChartTooltip>` / `<ChartEmpty>` / `<ChartLoading>` / `<ChartError>` / `<ChartLegend>` / `chartSeries` | `analytics-primitives.tsx` | Shared analytics vocabulary for Recharts: themed tooltip, empty / loading / error states, semantic series colors, accessible legend. | Osler (pre-Tremor wrapper) |
 
 **CSS utility classes** added in `globals.css`:
@@ -486,17 +486,17 @@ The following individual components were stepped up by adopting patterns from th
 | Surface | Pattern adopted | Source | Where it lives |
 |---|---|---|---|
 | `<Skeleton>` | Shimmer sweep placeholder (gradient highlight that sweeps across the surface, reads as "content arriving" rather than a flat pulse). Honours `prefers-reduced-motion` and the user's animations toggle. | 21st.dev | `@/components/ui/skeleton.tsx` |
-| `<SkeletonText>` / `<SkeletonCard>` | Composed skeleton patterns for the most common loading layouts (paragraph of varied-width lines; card with header + body). Saves every view from re-rolling the same skeleton recipe. | 21st.dev | `@/components/osler/ui-primitives.tsx` |
-| `<EmptyState>` | Motion Primitives staggered entrance — icon springs in, title + body + actions fade up in sequence. Reduced-motion safe via the `AnimationsProvider` wrapper. | Motion Primitives | `@/components/osler/ui-primitives.tsx` |
-| `<LoadingState>` | Subtle fade + 4px lift on mount. | Motion Primitives | `@/components/osler/ui-primitives.tsx` |
-| `<AnimatedDisclosure>` | Inline header button that toggles a smooth height + opacity transition on the body, with a rotating chevron. Use for Settings sections, QBank explanation panels, and any expandable content where Accordion (one-of-many) is too restrictive. | Motion Primitives | `@/components/osler/ui-primitives.tsx` |
+| `<SkeletonText>` / `<SkeletonCard>` | Composed skeleton patterns for the most common loading layouts (paragraph of varied-width lines; card with header + body). Saves every view from re-rolling the same skeleton recipe. | 21st.dev | `@/components/osler/ui-primitives` |
+| `<EmptyState>` | Motion Primitives staggered entrance — icon springs in, title + body + actions fade up in sequence. Reduced-motion safe via the `AnimationsProvider` wrapper. | Motion Primitives | `@/components/osler/ui-primitives` |
+| `<LoadingState>` | Subtle fade + 4px lift on mount. | Motion Primitives | `@/components/osler/ui-primitives` |
+| `<AnimatedDisclosure>` | Inline header button that toggles a smooth height + opacity transition on the body, with a rotating chevron. Use for Settings sections, QBank explanation panels, and any expandable content where Accordion (one-of-many) is too restrictive. | Motion Primitives | `@/components/osler/ui-primitives` |
 | Login screen | Ambient primary glow + staggered brand-header entrance (icon spring → title fade → subtitle fade) + premium input focus rings (`border-border-strong` + `focus:ring-2 focus:ring-primary/20`) + form card `shadow-e1`. | Motion Primitives + Origin UI | `@/components/osler/login-screen.tsx` |
 | Dashboard `QuickAction` | Cult UI progressive card pattern: icon container scales 1.05× on hover, arrow nudges 0.5× inline-end. Reads as "this card is alive" without parallax or glow. | Cult UI | `@/components/osler/dashboard.tsx` |
 | Dashboard featured + recent pack cards | Same progressive hover treatment: `hover:shadow-e2` lift + `whileTap` 0.99 scale + `group-hover:text-primary` on titles. | Cult UI | `@/components/osler/dashboard.tsx` |
 | Global search panel | 21st.dev-inspired command palette: shimmer loading rows (3 placeholder rows match result-group height so the panel doesn't jump), keyboard nav preserved. Active row uses a flat `bg-primary/10` tint. | 21st.dev | `@/components/osler/global-search-panel.tsx` |
 | QBank explanation card | Motion Primitives entrance: fade + 6px lift when the explanation reveals. Status header uses `bg-success-soft` / `bg-destructive-soft` instead of `bg-success/10` for a perceptually consistent pair with the foreground color. | Motion Primitives | `@/components/osler/qbank-studio.tsx` |
 | Settings → About section | `<AnimatedDisclosure>` wraps the "Plugins" and "GitHub" subsections so they collapse by default (informational), reducing visual noise on the About page. | Motion Primitives | `@/components/osler/settings.tsx` |
-| `<HubSkeleton>` | Premium loading state for hub views. Mirrors the real layout (header → hero → stats → cards) so the transition to populated content is seamless. Replaces centered spinners in Dashboard, QBank hub, OSCE, Videos. | 21st.dev + Osler | `@/components/osler/ui-primitives.tsx` |
+| `<HubSkeleton>` | Premium loading state for hub views. Mirrors the real layout (header → hero → stats → cards) so the transition to populated content is seamless. Replaces centered spinners in Dashboard, QBank hub, OSCE, Videos. | 21st.dev + Osler | `@/components/osler/ui-primitives` |
 | Dashboard loading | `<HubSkeleton hero statCount={4} cardCount={3}>` while content + stats hydrate. | 21st.dev | `@/components/osler/dashboard.tsx` |
 | QBank hub + create-test loading | `<HubSkeleton>` replaces the centered spinner. | 21st.dev | `@/components/osler/qbank-studio.tsx` |
 | OSCE hub loading | `<HubSkeleton>` replaces the centered spinner. | 21st.dev | `@/components/osler/osce-studio.tsx` |
@@ -696,7 +696,7 @@ Learn sub-views (Library, Flashcards, OSCE, Videos) support iOS-style swipe-back
 
 ### Testing
 
-- **The gate is `npm run prebuild`** — it runs the `prebuild:chain` list in `package.json` (206 steps) in one sweep through `scripts/run-chain.mjs`, which resolves `npm run <alias>` steps without spawning npm per step and times every step. `npx tsc --noEmit` and `npx eslint <files>` run alongside it.
+- **The gate is `npm run prebuild`** — it runs the `prebuild:chain` list in `package.json` in one sweep through `scripts/run-chain.mjs`, which resolves `npm run <alias>` steps without spawning npm per step and times every step. `npx tsc --noEmit` and `npx eslint <files>` run alongside it.
 - **The worker has its own vitest suite** under `cloudflare/worker` (`npm test` there), separate from the root sweep.
 - **CI lives in `.github/workflows/`** — `ci.yml` on every push, plus `deploy.yml`, `migrate.yml`, `release.yml` and `update.yml`, guarded to `main` by `scripts/deploy-guard.mjs` and `scripts/migrate-guard.mjs`.
 
@@ -735,8 +735,8 @@ in `src/lib/osler/themes.ts`); the loader merges the projection over
 > [`docs/plugins.md`](docs/plugins.md); skill:
 > `skills/osler-plugin-authoring/SKILL.md`. Do not conflate the two.
 
-The 7 engine types (`quiz | bank | written | flashcard | osce | library | video`)
-are each treated as a toggleable plugin. Disabling an engine:
+The 7 folder-content engine types (`quiz | bank | written | flashcard | osce | library | video`)
+are each treated as a toggleable plugin; the opt-in `exam` engine is gated by the same config section but is not in `ENGINE_PLUGIN_IDS` (cloud-scheduled, never folder content — see the exams paragraph under App routing). Disabling an engine:
 
 - Hides its module from the Learn hub (`learn.tsx` filters `ALL_MODULES` by `isEngineEnabled`).
 - Skips its category in `loadCategoryTrees()` / `loadContentForTypes()` / `loadContentByUid()` — content is
@@ -894,7 +894,7 @@ Two id spaces reach the app, and **both must resolve**:
 
 Route gating is enforced **client-side** by `RouteGuard` (`src/components/osler/route-guard.tsx`) — there is no server middleware (static export has no server runtime). Cloud sessions are stored in `sessionStorage` (per-tab fast path) mirrored to `localStorage` (cross-tab / cross-restart persistence) so an active account never silently degrades to a local-only session; local guest sessions use `osler-local-session` in both tiers. Session lifetime is sliding: the client rotates the token via `POST /v1/auth/refresh` before expiry and on 401 (`refreshCloudSession()` in `src/lib/osler/cloud.ts`), and the sync loop retries transient failures/conflicts with exponential backoff. **Cloud sync is enabled by default per device** (`getCloudSyncEnabled()` / Settings → Sync): every signed-in device syncs automatically and only an explicit opt-out (a stored `false`) stops it — an opted-out device makes zero sync requests, no push, pull, or socket. Cross-device convergence is driven by the realtime WebSocket hub (`src/lib/osler/cloud/realtime.ts`): pokes trigger pulls, local changes trigger pushes, and a foreground pull covers pokes missed while hidden — there is no idle polling. Cross-tab logins/logouts sync via `BroadcastChannel` (see `src/lib/osler/cloud.ts`). There is deliberately no "logged in by name only" half-state — a user is either fully authenticated or on `/login`. Unauthenticated requests redirect to `/login?next=<path>`; the `next` param is validated with `isSafeLocalPath()` to prevent open redirect. See [`docs/cloudflare-static-worker.md`](docs/cloudflare-static-worker.md) for the architecture notes.
 
-Available views: `dashboard`, `learn`, `library`, `qbank`, `flashcards`, `osce`, `videos`, `profile`, `settings`.
+Available views are the `VIEW_ORDER` list in `src/lib/osler/navigation.ts` — read it there rather than from a copied list here — plus routes outside that order such as `/exams/` and `/admin`.
 
 Library, Flashcards, OSCE, and Videos are sub-views under the **Learn** hub. They keep their own `OslerView` values but no longer appear in the nav bars. The Learn tab stays highlighted while inside any sub-view via `LEARN_SUBVIEWS` in `app-shell.tsx`.
 
@@ -912,7 +912,7 @@ Scheduled exams are a **4th tab inside the QBank hub** (`HomeTab = "content" | "
 ### Viewport quirks
 
 - `html, body { overflow: hidden; height: 100%; }` in globals.css
-- `userScalable: false`, `maximumScale: 1`, `viewportFit: "cover"` in layout metadata
+- `viewportFit: "cover"` in layout metadata; pinch zoom stays enabled (no `maximumScale: 1` / `userScalable: false` — both fail the axe meta-viewport check; `touch-action: manipulation` on `body` suppresses accidental double-tap zoom instead)
 - Desktop nav hidden at `<768px`, replaced by `MobileTabBar`
 - Touch targets must meet 44px minimum
 - **Tablet band (768–1023px)**: the desktop top nav stays, but multi-pane
@@ -944,7 +944,7 @@ Scheduled exams are a **4th tab inside the QBank hub** (`HomeTab = "content" | "
 
 1. Add view name to `OslerView` type in `app-shell.tsx`
 2. Create component in `src/components/osler/`
-3. Create the route page under `src/app/(app)/<view>/` (dynamic segment `[uid]`/`[article]`/`[video]`/`[section]` where appropriate)
+3. Create the static route page under `src/app/(app)/<view>/`; selected content rides in query parameters (`?uid=`, `?article=`, `?video=`, `?section=`) read with `useSearchParams()` — no dynamic segments (the cohort routes under `src/app/(app)/c/` are the exception)
 4. Add nav entry in `AppShell` and/or `MobileTabBar` (or add to `LEARN_SUBVIEWS` if it belongs under the Learn hub)
 5. Add keyboard shortcut in `shortcuts.ts`
 6. Add the new view to `VIEW_ORDER` in `src/lib/osler/navigation.ts` so the slide-transition direction heuristic works correctly

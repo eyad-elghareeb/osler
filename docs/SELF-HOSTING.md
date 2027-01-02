@@ -50,13 +50,13 @@ Every white-label decision lives in **`public/osler.config.json`** (schema: [`sr
 | Section | Drives |
 |---|---|
 | `site.{name,shortName,tagline,githubRepo,organisation,supportEmail,url}` | `<title>`, PWA manifest, brand mark, About section, social previews (`site.url` = your final https origin) |
-| `engines.<id>.{enabled,label,singular,color,icon}` | **Plugin system** — toggle each of the 7 engines; per-engine overrides |
+| `engines.<id>.{enabled,label,singular,color,icon}` | **Plugin system** — toggle each of the 7 folder-content engines (`quiz \| bank \| written \| flashcard \| osce \| library \| video`) plus the opt-in `exam` engine (off by default; needs the dedicated `EXAMS_DB` binding); per-engine overrides |
 | `themes.{default,custom[]}` | Default theme + custom oklch palettes (all design tokens) |
 | `cloud.{enabled,apiUrl,turnstileSiteKey,syncQbank,syncFlashcards}` | Cloud backend + cross-device sync — `cloud.apiUrl` is your Worker URL (set it in Step 7 below) |
 | `defaults.{view,language,quiz,ai,sync}` | Defaults applied on first use |
 | `contentOrder` | Manual folder/pack ordering written by the Content Studio |
 
-**Engine plugins are admin-controlled**: the instance admin decides which of `quiz | bank | written | flashcard | osce | library | video` ship; end users see read-only badges. Disabling an engine hides it and skips its content loading — nothing is deleted.
+**Engine plugins are admin-controlled**: the instance admin decides which of `quiz | bank | written | flashcard | osce | library | video` ship; end users see read-only badges. Disabling an engine hides it and skips its content loading — nothing is deleted. Exams are the opt-in eighth toggle, off by default: `engines.exam.enabled` is `false` in `DEFAULT_CONFIG`, because exam packs are cloud-scheduled through `/v1/exams/*` and need the dedicated `EXAMS_DB` D1 binding (no core-DB fallback). The shipped `public/osler.config.json` is the maintainer instance config and enables exams (`true`) as its baked fallback, so a fork must set it `false` until that binding and its migrations exist, then turn it on; until then the exam surfaces stay hidden instead of erroring.
 
 You can hand-edit the file, or use the desktop app's **Config Editor** / **Setup Wizard** (§5).
 
@@ -259,7 +259,7 @@ Content authoring is intentionally **not** part of the admin app — do it in th
 
 ## 6. Themes
 
-Osler ships 14 curated palettes in code (`src/lib/osler/themes.ts`) beside the built-in dark/light; pick one with `themes.default`. A non-empty `themes.custom[]` in the config **replaces** that set with your own brand palettes (absent/empty keeps the built-ins). Each entry has `id`, `name`, `variant` (`"dark"` | `"light"`), and optional oklch overrides for every design token — core (`primary`, `background`, `foreground`, `accent`, `border`, `ring`, …), surfaces (`card`, `popover`, `secondary`, …), and the 9 `sidebar*` tokens. The provider injects one CSS rule per theme scoped to `.theme-<id>`, so existing `.dark`/`.light` checks keep working. See [`docs/hosting.md`](hosting.md) for a filled-in example.
+Osler ships 14 curated palettes in code (`src/lib/osler/themes.ts`) beside the built-in dark/light; pick one with `themes.default`. A non-empty `themes.custom[]` in the config **replaces** that set with your own brand palettes (absent/empty keeps the built-ins). Each entry has `id`, `name`, `variant` (`"dark"` | `"light"`), and optional oklch overrides for the design tokens declared on `CustomThemeConfig` in `src/lib/osler/themes.ts` — core (`primary`, `background`, `foreground`, `border`, `ring`, …), surfaces (`card`, `popover`, `secondary`, …), status (`success`, `warning`, `info`, `destructive`), and the `sidebar*` tokens. Leave `accent` alone: it is the neutral hover/focus wash inherited from the variant base, paints at full opacity, and a brand hue there turns every hover into a solid block of colour — a palette's identity belongs on `primary` / `primaryBright`. The provider injects one CSS rule per theme scoped to `.theme-<id>`, so existing `.dark`/`.light` checks keep working. See [`docs/hosting.md`](hosting.md) for a filled-in example.
 
 ---
 
@@ -312,7 +312,7 @@ After pulling backend changes, re-run `npm run db:migrate` (and `npm run db:migr
 - [ ] Replace `public/assets/icon.svg`, `favicon.png`, and the PWA icons (`192`, `512`, maskable, apple-touch)
 - [ ] (Optional) Edit `public/manifest.webmanifest`
 - [ ] Add content under `public/osler-content/` + `npm run generate-manifests`
-- [ ] Deploy (§4) and promote the first admin (§4 step 8)
+- [ ] Deploy (§4) and promote the first admin (§4 step 9)
 
 ---
 
