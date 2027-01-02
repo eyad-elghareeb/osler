@@ -39,6 +39,8 @@ import {
 import { ADMIN_BADGES_STALE_EVENT, adminApi, type AdminIdentity } from "@/components/osler/admin/admin-api";
 import { isEngineEnabled } from "@/lib/osler/config";
 import { AdminCommandPalette } from "@/components/osler/admin/admin-command-palette";
+import { AdminAssistantProvider } from "@/components/osler/admin/admin-assistant-provider";
+import { AdminAssistantLauncher, AdminAssistantWindow } from "@/components/osler/admin/admin-assistant-window";
 import { describeBinding } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { useWindowControlsOverlay } from "@/hooks/use-native";
@@ -345,8 +347,17 @@ function AdminShellInner({ children }: AdminShellProps) {
     .sort((a, b) => b.href.length - a.href.length)[0];
 
   // ── Render: full shell
+  // The assistant lives in the shell, beside the pages rather than inside
+  // one: a route change swaps `children` and leaves the provider, its
+  // top-bar launcher and its window mounted, so the conversation survives
+  // navigation. It resets in place on a batch switch (workspaceKey), so
+  // nothing from the old batch can render or act inside the new one.
+  // AdminProvider wraps the whole shell (not just <main>)
+  // because the launcher in the header reads the same identity.
   return (
     <CohortWorkspaceProvider value={workspace}>
+    <AdminProvider identity={identity}>
+    <AdminAssistantProvider workspaceKey={workspace.selected ?? "none"}>
     <div
       className={cn(
         "admin-shell osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden",
@@ -433,6 +444,9 @@ function AdminShellInner({ children }: AdminShellProps) {
               Super admin switches from here; a cohort admin sees their
               locked batch identity in the same place. */}
           <CohortControl />
+          {/* The assistant's launcher: a top-bar tool beside search, not a
+              pill floating over the page. Renders nothing for non-admins. */}
+          <AdminAssistantLauncher />
           {/* Global admin search. The label names the shortcut so the
               keybinding is discoverable from the only control that opens it. */}
           <button
@@ -662,7 +676,6 @@ function AdminShellInner({ children }: AdminShellProps) {
           className="min-w-0 flex-1 min-h-0 overflow-y-auto overflow-x-hidden osler-scroll-y"
           aria-busy={workspace.switchingTo ? true : undefined}
         >
-          <AdminProvider identity={identity}>
             <LightboxProvider>
               {workspace.scopeMismatch ? (
                 <div className="flex h-full items-center justify-center p-6">
@@ -733,7 +746,6 @@ function AdminShellInner({ children }: AdminShellProps) {
                 </div>
               )}
             </LightboxProvider>
-          </AdminProvider>
         </main>
       </div>
 
@@ -747,7 +759,10 @@ function AdminShellInner({ children }: AdminShellProps) {
         />
       )}
       <AdminCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} isSuper={instanceAdmin} />
+      <AdminAssistantWindow />
     </div>
+    </AdminAssistantProvider>
+    </AdminProvider>
     </CohortWorkspaceProvider>
   );
 }

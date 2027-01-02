@@ -3,8 +3,13 @@
 /**
  * The admin assistant's conversation, held above the admin routes.
  *
- * It lives in the admin layout, not in a page, so moving between admin pages
- * does not remount it and the conversation survives the navigation. The
+ * It lives in the admin shell, not in a page, so moving between admin pages
+ * does not remount it and the conversation survives the navigation.
+ * Switching batch workspace resets it in place (window closed, proposal
+ * and undo dropped, in-flight turns ignored) so nothing from the old
+ * batch can render or act inside the new one — without remounting the
+ * shell around it, which a keyed provider would do on every switch and
+ * on the workspace's first resolve. The
  * conversation itself is kept in the database, one row per admin: it carries
  * tool output - ticket bodies, user rows - so it belongs where the instance
  * already keeps admin data, not in a browser store, and only the admin who had
@@ -64,7 +69,6 @@ interface AssistantState {
   activity: AssistantActivity | null;
   error: string | null;
   open: boolean;
-  collapsed: boolean;
   /** True until the stored conversation has been read, so the composer can
    *  wait rather than race the restore. */
   restoring: boolean;
@@ -75,7 +79,6 @@ interface AssistantState {
   requestUndo: () => void;
   dismissUndo: () => void;
   setOpen: (open: boolean) => void;
-  setCollapsed: (collapsed: boolean) => void;
   clear: () => void;
 }
 
@@ -91,9 +94,17 @@ function newId(): string {
   return `m-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function AdminAssistantProvider({ children }: { children: React.ReactNode }) {
+export function AdminAssistantProvider({
+  children,
+  workspaceKey,
+}: {
+  children: React.ReactNode;
+  /** The batch workspace the shell is showing; a change resets the
+   *  assistant (see the header note). */
+  workspaceKey: string;
+}) {
   // Read from the shell rather than passed in: the provider sits inside
-  // AdminShell in the layout, which is what keeps it alive across pages.
+  // AdminShell's AdminProvider, which is what keeps it alive across pages.
   const identity = useAdminIdentity();
   const isAdmin = identity.capabilities.manageInstance ?? isAdminRole(identity.user.role);
   const [messages, setMessages] = React.useState<AssistantMessage[]>([]);
@@ -103,7 +114,6 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const [activity, setActivity] = React.useState<AssistantActivity | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
-  const [collapsed, setCollapsed] = React.useState(false);
   const [restoring, setRestoring] = React.useState(false);
   // Saving is only allowed once the stored conversation has been read: writing
   // before that would replace a real history with the empty state.
@@ -111,6 +121,21 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   // What is already on the server. Mounting must not write anything: a page
   // load is not a change, and a save per load is a write per load.
   const lastSaved = React.useRef<string>("[]");
+  // Turns capture the generation they started in; a batch switch bumps it
+  // and their results are dropped, the way a remount used to drop them.
+  const generation = React.useRef(0);
+  const seenWorkspace = React.useRef(workspaceKey);
+  React.useEffect(() => {
+    if (seenWorkspace.current === workspaceKey) return;
+    seenWorkspace.current = workspaceKey;
+    generation.current += 1;
+    setOpen(false);
+    setProposal(null);
+    setUndo(null);
+    setError(null);
+    setActivity(null);
+    setBusy(false);
+  }, [workspaceKey]);
 
   React.useEffect(() => {
     if (!isAdmin) return;
@@ -195,14 +220,16 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
       // Thinking from the first moment, before the stream's first line: the
       // line never sits on a label from the turn before.
       setActivity({ phase: "thinking" });
+      const gen = generation.current;
       const userMessage: AssistantMessage = { id: newId(), role: "user", content: trimmed };
       const history = [...messages, userMessage];
       setMessages(history);
       try {
         const result = await aiApi.assistant(
           history.map((message) => ({ role: message.role, content: message.content })),
-          setActivity,
+          (next) => { if (gen === generation.current) setActivity(next); },
         );
+        if (gen !== generation.current) return;
         if (result.kind === "content") {
           setMessages((prev) => [
             ...prev,
@@ -233,10 +260,14 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
           setProposal(null);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        if (gen === generation.current) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
-        setBusy(false);
-        setActivity(null);
+        if (gen === generation.current) {
+          setBusy(false);
+          setActivity(null);
+        }
       }
     },
     [busy, isAdmin, messages, proposal, restoring],
@@ -249,8 +280,10 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     // knows, so its waiting line names it too.
     setActivity({ phase: "tool", tool: proposal.tool, kind: "write" });
     setError(null);
+    const gen = generation.current;
     try {
       const result = await aiApi.assistantConfirm(proposal.token);
+      if (gen !== generation.current) return;
       setMessages((prev) => [
         ...prev,
         {
@@ -267,10 +300,14 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
       // confirmation card.
       setUndo(result.ok ? parseUndoProposal(result.undo) : null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (gen === generation.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setBusy(false);
-      setActivity(null);
+      if (gen === generation.current) {
+        setBusy(false);
+        setActivity(null);
+      }
     }
   }, [busy, proposal]);
 
@@ -326,7 +363,6 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     activity,
     error,
     open,
-    collapsed,
     restoring,
     send,
     confirm,
@@ -334,7 +370,6 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     requestUndo,
     dismissUndo,
     setOpen,
-    setCollapsed,
     clear,
   };
 

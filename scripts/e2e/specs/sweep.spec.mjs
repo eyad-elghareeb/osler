@@ -93,6 +93,17 @@ const STUDENT_ROUTES = [
   "/nbme",
 ];
 
+/** Redirect doors: the screen is the target, not the spinner on the way.
+ *  /admin/health lands on analytics#health and /admin/billing on Content;
+ *  photographing the door itself judged a loading spinner's ink — which
+ *  the old floating assistant pill happened to push over the floor, so
+ *  the shots passed while showing nothing. Wait for the landing, then
+ *  judge the landed screen by the same ink floor as every other route. */
+const REDIRECT_ROUTES = {
+  "/admin/health": "/admin/analytics",
+  "/admin/billing": "/admin/content",
+};
+
 const ADMIN_ROUTES = [
   "/admin",
   "/admin/dashboard",
@@ -251,6 +262,12 @@ function sweepFlow({ role, routes, signedOut = false }) {
             await page.setViewportSize(size);
             const response = await page.goto(`${base}${route}`, { waitUntil: "domcontentloaded", timeout: 45_000 });
             const status = response ? response.status() : 0;
+            const redirectTarget = REDIRECT_ROUTES[route];
+            if (redirectTarget) {
+              await page
+                .waitForURL((url) => url.pathname === redirectTarget || url.pathname === `${redirectTarget}/`, { timeout: 20_000 })
+                .catch(() => {});
+            }
             // Wait for the screen, not a duration: poll the painted state
             // until real content stands where the placeholder was and two
             // reads agree (900ms minimum settle, 15s cap - lib/paint.mjs).
@@ -282,6 +299,7 @@ function sweepFlow({ role, routes, signedOut = false }) {
             const ink = inkInShot(path, size.height);
             captured.push({
               route,
+              finalPath: new URL(page.url()).pathname,
               width: widthName,
               role,
               session: actual,
@@ -302,7 +320,7 @@ function sweepFlow({ role, routes, signedOut = false }) {
             // "unpainted" would be a check failing for the wrong reason.
             if (ink === null || ink < INK_FLOOR) {
               unpainted.push(
-                `${role} ${route} at ${widthName}: ${paint.blocks} painted block(s), ${ink === null ? "no pixel reading" : `${(ink * 100).toFixed(1)}% ink`}, after waiting ${(waitMs / 1000).toFixed(1)}s for paint${paintSettled ? " (settled)" : " (never settled)"}`,
+                `${role} ${route} at ${widthName}: ${paint.blocks} painted block(s), ${ink === null ? "no pixel reading" : `${(ink * 100).toFixed(1)}% ink`}, after waiting ${(waitMs / 1000).toFixed(1)}s for paint${paintSettled ? " (settled)" : " (never settled)"}, final path ${new URL(page.url()).pathname}`,
               );
             } else if (paint.blocks === 0) {
               unreadableByScan.push(

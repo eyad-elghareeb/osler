@@ -103,8 +103,8 @@ export function AdvancedExport() {
   const { t } = useI18n();
   const { toast } = useToast();
   const actionBarRef = React.useRef<HTMLDivElement | null>(null);
-  // The bar owns the bottom edge; floating surfaces (assistant pill) rest
-  // above it instead of covering the Generate button.
+  // The bar owns the bottom edge; floating surfaces (toasts) rest above
+  // it instead of covering the Generate button.
   usePinnedBottomBar(actionBarRef);
 
   // ── Selection state ──
@@ -692,7 +692,7 @@ export function AdvancedExport() {
           Pinned flush to the bottom of the page (Eyad, 2026-12-26: not a
           floating card). Fixed to the content column: past the sidebar on
           md+, above the mobile capsule on phones. Registered as a pinned
-          bottom bar so the assistant pill floats above it. */}
+          bottom bar so floating surfaces rest above it. */}
       <div
         ref={actionBarRef}
         className="fixed inset-x-0 bottom-[calc(min(env(safe-area-inset-bottom,0px),2.5rem)+4rem)] z-40 border-y border-border bg-card/95 backdrop-blur md:start-[var(--admin-sidebar-w,240px)] md:bottom-0 md:border-b-0"

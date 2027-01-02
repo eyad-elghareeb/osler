@@ -3469,7 +3469,6 @@ export const enAdmin = {
     "admin.assistant.title": "Admin assistant",
     "admin.assistant.open": "Ask the assistant",
     "admin.assistant.close": "Close",
-    "admin.assistant.collapse": "Minimize",
     "admin.assistant.clear": "Clear conversation",
     "admin.assistant.send": "Send",
     "admin.assistant.working": "Working…",
