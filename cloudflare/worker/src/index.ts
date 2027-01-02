@@ -1794,7 +1794,10 @@ export default {
         // filter below mutates its events array.
         const shared = await coalesceScoped(env, `edit-events|${since}`, () => listContentEditEvents(env, since));
         if (!shared) return json({ error: "Edit events unavailable" }, 503, origin, log);
-        const result = { ...shared, events: [...shared.events] };
+        // A disabled engine's packs are gone from every student surface;
+        // an edit event naming one (title, uid, what changed) is that
+        // pack in miniature, so it is dropped like a blocked paid pack.
+        const result = { ...shared, events: shared.events.filter((e) => engineCategoryEnabled(e.category)) };
         // A changed paid pack is a paid pack: its title, its uid and the fact
         // that it changed are the pack's contents in miniature, so a reader
         // without a grant does not hear about it at all. The event carries a

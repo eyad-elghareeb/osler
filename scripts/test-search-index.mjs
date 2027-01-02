@@ -244,7 +244,8 @@ ok(/return \{ ok: false, error:/.test(workerSearch), "a query failure is returne
 // is not enough — the first can fail silently, the second is the promise.
 ok(/syncPublishedState\(env, category, publishedUids/.test(workerIndex), "the manifest write hands the published pack list to the index");
 ok(/syncPublishedState\(env, category, publishedUids,[\s\S]{0,200}?\.catch\(\(\) => \{\}\)/.test(workerIndex), "a search failure cannot fail the publish that triggered it");
-ok(/const published = await publishedSets\(env, relevant\);/.test(workerSearch), "a search reads the current publication state");
+ok(/const searchable = relevant\.filter\(\(s\) => engineCategoryEnabled\(s\.category\)\);/.test(workerSearch), "a disabled engine's documents cannot answer a search");
+ok(/const published = await publishedSets\(env, searchable\);/.test(workerSearch), "a search reads the current publication state");
 ok(/if \(!published\) \{[\s\S]{0,400}return \{ ok: false/.test(workerSearch), "an unreadable publication state fails the search instead of serving it");
 ok(/const sets = visibleSets\(published, access\.blockedPacks/.test(workerSearch), "the packs this caller cannot open are taken out of the published set before the query runs");
 ok((workerSearch.match(/\$\{filter\.sql\}/g) || []).length >= 1 && /totalCapped/.test(workerSearch), "the published-pack filter is applied to the candidate pool the total is counted from, so a total cannot count withdrawn rows");
