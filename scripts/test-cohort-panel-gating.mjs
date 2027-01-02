@@ -13,8 +13,15 @@
  *
  * Source-level on purpose, like test-admin-capability-gates: the gate
  * expressions must stay attached to the controls they gate.
+ *
+ * CLAIM: source: cohorts-panel.tsx as written - the gate expressions
+ * attached to the cohort/semester controls, the revoke confirm, and
+ * the EN+AR keys for it.
  */
 import { readFileSync } from "node:fs";
+
+const CLAIM = "source: cohorts-panel.tsx gate wiring and the EN+AR revoke keys as written";
+void CLAIM;
 
 const panel = readFileSync("src/components/osler/admin/cohorts-panel.tsx", "utf8");
 const failures = [];
