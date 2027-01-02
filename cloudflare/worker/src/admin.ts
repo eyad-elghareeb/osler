@@ -60,7 +60,7 @@ import {
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, assertImportAssetShape, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
 import { RATE_LIMIT_WINDOW_MS, adminRateBucket, rateLimit, rateLimitUser } from "./rate-limit";
-import { emailEnv, validPassword } from "./request-helpers";
+import { emailEnv, validDisplayName, validPassword } from "./request-helpers";
 import { SEARCH_CATEGORIES, refreshCategory, searchStatus } from "./search-index";
 import { utcDateString } from "./shared/daily";
 import { r2Get } from "./shared/r2";
@@ -2221,8 +2221,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // Present-but-invalid refuses (rounds 62-70): a non-string or
         // empty displayName kept the old name and an over-long one was
         // clipped, both answering ok while the role/cohort edit landed.
-        if (body.displayName !== undefined &&
-            (typeof body.displayName !== "string" || !body.displayName.trim() || body.displayName.trim().length > 80)) {
+        if (body.displayName !== undefined && !validDisplayName(body.displayName)) {
           return json({ error: "displayName must contain 1-80 characters", code: "invalid_display_name" }, 400, origin, log);
         }
         const newName = typeof body.displayName === "string" ? body.displayName.trim() : user.display_name;
@@ -5437,7 +5436,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (request.method === "POST") {
       const body = await readJson(request);
       const name = typeof body.name === "string" ? body.name.trim() : "";
-      if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
+      if (!validDisplayName(name)) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
       const expiry = parseTokenExpiresInDays(body.expiresInDays);
       if (!expiry.ok) return json({ error: expiry.error }, 400, origin, log);
       const expiresInDays = expiry.days;

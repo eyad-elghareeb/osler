@@ -55,7 +55,7 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
-import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
+import { eligibleSurfaceActions, localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 
 /**
  * Max rows rendered per result group. Ultra-short queries can match hundreds
@@ -295,7 +295,32 @@ export function GlobalSearchPanel({
             _haystack: "",
           }))
       : [];
-    const base = [...questions, ...local, ...pluginHits];
+    // Plugin commands (command.palette surface): declared actions
+    // matched locally by label/plugin name, capped at 4 rows. They
+    // run through the same dispatch as search entries, bound to the
+    // command-palette permission + toggle server-side.
+    const commandHits: SearchResult[] = q && (kindFilter === null || kindFilter === "plugin")
+      ? eligibleSurfaceActions(pluginSurfaces.actions, "commandPalette")
+          .filter((action) => {
+            const haystack = [
+              action.label.en, action.label.ar,
+              action.description?.en ?? "", action.description?.ar ?? "",
+              action.pluginName?.en ?? "", action.pluginName?.ar ?? "",
+            ].join(" ").toLowerCase();
+            return q.split(/\s+/).every((word) => haystack.includes(word));
+          })
+          .slice(0, 4)
+          .map((action) => ({
+            kind: "plugin" as const,
+            id: `plugin-command:${action.pluginId}:${action.id}`,
+            title: localizedText(action.label, lang),
+            subtitle: localizedText(action.description, lang) || undefined,
+            meta: localizedText(action.pluginName, lang) || undefined,
+            payload: { type: "plugin" as const, pluginId: action.pluginId!, actionId: action.id, surface: "commandPalette" as const },
+            _haystack: "",
+          }))
+      : [];
+    const base = [...questions, ...local, ...pluginHits, ...commandHits];
     // Browse chips filter by content kind directly — typing a translated
     // label into the query matched only the nav row, never the content.
     const scoped = kindFilter ? base.filter((r) => r.kind === kindFilter) : base;

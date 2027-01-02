@@ -16,6 +16,7 @@ import {
   OFFICIAL_PLUGINS,
   OFFICIAL_PLUGIN_SOURCE_ID,
   OFFICIAL_PLUGIN_SOURCE_URL,
+  PLUGIN_ACTION_SURFACES,
   PLUGIN_EVENTS,
   PLUGIN_PERMISSIONS,
   PLUGIN_SLOTS,
@@ -117,6 +118,8 @@ const MAX_PROGRESS_READ = 50;
 export interface PluginSurfaceToggles {
   search: boolean; contextMenu: boolean; dashboard: boolean;
   navigation: boolean; quizTheme: boolean;
+  questionActions: boolean; flashcardActions: boolean;
+  lessonToolbar: boolean; commandPalette: boolean;
 }
 export function surfaceToggles(settingsJson: string): PluginSurfaceToggles {
   const stored = parseJson<Record<string, unknown>>(settingsJson, {});
@@ -128,6 +131,10 @@ export function surfaceToggles(settingsJson: string): PluginSurfaceToggles {
     dashboard: raw.dashboard !== false,
     navigation: raw.navigation !== false,
     quizTheme: raw.quizTheme !== false,
+    questionActions: raw.questionActions !== false,
+    flashcardActions: raw.flashcardActions !== false,
+    lessonToolbar: raw.lessonToolbar !== false,
+    commandPalette: raw.commandPalette !== false,
   };
 }
 export function localFileName(sourceUrl: string | null): string | null {
@@ -905,9 +912,10 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       row, settings, isRemoteSourceId(row.source_id) && !sourceIds.has(row.source_id),
     ));
     // Only actions the student consented to and a live surface can run:
-    // context-menu actions need their permission and toggle, and
-    // declared-only slots (question.actions, command.palette, …) are
-    // not executable surfaces, so they are not advertised either. An
+    // context-menu and contextual-surface actions need their own
+    // permission and toggle, and declared-only slots
+    // (dashboard.widgets, navigation, admin.cohortTabs) are not
+    // executable surfaces, so they are not advertised either. An
     // action referenced by a search item or dashboard card is live
     // through that surface whatever slot it declared.
     const actions = views
@@ -917,11 +925,15 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
           ...(view.manifest!.contributes.searchItems ?? []).map((item) => item.actionId),
           ...(view.manifest!.contributes.dashboardCards ?? []).map((card) => card.actionId),
         ]);
+        const contextual = Object.values(PLUGIN_ACTION_SURFACES);
         return view.manifest!.contributes.actions
           .filter((action) => referenced.has(action.id)
             || ["settings.sections", "floating.widgets", "notes.actions"].includes(action.slot)
             || (action.slot === "context.menu"
-              && view.permissions.includes("ui.contextMenu") && view.surfaces.contextMenu))
+              && view.permissions.includes("ui.contextMenu") && view.surfaces.contextMenu)
+            || contextual.some((surface) => action.slot === surface.slot
+              && view.permissions.includes(surface.permission)
+              && view.surfaces[surface.toggle]))
           .map((action) => ({ pluginId: view.pluginId, ...action }));
       });
     const pages = views
@@ -1532,7 +1544,8 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     const input = await body();
     const stored = parseJson<Record<string, unknown>>(row.settings_json, {});
     const next = { ...surfaceToggles(row.settings_json) };
-    for (const key of ["search", "contextMenu", "dashboard", "navigation", "quizTheme"] as const) {
+    for (const key of ["search", "contextMenu", "dashboard", "navigation", "quizTheme",
+      "questionActions", "flashcardActions", "lessonToolbar", "commandPalette"] as const) {
       if (input?.[key] !== undefined) {
         if (typeof input[key] !== "boolean") return json({ error: `${key} must be true or false` }, 400, origin, log);
         next[key] = input[key] as boolean;
@@ -2008,11 +2021,16 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     // from must be consented, left on, and actually be a surface this
     // action lives on. Search/dashboard actions are bound by the
     // search item / dashboard card that references them; context-menu
-    // actions by their slot; an omitted surface means the Settings
-    // card, so only settings.sections actions (and official host
-    // widgets, which open host UI) may run that way. Declared-only
-    // slots (question.actions, command.palette, admin.cohortTabs, …)
-    // have no live surface and never execute through this API.
+    // and contextual actions by their slot (PLUGIN_ACTION_SURFACES);
+    // an omitted surface means the Settings card, so only
+    // settings.sections actions (and official host widgets, which
+    // open host UI) may run that way. Declared-only slots
+    // (dashboard.widgets, navigation, admin.cohortTabs) have no live
+    // surface and never execute through this API. The restricted
+    // (timed/official exam) gate is client-side — the host never
+    // renders these surfaces there — and progress writes additionally
+    // refuse exam records below; there is no server-side active-exam
+    // signal yet (documented residual).
     const surface = typeof context.surface === "string" ? context.surface : "";
     const consented = consentedPermissions(row);
     const toggles = surfaceToggles(row.settings_json);
@@ -2021,6 +2039,9 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       && pluginId.startsWith("osler.")
       && !!action.target && Object.hasOwn(HOST_WIDGET_SLOTS, action.target)
       && (HOST_WIDGET_SLOTS[action.target as HostWidgetTarget] as readonly string[]).includes(action.slot);
+    const contextual = Object.hasOwn(PLUGIN_ACTION_SURFACES, surface)
+      ? PLUGIN_ACTION_SURFACES[surface as keyof typeof PLUGIN_ACTION_SURFACES]
+      : null;
     let surfaceAllowed = false;
     if (surface === "search") {
       surfaceAllowed = consented.includes("ui.search") && toggles.search
@@ -2031,9 +2052,14 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     } else if (surface === "contextMenu") {
       surfaceAllowed = consented.includes("ui.contextMenu") && toggles.contextMenu
         && action.slot === "context.menu";
+    } else if (contextual) {
+      surfaceAllowed = consented.includes(contextual.permission)
+        && toggles[contextual.toggle]
+        && action.slot === contextual.slot;
     } else if (surface === "settings" || surface === "") {
       surfaceAllowed = action.slot === "settings.sections"
-        || (isOfficialWidget && action.slot !== "context.menu");
+        || (isOfficialWidget && action.slot !== "context.menu"
+          && !Object.values(PLUGIN_ACTION_SURFACES).some((s) => s.slot === action.slot));
     }
     if (!surfaceAllowed) return json({ error: "Not found" }, 404, origin, log);
     // Kind-level consent, re-checked at execution against what the
@@ -2065,9 +2091,21 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       }
     })();
     if (!kindAllowed) return json({ error: "Not found" }, 404, origin, log);
+    // Context is identifiers only, and only the keys the invoking
+    // surface owns: a question action may carry questionRef/packUid,
+    // a flashcard action cardId/packUid, an article action the
+    // articleRef path, the command palette nothing. Cohort/semester
+    // are never taken from the client (the session scope is the
+    // server's own), so a plugin cannot be handed another cohort's
+    // identifiers by a crafted call. Article paths may be
+    // percent-encoded by the host, hence % in that one charset.
     const safeContext: Record<string, unknown> = {};
-    for (const key of ["questionRef", "packUid", "cardId", "cohortId", "semesterId"]) {
-      if (typeof context[key] === "string" && /^[\w.:/-]{1,256}$/.test(context[key] as string)) safeContext[key] = context[key];
+    const contextKeys: readonly string[] = contextual
+      ? contextual.contextKeys
+      : ["questionRef", "packUid", "cardId"];
+    for (const key of contextKeys) {
+      const pattern = key === "articleRef" ? /^[\w.:/%-]{1,256}$/ : /^[\w.:/-]{1,256}$/;
+      if (typeof context[key] === "string" && pattern.test(context[key] as string)) safeContext[key] = context[key];
     }
     // Selected text rides only to this plugin's own webhook, only when the
     // student clicked its context-menu item, capped, and never into audit.
