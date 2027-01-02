@@ -3406,7 +3406,7 @@ export const ar = {
     "myContent.field.option": "اختيار {n}",
     "myContent.field.correctOption": "علّم الاختيار {n} كصح",
     "myContent.field.optionsPerLine": "الاختيارات (كل واحد في سطر)",
-    "myContent.field.correctIndex": "رقم/أرقام الاختيار الصح، بيبدأ من 0 (افصل بفاصلة للمتعدد)",
+    "myContent.field.correctAnswer": "الإجابة الصحيحة",
     "myContent.field.stems": "الفروع",
     "myContent.field.subQuestions": "الأسئلة",
     "myContent.field.explanation": "الشرح",
