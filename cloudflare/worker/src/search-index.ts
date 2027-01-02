@@ -32,6 +32,7 @@ import { DEFAULT_COHORT } from "./tenant";
 import { packIdFromContentPath } from "./entitlements";
 import { coalesce, memoScopeId, readR2JsonMemo } from "./caching";
 import { planLimits } from "./plan-limits";
+import { engineCategoryEnabled } from "./worker-plan";
 import { bumpDailyCounter, readDailyCounter } from "./shared/daily";
 
 /** Categories the index covers.
@@ -2482,7 +2483,14 @@ export async function searchContent(
     return { ok: true, page: { items: [], total: 0, totalCapped: false, built, stale, indexedAt, corrected: [] } };
   }
 
-  const published = await publishedSets(env, relevant);
+  // A disabled engine is gone, not hidden: the content and manifest
+  // routes 404 its category, so its documents must not answer here
+  // either — a snippet is the stem, and the typo pass would suggest
+  // terms that only exist inside the switched-off deck. State above
+  // still reports built/stale for the requested categories; only what
+  // may be shown is filtered.
+  const searchable = relevant.filter((s) => engineCategoryEnabled(s.category));
+  const published = await publishedSets(env, searchable);
   if (!published) {
     // The manifests could not be read, so we cannot say what may be shown.
     // Refusing is the only honest answer: serving the index unchecked is how a
@@ -2490,7 +2498,7 @@ export async function searchContent(
     return { ok: false, error: "publication state unavailable" };
   }
   const sets = visibleSets(published, access.blockedPacks ?? new Set());
-  const filter = publishedFilter(sets, relevant.map((s) => s.category), cohort, semester);
+  const filter = publishedFilter(sets, searchable.map((s) => s.category), cohort, semester);
 
   try {
     const first = await runMatch(db, parsed.expressions.join(" AND "), parsed.tokens, parsed.folded, limit, offset, filter);

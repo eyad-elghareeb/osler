@@ -1,5 +1,6 @@
 import { readR2JsonMemo } from "./caching";
 import { packIdFromContentPath } from "./entitlements";
+import { engineCategoryEnabled } from "./worker-plan";
 
 /**
  * Exact-number lookup: what "1042" in a search box means.
@@ -182,7 +183,10 @@ export async function lookupRef(env: any, options: RefLookupOptions): Promise<Re
     // loop paid one R2 get per category per typed number (three gets,
     // serialised, before the manifest read on a hit), so a class typing
     // question numbers billed 3N reads for one shared index document.
-    const perCategory = await Promise.all(options.categories.map(async (category) => {
+    // A disabled engine's category 404s on the content route; its packs
+    // are not exact-number hits either (gone, not unreadable, so this
+    // does not mark the answer incomplete).
+    const perCategory = await Promise.all(options.categories.filter((c) => engineCategoryEnabled(c)).map(async (category) => {
       const found: RefQuestion[] = [];
       const read = await readR2JsonMemo(env, `content-files/${category}/qid-index.json`);
       if (read.status === "error" || read.status === "throttled") return { found, incomplete: true };

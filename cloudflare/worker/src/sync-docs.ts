@@ -514,8 +514,17 @@ function sanitizeFutureStamps(
   nowMs: number,
 ): { doc: Record<string, any>; healed: boolean } {
   const ceiling = nowMs + MAX_FUTURE_SKEW_MS;
-  const clamp = (value: unknown): unknown =>
-    typeof value === "number" && Number.isFinite(value) && value > ceiling ? nowMs : value;
+  // A stamp may arrive string-encoded ("9999999999999" from a crafted
+  // backup/P2P import): itemTime ranks it through Number(), so healing
+  // only numeric stamps left the string form stored verbatim and pinning
+  // the record against every later edit and tombstone. A string within
+  // the allowance is left exactly as it arrived.
+  const clamp = (value: unknown): unknown => {
+    const n = typeof value === "number" ? value
+      : typeof value === "string" && value.trim() !== "" ? Number(value)
+      : NaN;
+    return Number.isFinite(n) && n > ceiling ? nowMs : value;
+  };
   const cfg = TIMESTAMP_KIND[kind];
   const fields = kind === "flashcards"
     ? ["lastReviewed", "deletedAt"]
@@ -543,7 +552,9 @@ function sanitizeFutureStamps(
         let next = item;
         for (const field of ["createdAt", "updatedAt", "deletedAt"]) {
           const raw = item[field];
-          const parsed = typeof raw === "number" ? raw : typeof raw === "string" ? Date.parse(raw) : NaN;
+          const parsed = typeof raw === "number" ? raw
+            : typeof raw === "string" ? (Number.isFinite(Number(raw)) && raw.trim() !== "" ? Number(raw) : Date.parse(raw))
+            : NaN;
           if (Number.isFinite(parsed) && parsed > ceiling) {
             if (next === item) next = { ...item };
             next[field] = nowMs;

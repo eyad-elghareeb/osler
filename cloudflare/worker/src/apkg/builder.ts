@@ -19,7 +19,7 @@ import { blockedPacksFor } from "../pack-access";
 import { withScope } from "../request-scope";
 import { isStaffRole } from "../roles";
 import { getDocument } from "../sync-store";
-import { billingSettings, isBillingConfigKnown, refreshWorkerPlan } from "../worker-plan";
+import { billingSettings, engineCategoryEnabled, isBillingConfigKnown, refreshWorkerPlan } from "../worker-plan";
 import { buildApkg, type ApkgMedia, type ApkgNote } from "./collection";
 
 export const APKG_MAX_CARDS = 5000;
@@ -356,6 +356,10 @@ export async function blockedSourcePacks(env: Env, row: ApkgExportRow): Promise<
   // Unknown billing cannot prove any source pack is still openable:
   // every recorded pack counts as blocked until a config read answers.
   if (!isBillingConfigKnown()) return sourcePacks;
+  // The flashcard engine switched off after the build: the content route
+  // 404s the whole category, so the stored package (whole card backs)
+  // must stop downloading too, exactly as a revoked grant does.
+  if (!engineCategoryEnabled("flashcard")) return sourcePacks;
   const { reader } = await readerFor(env, row);
   const blocked = await blockedPacksFor({ db: env.DB, reader });
   return sourcePacks.filter((packId) => blocked.has(packId));
@@ -370,6 +374,9 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
   // claimable and the stale-reclaim retry builds it once the config
   // answers, instead of failing the export terminally.
   if (!isBillingConfigKnown()) throw new Error("billing configuration unavailable");
+  // A disabled flashcard engine exports nothing: building anyway would
+  // bundle whole card backs from a category students can no longer open.
+  if (!engineCategoryEnabled("flashcard")) throw new ExportFailure("export_scope_empty");
   const billing = billingSettings();
   const { user, reader } = await readerFor(env, row);
   const blocked = await blockedPacksFor({ db: env.DB, reader, billing });

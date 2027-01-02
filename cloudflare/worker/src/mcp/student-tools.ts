@@ -28,7 +28,7 @@ import { CATEGORY_TYPE_MAP } from "../r2-keys";
 import { searchContent } from "../search-index";
 import { blockedPacksFor, filterManifestTree, packAccessFor, type ContentReader } from "../pack-access";
 import { DEFAULT_COHORT } from "../tenant";
-import { billingSettings } from "../worker-plan";
+import { billingSettings, engineCategoryEnabled } from "../worker-plan";
 import { hasPaidPacks } from "../entitlements";
 import { parseBooleanFlag } from "../core";
 import { parseWindowArg, ToolError, type McpCtx, type ToolDef } from "./tools";
@@ -123,6 +123,9 @@ const PACK_NOT_INCLUDED =
 /** Null when the pack may be read, the refusal sentence when it may not. No
  *  query at all on an instance that sells nothing. */
 async function packRefusal(ctx: McpCtx, category: string, packPath: string): Promise<string | null> {
+  // A disabled engine is gone on the HTTP content route for every
+  // reader; the study suite must not become the way around it.
+  if (!engineCategoryEnabled(category)) return PACK_NOT_INCLUDED;
   const billing = billingSettings();
   if (!hasPaidPacks(billing)) return null;
   const verdict = await packAccessFor({
@@ -1324,7 +1327,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       for (const c of (args.categories ?? [])) {
         if (!(Object.hasOwn(CATEGORY_TYPE_MAP, c))) throw new ToolError(`Unknown category '${c}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
       }
-      const useCats = cats.length ? cats : Object.keys(CATEGORY_TYPE_MAP);
+      const useCats = (cats.length ? cats : Object.keys(CATEGORY_TYPE_MAP)).filter((c) => engineCategoryEnabled(c));
       const limit = parseWindowArg("limit", args.limit, 1, 40, 20);
       const q = (query ?? "").toLowerCase();
       const blocked = await blockedFor(ctx);
