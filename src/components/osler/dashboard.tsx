@@ -748,11 +748,11 @@ export function Dashboard({
                     onViewChange("library");
                   }}
                 >
-                  <BookOpen className="size-4 shrink-0 @max-[9rem]:hidden" />
+                  <BookOpen className="size-4 shrink-0 @max-[11rem]:hidden" />
                   <span className="min-w-0 leading-tight">{t("dash.empty.library")}</span>
                 </Button>
                 <Button
-                  className="w-full min-w-0 px-2 @[28rem]:w-auto @[28rem]:px-4"
+                  className="w-full min-w-0 px-2 text-center @max-[11rem]:h-auto @max-[11rem]:py-2 @max-[11rem]:whitespace-normal @[28rem]:w-auto @[28rem]:px-4"
                   size="lg"
                   onClick={() => {
                     haptic("selection");
@@ -760,7 +760,7 @@ export function Dashboard({
                   }}
                 >
                   <span className="min-w-0 leading-tight">{t("dash.empty.qbank")}</span>
-                  <ArrowRight className={cn("size-4 shrink-0 @max-[9rem]:hidden", rtl && "rtl-flip-x")} />
+                  <ArrowRight className={cn("size-4 shrink-0 @max-[11rem]:hidden", rtl && "rtl-flip-x")} />
                 </Button>
               </div>
             </div>
