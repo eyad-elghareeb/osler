@@ -121,6 +121,7 @@ function InsightRow({
 }) {
   const { t, rtl, lang } = useI18n();
   const [open, setOpen] = React.useState(false);
+  const regionId = `results-bucket-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const pct = bucket.answered > 0 ? Math.round((bucket.correct / bucket.answered) * 100) : 0;
   const tone = pct >= 70 ? "success" : pct >= 50 ? "warning" : "destructive";
   const deltaMs =
@@ -151,6 +152,7 @@ function InsightRow({
           setOpen((v) => !v);
         }}
         aria-expanded={open}
+        aria-controls={open ? regionId : undefined}
         className="flex w-full items-center gap-3 px-3 py-2.5 min-h-[56px] text-start touch-manipulation select-none rounded-xl hover:bg-muted/40 active:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <Donut pct={pct} tone={tone} />
@@ -200,6 +202,7 @@ function InsightRow({
       <AnimatePresence initial={false}>
         {open && (
           <Motion.div
+            id={regionId}
             key="questions"
             variants={disclosureVariants}
             initial="hidden"

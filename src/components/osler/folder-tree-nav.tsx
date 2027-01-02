@@ -79,6 +79,7 @@ function TreeNodeItem({
   const [expanded, setExpanded] = React.useState(
     () => defaultExpanded?.includes(node.uid) ?? false
   );
+  const regionId = `folder-tree-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const toggle = React.useCallback(() => {
     if (isBranch) {
@@ -124,6 +125,7 @@ function TreeNodeItem({
             type="button"
             aria-label={expanded ? t("common.collapse") : t("common.expand")}
             aria-expanded={expanded}
+            aria-controls={expanded ? regionId : undefined}
             onClick={() => setExpanded((e) => !e)}
             style={{ insetInlineStart: `${10 + depth * 16}px` }}
             className="absolute top-1/2 z-10 -translate-y-1/2 rounded-xs p-0.5 hover:bg-muted focus:outline-none after:absolute after:-inset-[13px] after:content-['']"
@@ -142,6 +144,7 @@ function TreeNodeItem({
           onClick={toggle}
           onKeyDown={handleKeyDown}
           aria-expanded={isBranch ? expanded : undefined}
+          aria-controls={isBranch && expanded ? regionId : undefined}
           // Leaf nodes carry their canonical deep link so the global context
           // menu can copy/share a URL that opens this exact content.
           {...ctxLinkAttrs(isBranch ? null : routeForContentNode(node), node.title)}
@@ -170,6 +173,7 @@ function TreeNodeItem({
       <AnimatePresence>
         {isBranch && expanded && (
           <Motion.div
+            id={regionId}
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}

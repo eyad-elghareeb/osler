@@ -1616,6 +1616,7 @@ function MobileTreeNode({
   onToggleBookmark: (file: string) => void;
 }) {
   const { t, rtl } = useI18n();
+  const regionId = `library-folder-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   // Article leaf — the same card the flat list always used, so folder
   // contents feel exactly like the hub always did.
@@ -1644,6 +1645,7 @@ function MobileTreeNode({
         type="button"
         onClick={() => onToggleFolder(node.uid)}
         aria-expanded={!isCollapsed}
+        aria-controls={!isCollapsed ? regionId : undefined}
         aria-label={`${node.title} — ${countLabel}`}
         className={cn(
           "flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 min-h-14 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
@@ -1670,6 +1672,7 @@ function MobileTreeNode({
       <AnimatePresence initial={false}>
         {!isCollapsed && (
           <Motion.div
+            id={regionId}
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}

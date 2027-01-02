@@ -515,6 +515,7 @@ export function AiAssistant({
       title={t("ai.settings")}
       aria-label={t("ai.settings")}
       aria-expanded={showSettings}
+      aria-controls={showSettings ? "ai-assistant-settings" : undefined}
     >
       <Settings className="size-3.5" />
     </button>
@@ -579,6 +580,7 @@ export function AiAssistant({
       <AnimatePresence>
         {showSettings && (
           <Motion.div
+            id="ai-assistant-settings"
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}

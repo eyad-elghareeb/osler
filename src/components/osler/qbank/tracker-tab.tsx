@@ -1547,6 +1547,7 @@ export function TrackerTab({
               type="button"
               onClick={() => { haptic("selection"); setBehaviourOpen((v) => !v); }}
               aria-expanded={behaviourOpen}
+              aria-controls={behaviourOpen ? "tracker-behaviour" : undefined}
               className="flex w-full items-center gap-1.5 rounded-sm text-2xs font-medium uppercase tracking-wider text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <History className="size-3.5" aria-hidden="true" />
@@ -1556,6 +1557,7 @@ export function TrackerTab({
             <AnimatePresence initial={false}>
             {behaviourOpen && (
             <Motion.div
+              id="tracker-behaviour"
               key="behaviour"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}

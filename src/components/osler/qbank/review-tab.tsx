@@ -201,6 +201,7 @@ const ReviewRowItem = React.memo(function ReviewRowItem({
   registerRef: (key: string, node: HTMLElement | null) => void;
 }) {
   const { t } = useI18n();
+  const whyId = `review-why-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const display = React.useMemo(() => {
     const question = row.question;
     const parts = question ? answerParts(question) : { labels: "", text: "" };
@@ -253,7 +254,7 @@ const ReviewRowItem = React.memo(function ReviewRowItem({
           {display.why ? (
             <div className="mt-2.5 flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
               <Lightbulb className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-              <p className="min-w-0 max-w-prose [text-align:start] [unicode-bidi:isolate]" dir="auto">{isExpanded ? display.explanation : display.why}</p>
+              <p id={whyId} className="min-w-0 max-w-prose [text-align:start] [unicode-bidi:isolate]" dir="auto">{isExpanded ? display.explanation : display.why}</p>
             </div>
           ) : null}
           <p className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
@@ -267,6 +268,7 @@ const ReviewRowItem = React.memo(function ReviewRowItem({
               <button
                 type="button"
                 aria-expanded={isExpanded}
+                aria-controls={whyId}
                 onClick={(event) => {
                   event.stopPropagation();
                   haptic("light");
@@ -629,6 +631,7 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
               <button
                 type="button"
                 aria-expanded={!isCollapsed}
+                aria-controls={!isCollapsed ? `review-group-${groupIndex}` : undefined}
                 aria-label={t("review.toggleGroup", { group: groupLabel })}
                 onClick={() => { haptic("selection"); setCollapsed((current) => toggleIn(current, group.key)); }}
                 className="flex min-h-10 w-full items-center gap-2 rounded-md text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -639,7 +642,7 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
               </button>
             </h2>
             {isCollapsed || !slice || slice.rows.length === 0 ? null : (
-            <ul className="space-y-2.5">
+            <ul id={`review-group-${groupIndex}`} className="space-y-2.5">
               {slice.rows.map((row, rowIndex) => {
                 const index = slice.start + rowIndex;
                 return (
