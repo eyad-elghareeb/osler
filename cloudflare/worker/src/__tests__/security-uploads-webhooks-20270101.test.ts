@@ -254,8 +254,8 @@ describe("bounded raw asset body", () => {
     const asset = adminSource.slice(adminSource.indexOf('action === "asset"'));
     const block = asset.slice(0, asset.indexOf('action === "asset"', 10));
     expect(block).toContain("prepareBoundedAssetBody(request)");
-    expect(block).toContain("imageTooLargeMessage(imageDimensions(bounded.head))");
-    expect(block).toContain("imageTooLargeMessage(imageDimensions(jsonHead))");
+    expect(block).toContain("imageCeilingRefusal(bounded.head)");
+    expect(block).toContain("imageCeilingRefusal(jsonHead)");
     expect(block).not.toContain("payload = request.body");
   });
 });

@@ -86,9 +86,13 @@ export interface StagedPartSize {
  *  Mirrors R2's own rules (non-final parts >= 5 MB and equal-sized) so a
  *  misbehaving client fails here with a 400 naming the problem, instead of
  *  failing deep inside R2 after the whole transfer — with one deliberate
- *  tightening: part numbers need not be contiguous (R2 allows gaps), but
- *  every listed part must have been staged under this upload, and the
- *  assembled total must fit MAX_UPLOAD_BYTES. */
+ *  tightening: part numbers need not be contiguous after part 1 (R2 allows
+ *  gaps), but part 1 itself is required, every listed part must have been
+ *  staged under this upload, and the assembled total must fit
+ *  MAX_UPLOAD_BYTES. Part 1 is the only part whose head the image ceiling
+ *  probed at staging time; a completion omitting it assembled a file whose
+ *  real header (in part 2) was never probed, so a gigapixel image staged
+ *  behind a benign part 1 published unchecked. */
 export function completePartsError(
   parts: Array<{ partNumber: number; etag: string }>,
   staged: StagedPartSize[],
@@ -103,6 +107,7 @@ export function completePartsError(
     if (seen.has(p.partNumber)) return "duplicate part numbers";
     seen.add(p.partNumber);
   }
+  if (!seen.has(1)) return "first part is required";
   const stagedByNumber = new Map(staged.map((s) => [s.partNumber, s.sizeBytes]));
   for (const n of seen) {
     if (!stagedByNumber.has(n)) return "part was never staged";
