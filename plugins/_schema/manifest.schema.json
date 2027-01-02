@@ -91,6 +91,7 @@
           "ui.commandPalette",
           "ui.notesActions",
           "ui.videoToolbar",
+          "ui.planActions",
           "network.declared",
           "webhooks.send",
           "notifications.send",
@@ -164,9 +165,10 @@
                   "floating.widgets",
                   "notes.actions",
                   "video.toolbar",
+                  "plan.actions",
                   "context.menu"
                 ],
-                "description": "Live generic slots: settings.sections, context.menu (max 3, ui.contextMenu), question.actions (max 3, ui.questionActions; shown only after the answer is revealed, never in timed/official exams), flashcard.actions (max 3, ui.flashcardActions; after the card is flipped), lesson.toolbar (max 3, ui.lessonToolbar; article reader toolbar) command.palette (max 3, ui.commandPalette; global search command rows) notes.actions (max 3, ui.notesActions; notes editor menu, note id only — never title/body) and video.toolbar (max 3, ui.videoToolbar; video player header, authored video id + node uid only — never title or stream URL). floating.widgets is official host widgets only; notes.actions also hosts the official drawing widget, which needs no ui.notesActions. dashboard.widgets/navigation/admin.cohortTabs are declared-only."
+                "description": "Live generic slots: settings.sections, context.menu (max 3, ui.contextMenu), question.actions (max 3, ui.questionActions; shown only after the answer is revealed, never in timed/official exams), flashcard.actions (max 3, ui.flashcardActions; after the card is flipped), lesson.toolbar (max 3, ui.lessonToolbar; article reader toolbar) command.palette (max 3, ui.commandPalette; global search command rows) notes.actions (max 3, ui.notesActions; notes editor menu, note id only — never title/body) video.toolbar (max 3, ui.videoToolbar; video player header, authored video id + node uid only — never title or stream URL) and plan.actions (max 3, ui.planActions; study-plan page header, no context — never plan or progress data). floating.widgets is official host widgets only; notes.actions also hosts the official drawing widget, which needs no ui.notesActions. dashboard.widgets/navigation/admin.cohortTabs are declared-only."
               },
               "label": {
                 "$ref": "#/$defs/localized"

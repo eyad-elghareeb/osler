@@ -134,6 +134,7 @@ never emit.)
 | `ui.commandPalette` | live | ≤3 command rows in global search, matched locally by label; no context |
 | `ui.notesActions` | live | ≤3 actions in the notes-editor menu (Notes studio + QBank/flashcard/library notes panel); context is the note id only — never its title or body |
 | `ui.videoToolbar` | live | ≤3 actions in the video player header; context is the authored video id + node uid only — never the title, description, stream URL or source id |
+| `ui.planActions` | live | ≤3 actions in the study-plan page header; no context — never plan counts, weak topics, exam pressure or any progress |
 | `progress.read` | live | Aggregate-first QBank progress (totals, then ≤50 scoped records); no content bodies |
 | `progress.write` | live, separate consent | Semantic ops only (`setFlagged`/`setDismissed`/`recordReview`), student-confirmed, capped, audited, undoable; never correctness/attempts/timestamps/exam |
 | `network.declared` | live (allowlist) | Gates link actions, page link blocks and webhook hosts. **No Osler proxy and no client fetch helper** |
@@ -155,6 +156,7 @@ never emit.)
 | `floating.widgets` | live for official plugins only — a `widget` action naming a host widget (`target: "pomodoro"` floating timer, `target: "calculator"` floating scientific calculator, also reachable from `context.menu` and `settings.sections`), rendered by Osler's own surfaces when the student installs and enables it. Community manifests cannot claim the `osler.` namespace or a `widget` action (validation refuses both), and no third-party code runs in the page |
 | `notes.actions` | live — ≤3 generic actions per plugin in the notes-editor menu beside the note title (the shared editor: Notes studio and the QBank/flashcard/library notes panel), page/link/event kinds, context is `{noteId}` only — never the note title, body, tags or folder, and no selection (that stays context-menu-only behind `ui.contextSelection` + per-send confirm); hidden while a restricted (timed/official exam) session runs, like every contextual surface. The slot also hosts the official drawing plugin's `widget` action (`target: "excalidraw"`), rendered by Osler's own lazy Excalidraw editor as drawing pages inside Notes; that host widget is first-party-only and needs no `ui.notesActions` consent, so existing drawing installs neither park nor re-consent. Its scene lives in `plugin.data` (1 MiB total, chunked under the 64 KiB per-value cap), images/embeds/libraries are off, and uninstalling deletes the drawings. See [`plugins/excalidraw/NOTES-SPIKE.md`](../plugins/excalidraw/NOTES-SPIKE.md) |
 | `video.toolbar` | live — ≤3 per plugin in the video player header; page/link/event kinds plus official host widgets; context is `{videoRef, packUid}` (authored video id + node uid) only — never the title, description, stream URL or upstream source id, so a signed/paid stream address cannot ride to a plugin service; hidden while a restricted session runs |
+| `plan.actions` | live — ≤3 per plugin in the study-plan page header; page/link/event kinds plus official host widgets; **no context** — due/weak/fresh counts, weak topics, exam title/pressure and all progress stay in Osler, the action only learns it was tapped; hidden while a restricted session runs |
 
 Action kinds: `page` opens the declared page, `link` opens the
 declared-domain URL in a new tab, `webhook` queues the declared event to
@@ -164,7 +166,7 @@ question in context), `anki-export` scrolls to the Anki link card.
 `destructive: true` and every `progress` action require an explicit
 in-UI confirmation; the server refuses `confirm` ≠ true. Surface
 invocations carry `context.surface`
-(`search|dashboard|contextMenu|question|flashcard|lesson|commandPalette|notes|video`)
+(`search|dashboard|contextMenu|question|flashcard|lesson|commandPalette|notes|video|plan`)
 and the server re-checks that surface's permission, the student's
 per-surface toggle, **and that the action lives on that surface**
 (search/dashboard actions are bound by the item/card referencing them;
@@ -172,7 +174,7 @@ context-menu and contextual actions by their slot, via the one
 `PLUGIN_ACTION_SURFACES` registry). Context is identifiers only and
 only the keys the invoking surface owns (question: `questionRef` +
 `packUid`; flashcard: `cardId` + `packUid`; article: `articleRef`;
-notes: `noteId`; video: `videoRef` + `packUid`; command palette: none); cohort/semester ids are never taken from the
+notes: `noteId`; video: `videoRef` + `packUid`; command palette and study plan: none); cohort/semester ids are never taken from the
 client. The restricted-session gate is client-side (the host never
 renders contextual surfaces during a timed/official attempt, and
 re-checks at tap time); progress writes additionally refuse exam
@@ -195,7 +197,7 @@ selection or render.
 | `plugin.installed` | live, scoped to the installed plugin | `{pluginId, version}` |
 | `plugin.updated` | live, scoped | `{pluginId, version}` |
 | `plugin.enabled` / `plugin.disabled` | live, scoped | `{pluginId}` |
-| `plugin.action` | live, scoped (webhook-kind actions emit their declared target event instead) | `{pluginId, actionId, …context}` — context is a per-surface allowlist (`questionRef`/`packUid`, `cardId`/`packUid`, `articleRef`, `noteId`, or `videoRef`/`packUid`; charset/length-checked, never cohort/semester from the client); from the Settings card and command palette it is empty |
+| `plugin.action` | live, scoped (webhook-kind actions emit their declared target event instead) | `{pluginId, actionId, …context}` — context is a per-surface allowlist (`questionRef`/`packUid`, `cardId`/`packUid`, `articleRef`, `noteId`, `videoRef`/`packUid`, or empty from the study plan; charset/length-checked, never cohort/semester from the client); from the Settings card and command palette it is empty |
 | `anki.exported` | live, broadcast to every enabled plugin declaring it | `{reservationId, created, copy, updated, skipped, failed, free, paid}` or `{reservationId, apkg, free, paid}` — counts only |
 | `content.published` | **never emitted to plugins** | — |
 | `user.registered` | **never emitted to plugins** | — |
@@ -321,8 +323,8 @@ allowed and ignored by the Worker. Full field rules are in
 - Permission requirements: actions→`ui.action`, pages→`ui.page`,
   navigation pages→`ui.navigation`, searchItems→`ui.search`,
   context-menu actions→`ui.contextMenu`, question/flashcard/article/
-  command-palette/notes/video actions→`ui.questionActions`/`ui.flashcardActions`/
-  `ui.lessonToolbar`/`ui.commandPalette`/`ui.notesActions`/`ui.videoToolbar` (two kinds are
+  command-palette/notes/video/plan actions→`ui.questionActions`/`ui.flashcardActions`/
+  `ui.lessonToolbar`/`ui.commandPalette`/`ui.notesActions`/`ui.videoToolbar`/`ui.planActions` (two kinds are
   exempt: the export kind, whose consent is the export permission and which
   keeps its dedicated host button, and the first-party host-widget kind —
   neither runs through the generic menu; progress actions run only from
@@ -421,7 +423,7 @@ audit-logged (settings audit records keys only, never values/secrets).
 | `POST /v1/plugins/preview` | `{sourceId, pluginId}` → catalog entry + `trustAllowed`, `revoked`, `updateReasons[]`, `addedPermissions[]`, `requiresProgressWriteConfirm`, `existingInstall{sourceId,sourceUrl,version,enabled,sameSource}` |
 | `POST /v1/plugins/local/preview` | `{fileName, manifest}` → consent entry (`sourceKind:"local"`, `updateReasons`, `addedPermissions`, `existingInstall`); `400 invalid_manifest/reserved_plugin_id/invalid_local_file` |
 | `POST /v1/plugins/local/install` | `{fileName, manifest, manifestHash, acceptedPermissions[], confirmCarryover?, confirmUpdate?, confirmProgressWrite?}` → install; carry-over confirmation required over any existing install, update confirmation on any security diff, progress-write confirmation when declared |
-| `PATCH /v1/plugins/:id/surfaces` | `{search?, contextMenu?, dashboard?, navigation?, quizTheme?, questionActions?, flashcardActions?, lessonToolbar?, commandPalette?, notesActions?, videoToolbar?}` → `{install}` (per-surface toggles) |
+| `PATCH /v1/plugins/:id/surfaces` | `{search?, contextMenu?, dashboard?, navigation?, quizTheme?, questionActions?, flashcardActions?, lessonToolbar?, commandPalette?, notesActions?, videoToolbar?, planActions?}` → `{install}` (per-surface toggles) |
 | `GET /v1/plugins/:id/progress` | `progress.read` → `{summary}`; `?records=1&limit≤50` adds scoped records |
 | `POST /v1/plugins/:id/progress/write` | `progress.write`, `{ops:[{op,uid,qid,value?}], confirm:true}` ≤50 ops (exact duplicates deduped; ops on one record accumulate) → `{written, writeId}`; extra fields (correct/attempts/…) refuse; exam records refuse; scoped records match only their own cohort/semester |
 | `POST /v1/plugins/:id/progress/undo` | Restores the newest write snapshot (≤20 kept) → `{restored, skipped}`; a key is restored only while it still equals what the plugin wrote (newer student progress is skipped, never clobbered); corrupt snapshot `409 progress_undo_corrupt` |

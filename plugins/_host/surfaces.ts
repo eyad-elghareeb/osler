@@ -142,6 +142,7 @@ export const ACTION_SURFACES = {
   commandPalette: { slot: "command.palette", permission: "ui.commandPalette", toggle: "commandPalette" },
   notes: { slot: "notes.actions", permission: "ui.notesActions", toggle: "notesActions" },
   video: { slot: "video.toolbar", permission: "ui.videoToolbar", toggle: "videoToolbar" },
+  plan: { slot: "plan.actions", permission: "ui.planActions", toggle: "planActions" },
 } as const;
 export type ActionSurface = keyof typeof ACTION_SURFACES;
 

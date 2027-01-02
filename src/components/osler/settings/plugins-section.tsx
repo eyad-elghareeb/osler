@@ -1268,7 +1268,7 @@ function InstalledPlugin(props: {
   onTestWebhook: (webhookId: string) => void;
   onReplay: (deliveryId: string) => void;
   onRunAction: (action: { id: string; kind: string; target?: string; destructive?: boolean }, confirm: boolean) => void;
-  onSurfaceToggle: (surface: "search" | "contextMenu" | "dashboard" | "navigation" | "quizTheme" | "questionActions" | "flashcardActions" | "lessonToolbar" | "commandPalette" | "notesActions" | "videoToolbar", enabled: boolean) => void;
+  onSurfaceToggle: (surface: "search" | "contextMenu" | "dashboard" | "navigation" | "quizTheme" | "questionActions" | "flashcardActions" | "lessonToolbar" | "commandPalette" | "notesActions" | "videoToolbar" | "planActions", enabled: boolean) => void;
   onUndoProgress: () => void;
 }) {
   const { t } = useI18n();
@@ -1331,7 +1331,7 @@ function InstalledPlugin(props: {
     ["quizTheme", "ui.quizTheme"], ["questionActions", "ui.questionActions"],
     ["flashcardActions", "ui.flashcardActions"], ["lessonToolbar", "ui.lessonToolbar"],
     ["commandPalette", "ui.commandPalette"], ["notesActions", "ui.notesActions"],
-    ["videoToolbar", "ui.videoToolbar"],
+    ["videoToolbar", "ui.videoToolbar"], ["planActions", "ui.planActions"],
   ] as const).filter(([, permission]) => install.permissions.includes(permission));
   return (
     <div className="space-y-3">
@@ -1453,7 +1453,7 @@ function InstalledPlugin(props: {
           // surface (question/flashcard/article/command palette),
           // not here; the export door below is the legacy exception.
           && !(a.kind === "widget"
-            && ["question.actions", "flashcard.actions", "lesson.toolbar", "command.palette", "video.toolbar"].includes(a.slot))
+            && ["question.actions", "flashcard.actions", "lesson.toolbar", "command.palette", "video.toolbar", "plan.actions"].includes(a.slot))
           && (a.slot === "settings.sections"
             || (manifest.trust === "first-party" && (a.kind === "widget" || a.kind === "anki-export")))
           // Calculator/Upsilon render their own settings section with

@@ -119,7 +119,7 @@ export interface PluginSurfaceToggles {
   search: boolean; contextMenu: boolean; dashboard: boolean;
   navigation: boolean; quizTheme: boolean;
   questionActions: boolean; flashcardActions: boolean;
-  lessonToolbar: boolean; commandPalette: boolean; notesActions: boolean; videoToolbar: boolean;
+  lessonToolbar: boolean; commandPalette: boolean; notesActions: boolean; videoToolbar: boolean; planActions: boolean;
 }
 export function surfaceToggles(settingsJson: string): PluginSurfaceToggles {
   const stored = parseJson<Record<string, unknown>>(settingsJson, {});
@@ -137,6 +137,7 @@ export function surfaceToggles(settingsJson: string): PluginSurfaceToggles {
     commandPalette: raw.commandPalette !== false,
     notesActions: raw.notesActions !== false,
     videoToolbar: raw.videoToolbar !== false,
+    planActions: raw.planActions !== false,
   };
 }
 export function localFileName(sourceUrl: string | null): string | null {
@@ -1551,7 +1552,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     const stored = parseJson<Record<string, unknown>>(row.settings_json, {});
     const next = { ...surfaceToggles(row.settings_json) };
     for (const key of ["search", "contextMenu", "dashboard", "navigation", "quizTheme",
-      "questionActions", "flashcardActions", "lessonToolbar", "commandPalette", "notesActions", "videoToolbar"] as const) {
+      "questionActions", "flashcardActions", "lessonToolbar", "commandPalette", "notesActions", "videoToolbar", "planActions"] as const) {
       if (input?.[key] !== undefined) {
         if (typeof input[key] !== "boolean") return json({ error: `${key} must be true or false` }, 400, origin, log);
         next[key] = input[key] as boolean;
@@ -2107,7 +2108,8 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     // a flashcard action cardId/packUid, an article action the
     // articleRef path, a notes action the noteId (never title/body),
     // a video action videoRef/packUid (never title/stream URL/source
-    // id), the command palette nothing. Cohort/semester
+    // id), the command palette and the study plan nothing (plan
+    // counts, weak topics and exam pressure never ride). Cohort/semester
     // are never taken from the client (the session scope is the
     // server's own), so a plugin cannot be handed another cohort's
     // identifiers by a crafted call. Article paths may be

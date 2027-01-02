@@ -75,7 +75,7 @@ refuses((m) => { m.id = "osler.excalidraw"; m.contributes.actions.push({ id: "os
   assert.deepEqual(validateManifest(m), []); }
 // Contextual action surfaces: each slot needs its own permission,
 // capped at 3, progress only from question.actions.
-for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar"]) {
+for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar", "ui.planActions"]) {
   refuses((m) => { m.permissions = m.permissions.filter((p) => p !== permission); },
     new RegExp(permission.replace(".", "\\.")));
 }
@@ -93,6 +93,16 @@ refuses((m) => {
 }, /at most 3 actions in video\.toolbar/);
 refuses((m) => { m.contributes.actions.push({
   id: "com.example.study-timer.video-flag", slot: "video.toolbar",
+  label: { en: "Flag", ar: "علّم" }, kind: "progress", target: "flag",
+}); }, /progress actions run only from question\.actions/);
+refuses((m) => {
+  for (let i = 0; i < 3; i += 1) m.contributes.actions.push({
+    id: `com.example.study-timer.plan-extra-${i}`, slot: "plan.actions",
+    label: { en: "Extra", ar: "زيادة" }, kind: "page", target: "com.example.study-timer.page",
+  });
+}, /at most 3 actions in plan\.actions/);
+refuses((m) => { m.contributes.actions.push({
+  id: "com.example.study-timer.plan-flag", slot: "plan.actions",
   label: { en: "Flag", ar: "علّم" }, kind: "progress", target: "flag",
 }); }, /progress actions run only from question\.actions/);
 refuses((m) => { m.contributes.actions.push({

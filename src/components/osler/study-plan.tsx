@@ -19,6 +19,7 @@ import { haptic } from "@/lib/osler/native";
 import { PageHeader, OslerCard, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
 import { FadeIn } from "@/components/osler/motion-primitives";
 import { Button } from "@/components/ui/button";
+import { PluginActionMenu } from "@plugins/_host/action-menu";
 
 /** A topic only counts as weak below this accuracy; 95% is not a weakness. */
 const WEAK_ACCURACY_CEILING = 80;
@@ -134,7 +135,18 @@ export function StudyPlan() {
   return (
     <div className="osler-page">
       <div className="osler-page__inner">
-        <PageHeader title={t("plan.title")} subtitle={t("plan.subtitle")} />
+        <PageHeader
+          title={t("plan.title")}
+          subtitle={t("plan.subtitle")}
+          actions={
+            /* Generic plugin actions (plan.actions): renders only when
+               an installed plugin consented to ui.planActions; no
+               context rides — plan counts, weak topics and exam
+               pressure never leave Osler. Hidden in restricted
+               sessions by the shared menu. */
+            <PluginActionMenu surface="plan" context={{}} />
+          }
+        />
         <FadeIn y={8}>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <StatTile label={t("plan.due")} value={plan.due} icon={BookOpenCheck} color="warning" />

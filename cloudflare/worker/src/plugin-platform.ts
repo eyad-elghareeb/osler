@@ -57,6 +57,7 @@ export const PLUGIN_PERMISSIONS = [
   "ui.commandPalette",
   "ui.notesActions",
   "ui.videoToolbar",
+  "ui.planActions",
   "network.declared",
   "webhooks.send",
   "notifications.send",
@@ -76,6 +77,7 @@ export const PLUGIN_SLOTS = [
   "floating.widgets",
   "notes.actions",
   "video.toolbar",
+  "plan.actions",
   "context.menu",
 ] as const;
 
@@ -107,6 +109,9 @@ export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
  * video.toolbar context is the authored video id + its node uid only —
  * never the title, description, stream URL or source id, so a paid or
  * signed stream address cannot ride to a plugin service.
+ * plan.actions carries no context at all: the study plan, due counts,
+ * weak topics and exam pressure are the student's progress, and none
+ * of it rides to a plugin — the action only learns it was tapped.
  */
 export const PLUGIN_ACTION_SURFACES = {
   question: {
@@ -144,6 +149,12 @@ export const PLUGIN_ACTION_SURFACES = {
     permission: "ui.videoToolbar",
     toggle: "videoToolbar",
     contextKeys: ["videoRef", "packUid"],
+  },
+  plan: {
+    slot: "plan.actions",
+    permission: "ui.planActions",
+    toggle: "planActions",
+    contextKeys: [],
   },
 } as const;
 export type PluginActionSurface = keyof typeof PLUGIN_ACTION_SURFACES;

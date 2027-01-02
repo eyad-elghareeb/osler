@@ -31,7 +31,7 @@ export const PERMISSIONS = [
   "import.content", "plugin.data", "plugin.settings", "ui.action",
   "ui.page", "ui.search", "ui.contextMenu", "ui.dashboard", "ui.navigation",
   "progress.read", "progress.write", "ui.quizTheme", "ui.contextSelection",
-  "ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar",
+  "ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar", "ui.planActions",
   "network.declared", "webhooks.send", "notifications.send", "ai.provider",
 ];
 // Live contextual action surfaces: slot -> the permission its actions
@@ -44,11 +44,12 @@ export const ACTION_SURFACE_PERMISSIONS = {
   "command.palette": "ui.commandPalette",
   "notes.actions": "ui.notesActions",
   "video.toolbar": "ui.videoToolbar",
+  "plan.actions": "ui.planActions",
 };
 export const SLOTS = [
   "question.actions", "flashcard.actions", "dashboard.widgets",
   "navigation", "settings.sections", "command.palette",
-  "lesson.toolbar", "admin.cohortTabs", "floating.widgets", "notes.actions", "video.toolbar", "context.menu",
+  "lesson.toolbar", "admin.cohortTabs", "floating.widgets", "notes.actions", "video.toolbar", "plan.actions", "context.menu",
 ];
 export const EVENTS = [
   "plugin.installed", "plugin.updated", "plugin.enabled",
