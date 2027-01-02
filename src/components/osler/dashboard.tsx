@@ -15,6 +15,8 @@ import {
   Flame,
   PlayCircle,
   RotateCcw,
+  PenLine,
+  Stethoscope,
   Check,
   EyeOff,
   GripVertical,
@@ -115,6 +117,21 @@ type ContinueItem =
   | { kind: "video"; video: VideoListItem; position: number; duration?: number; at: number }
   | { kind: "flashcard"; node: ContentTreeNode; reviews: number; at: number }
   | { kind: "article"; article: ArticleMeta; highlights: number; at: number };
+
+/** Recent-activity glyph per engine — the chip already carries the engine
+ *  colour, so the icon should name the engine too instead of showing the
+ *  OSCE activity pulse for a flashcard deck or a video. */
+const RECENT_ENGINE_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
+  quiz: ListChecks,
+  bank: ListChecks,
+  mixed: ListChecks,
+  exam: ListChecks,
+  flashcard: Layers,
+  written: PenLine,
+  osce: Stethoscope,
+  library: BookOpen,
+  video: PlayCircle,
+};
 
 export function Dashboard({
   username: propUsername,
@@ -867,7 +884,9 @@ export function Dashboard({
               animate="visible"
               className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3"
             >
-              {recentPacks.map(({ node, progress }) => (
+              {recentPacks.map(({ node, progress }) => {
+                const EngineIcon = RECENT_ENGINE_ICON[node.type] ?? Activity;
+                return (
                 <Motion.button
                   key={node.uid}
                   type="button"
@@ -886,7 +905,7 @@ export function Dashboard({
                         color: getEngineMeta(node.type).color,
                       }}
                     >
-                      <Activity className="size-4" />
+                      <EngineIcon className="size-4" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <h3 className="truncate text-sm font-semibold" title={node.title}>
@@ -910,7 +929,8 @@ export function Dashboard({
                     </div>
                   </div>
                 </Motion.button>
-              ))}
+                );
+              })}
             </Motion.div>
           </div>
         ) : null,

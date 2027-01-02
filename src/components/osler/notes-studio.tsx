@@ -1773,7 +1773,7 @@ function FolderCard({
             <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
               <button
                 aria-label={t("notes.page.folderMenu")}
-                className="size-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:bg-muted"
+                className="osler-hover-reveal--tap size-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:bg-muted"
               >
                 <MoreHorizontal className="size-4" />
               </button>
@@ -1806,12 +1806,12 @@ function FolderCard({
           <Button
             size="sm"
             variant="outline"
-            className="h-6 px-2 text-2xs"
+            className="h-8 px-3 text-xs"
             onClick={onConfirmDelete}
           >
             {t("qbank.notes.folders.confirmYes")}
           </Button>
-          <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={onCancelDelete}>
+          <Button size="sm" variant="ghost" className="h-8 px-3 text-xs" onClick={onCancelDelete}>
             {t("qbank.notes.folders.keep")}
           </Button>
         </div>

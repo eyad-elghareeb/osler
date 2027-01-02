@@ -2234,7 +2234,7 @@ function StepperButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="size-7 rounded-md bg-muted hover:bg-muted/70 active:bg-muted/60 disabled:opacity-40 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+      className="size-8 rounded-md bg-muted hover:bg-muted/70 active:bg-muted/60 disabled:opacity-40 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
       aria-label={label}
       title={label}
     >
@@ -2269,7 +2269,7 @@ function DisplayPills<T extends string>({
             onChange(opt.value);
           }}
           className={cn(
-            "flex-1 h-7 rounded-md text-xs font-medium transition-colors",
+            "flex-1 h-8 rounded-md text-xs font-medium transition-colors",
             value === opt.value
               ? "bg-primary/15 text-primary-bright border border-primary/30"
               : "bg-muted/60 text-muted-foreground hover:text-foreground border border-transparent",
