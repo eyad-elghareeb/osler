@@ -230,19 +230,31 @@ export function mergeNotesWithConflicts<T extends MergeableNote>(
 /**
  * Did the stored note move underneath the editor?
  *
- * `open` is the version the editor loaded (its `updatedAt` moves when the
- * editor saves, which is not news). It is an external change only when storage
- * now holds something NEWER than the editor's version whose text actually
- * differs - a newer timestamp with the same text is the editor's own save
- * coming back, or a metadata-only touch.
+ * `baseline` is the last version this editor loaded or saved itself. It is
+ * the only honest comparison point: the store stamps a fresh `updatedAt` on
+ * every save, so after the editor's own autosave the stored copy is newer
+ * than the version it loaded, and while the student keeps typing its text
+ * differs from what is on screen too. Comparing storage against the open
+ * (still-being-typed) note therefore flags the student's own typing as
+ * "changed on another device" (measured in a real browser, QC flows r2:
+ * a fresh note grew the conflict banner mid-sentence, and autosave then
+ * stopped, so the rest of the sentence never reached storage).
+ *
+ * It is an external change only when storage now holds something NEWER than
+ * the baseline whose text actually differs from the baseline - a newer
+ * timestamp with the baseline's text is the editor's own save coming back,
+ * or a metadata-only touch. Without a baseline, the open note is the
+ * baseline (the version the editor loaded).
  */
 export function isExternalNoteChange(
   open: MergeableNote | null | undefined,
   stored: MergeableNote | null | undefined,
+  baseline?: MergeableNote | null | undefined,
 ): boolean {
   if (!open || !stored) return false;
   if (open.id !== stored.id) return false;
   if (stored.deletedAt != null) return false;
-  if ((stored.updatedAt ?? 0) <= (open.updatedAt ?? 0)) return false;
-  return stored.body !== open.body || stored.title !== open.title;
+  const base = baseline && baseline.id === open.id ? baseline : open;
+  if ((stored.updatedAt ?? 0) <= (base.updatedAt ?? 0)) return false;
+  return stored.body !== base.body || stored.title !== base.title;
 }
