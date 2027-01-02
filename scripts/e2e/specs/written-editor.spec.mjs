@@ -200,6 +200,76 @@ export const writtenEditorSpec = {
       },
     },
     {
+      // His screenshot: a table as the first block of the answer, its
+      // column drag pill straddling the box's top border and the
+      // align/delete tools above it clipped away by the editor's scroll
+      // container. Crepe parks that button group 52px above the handle;
+      // the box now reserves a band for it. Measured on the laid-out
+      // group, not on the CSS that reserves the band.
+      name: "a leading table keeps its Milkdown tools inside the answer box",
+      covers: ["/qbank"],
+      role: "student",
+      async run({ page }) {
+        const editor = await openPack(page);
+        await editor.click();
+        // Paste a markdown table as the first block — the way the answer
+        // in his screenshot got its table. The slash menu's Table item
+        // sits in the Advanced group behind a filter that a typed query
+        // does not reliably reach in this harness.
+        await page.evaluate(() => {
+          const pm = document.querySelector(".osler-written-area .ProseMirror");
+          const dt = new DataTransfer();
+          dt.setData(
+            "text/plain",
+            "| feature | longitudinal |\n| --- | --- |\n| onset | acute |",
+          );
+          pm.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+          );
+        });
+        const cell = page.locator(".osler-written-area .milkdown-table-block th, .osler-written-area .milkdown-table-block td").first();
+        await cell.waitFor({ state: "visible", timeout: 30_000 });
+        await cell.hover();
+        await page.waitForTimeout(400);
+        const handle = page.locator('.osler-written-area .cell-handle[data-role="col-drag-handle"]').first();
+        await handle.hover();
+        await page.waitForTimeout(400);
+        const measured = await page.evaluate(() => {
+          const box = document.querySelector(".osler-written-area")?.getBoundingClientRect();
+          const group = document.querySelector(
+            '.osler-written-area .cell-handle[data-role="col-drag-handle"] .button-group',
+          );
+          const pill = document.querySelector(
+            '.osler-written-area .cell-handle[data-role="col-drag-handle"]',
+          );
+          if (!box || !group || !pill) return null;
+          const g = group.getBoundingClientRect();
+          const p = pill.getBoundingClientRect();
+          return {
+            shown: group.getAttribute("data-show"),
+            box: { top: box.top, left: box.left, right: box.right, bottom: box.bottom },
+            group: { top: g.top, left: g.left, right: g.right, bottom: g.bottom, width: g.width, height: g.height },
+            pill: { top: p.top, bottom: p.bottom },
+          };
+        });
+        if (!measured) throw new Error("the table tools were not in the DOM to measure");
+        if (measured.shown !== "true" || measured.group.width < 1) {
+          throw new Error(`the column tools never showed on hover: ${JSON.stringify(measured)}`);
+        }
+        const { box, group, pill } = measured;
+        if (group.top < box.top - 1 || group.left < box.left - 1 || group.right > box.right + 1) {
+          throw new Error(
+            `the table tools escape the answer box and get clipped: group ${JSON.stringify(group)} vs box ${JSON.stringify(box)}`,
+          );
+        }
+        if (pill.top < box.top - 1) {
+          throw new Error(`the column drag pill still straddles the box border: pill top ${pill.top}, box top ${box.top}`);
+        }
+        const label = await shot(page, "written-table-tools-1280");
+        return `leading table tools fully inside the answer box (group top ${Math.round(group.top - box.top)}px below the border, pill clear of it) (${label})`;
+      },
+    },
+    {
       name: "the explanation does not repeat the rubric criteria",
       covers: ["/qbank"],
       role: "student",

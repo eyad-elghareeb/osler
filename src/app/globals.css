@@ -5127,10 +5127,38 @@ html.osler-ar body {
 .osler-milkdown-editor .milkdown .milkdown-table-block .cell-handle .button-group {
   background-color: var(--card) !important;
   border: 1px solid var(--border);
+  /* Crepe parks the group 52px above the handle with 44px-pitch buttons.
+   * In a compact answer box whose first block is a table, that put the
+   * tools above the box's top border, where the editor's own scroll
+   * container clipped them — the drag pill straddled the border and the
+   * align/delete tools were simply gone. Same density as our selection
+   * toolbar (28px pitch, 16px glyphs) and a 40px lift, paired with the
+   * reserved band below, keeps the whole group inside the box. */
+  top: -40px;
+  z-index: 60;
+}
+.osler-milkdown-editor .milkdown .milkdown-table-block .cell-handle .button-group button {
+  margin: 2px;
+  padding: 4px;
 }
 .osler-milkdown-editor .milkdown .milkdown-table-block .cell-handle .button-group button svg {
+  width: 16px !important;
+  height: 16px !important;
   color: var(--muted-foreground);
   fill: var(--muted-foreground);
+}
+/* Reserve room for those tools instead of letting them escape the box:
+ * a table anywhere needs inline room for the row handle and for the
+ * last column's centred button group; a table as the FIRST block also
+ * needs a band above it, or its column tools sit on the box border and
+ * get clipped by the scroll container. Only editors that actually
+ * contain a table pay the inline room, and only a leading table pays
+ * the band. */
+.osler-milkdown-editor .milkdown .ProseMirror:has(.milkdown-table-block) {
+  padding-inline: 4rem 3rem !important;
+}
+.osler-milkdown-editor .milkdown .ProseMirror:has(> .milkdown-table-block:first-child) {
+  padding-block-start: 3.5rem !important;
 }
 .osler-milkdown-editor .milkdown .milkdown-table-block .line-handle {
   background-color: var(--primary) !important;
