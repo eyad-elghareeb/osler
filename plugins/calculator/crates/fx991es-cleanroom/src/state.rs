@@ -122,6 +122,20 @@ pub struct Calc {
     ans_exact: Option<ExactCx>,
     pre_ans_exact: Option<ExactCx>,
     var_exact: [Option<ExactCx>; 9],
+    /// Whether that exact value was shown in exact form when
+    /// it was produced: a fraction-template result recalled
+    /// through Ans/a variable in STAT shows exact again,
+    /// a division result recalled shows decimal (black-box).
+    ans_exact_shown: bool,
+    pre_ans_exact_shown: bool,
+    var_exact_shown: [bool; 9],
+    /// Linear mixed-template origin: the exact form displays
+    /// concatenated (1⌊1/2 is 11⌐2, S⇔D 5.5) rather than with
+    /// the ab/c ⌐ separator, and the flag rides Ans/variables.
+    result_mixed_concat: bool,
+    ans_mixed_concat: bool,
+    pre_ans_mixed_concat: bool,
+    var_mixed_concat: [bool; 9],
     result_exact_value: Option<ExactCx>,
     /// Display form forced by a ▶r∠θ / ▶a+bi command on the current
     /// result (`Some(true)` polar); None follows the CMPLX setup.
@@ -348,7 +362,7 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: None, before_fraction_den: false,
-            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, ans_rat: None, pre_ans_rat: None, ans_exact: None, pre_ans_exact: None, var_exact: [None, None, None, None, None, None, None, None, None], result_exact_value: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, ans_rat: None, pre_ans_rat: None, ans_exact: None, pre_ans_exact: None, var_exact: [None, None, None, None, None, None, None, None, None], ans_exact_shown: false, pre_ans_exact_shown: false, var_exact_shown: [false; 9], result_mixed_concat: false, ans_mixed_concat: false, pre_ans_mixed_concat: false, var_mixed_concat: [false; 9], result_exact_value: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true, line_output: false, superscript_entered: false,
             eng: None, ans_bottom: false, solve_reprompt: false, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
@@ -382,7 +396,7 @@ impl Calc {
     }
     /// CLR 2:Memory: variables, Ans/PreAns and matrix/vector data.
     fn clear_memory(&mut self) {
-        self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0); self.ans_rat = None; self.pre_ans_rat = None; self.ans_exact = None; self.pre_ans_exact = None; self.var_exact = [None, None, None, None, None, None, None, None, None];
+        self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0); self.ans_rat = None; self.pre_ans_rat = None; self.ans_exact = None; self.pre_ans_exact = None; self.var_exact = [None, None, None, None, None, None, None, None, None]; self.ans_exact_shown = false; self.pre_ans_exact_shown = false; self.var_exact_shown = [false; 9]; self.result_mixed_concat = false; self.ans_mixed_concat = false; self.pre_ans_mixed_concat = false; self.var_mixed_concat = [false; 9];
         self.matrices = [Vec::new(), Vec::new(), Vec::new()]; self.mat_ans = Vec::new();
         self.vectors = [Vec::new(), Vec::new(), Vec::new()]; self.vec_ans = Vec::new();
         self.mat_exact = [Vec::new(), Vec::new(), Vec::new()]; self.vec_exact = [Vec::new(), Vec::new(), Vec::new()];
@@ -456,7 +470,24 @@ impl Calc {
         Some(match self.form {
             ResultForm::Exact => self.result_exact.clone().unwrap_or_else(|| self.format_cx(c)),
             ResultForm::Recurring => self.recurring_text().unwrap_or_else(|| self.format_cx(c)),
-            ResultForm::Decimal => self.format_cx(c),
+            ResultForm::Decimal => {
+                // Linear mixed exact form converts to decimal
+                // by concatenating whole and numerator on the
+                // device (1⌊1/2 S⇔D is 5.5, 12⌊3/4 is 30.75,
+                // black-box); the stored value is unchanged.
+                if self.result_mixed_concat {
+                    // Decimal form of the concatenated exact
+                    // register (11/2 -> 5.5), not of the true
+                    // numeric value (black-box).
+                    match self.result_rat {
+                        Some(rat) if rat.d != 0 => self.format_cx(
+                            Cx::new(rat.n as f64 / rat.d as f64, 0.0)),
+                        _ => self.format_cx(c),
+                    }
+                } else {
+                    self.format_cx(c)
+                }
+            }
             ResultForm::Dms => format_dms(c.re),
         })
     }
@@ -474,7 +505,11 @@ impl Calc {
         if self.result_exact.is_some() { forms.push(ResultForm::Exact); }
         // CMPLX has no recurring form: 1/3 S⇔D is the full
         // decimal there (black-box), unlike COMP.
-        if self.mode != Mode::Cmplx && self.recurring_text().is_some() {
+        // STAT/MATRIX/VECTOR cycle only exact <-> decimal:
+        // 1┘3 there is 1⌐3, then the wide decimal, then 1⌐3
+        // again, with no recurring form between (black-box).
+        if !matches!(self.mode, Mode::Cmplx | Mode::Stat | Mode::Matrix | Mode::Vector)
+            && self.recurring_text().is_some() {
             forms.push(ResultForm::Recurring);
         }
         forms.push(ResultForm::Decimal);
@@ -495,12 +530,15 @@ impl Calc {
         if self.form == ResultForm::Dms {
             return;
         }
-        let lineio_fraction = (!self.math_io || self.line_output)
+        let lineio_fraction = (!self.math_io || self.line_output
+            || matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector))
             && self.last_expr.contains('/')
             && self.result_exact.as_deref()
-                .map_or(false, |t| t.contains('/') && !t.contains('√'));
+                .map_or(false, |t| t.contains('/') && !t.contains('√') && !t.contains('π'));
         self.form = if self.result_exact.is_some()
-            && ((self.math_io && !self.line_output) || lineio_fraction)
+            && ((self.math_io && !self.line_output
+                && !matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector))
+                || lineio_fraction)
             && !((self.fix.is_some() || self.sci.is_some())
                 && self.result_exact.as_deref().map_or(false, |t| {
                     exact_is_integer(t)
@@ -960,6 +998,22 @@ impl Calc {
         // Constant symbols and conversion tokens expand to their
         // exact values first, so t_ is 5463/20 and 1cm►in is 50/127.
         let mut expanded = expand_convs(&expand_consts(&self.last_expr));
+        if self.linear_entry() && expanded.contains('⌊') {
+            // The exact register concatenates a linear mixed
+            // template: 1⌊1/2 exact is 11/2 (displayed 11⌐2,
+            // S⇔D 5.5, Ans recall stacked 11/2) while the
+            // numeric value stays 1.5 (black-box). Rewrite
+            // whole⌊num as the joined numerator for exact
+            // evaluation only.
+            let mut out = String::new();
+            let mut chars = expanded.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c != '⌊' {
+                    out.push(c);
+                }
+            }
+            expanded = out;
+        }
         // `Ans` in the expression is the previous answer (the
         // current one has already replaced it), e.g. a conversion
         // command attached to a result: 5= then in►cm is 127/10.
@@ -1026,10 +1080,11 @@ impl Calc {
         };
         self.result_exact_value = Some(exact.clone());
         let polar = self.result_polar.unwrap_or_else(|| self.polar_for_expr(&self.last_expr));
-        // A LineIO mixed-fraction entry answers in mixed form
-        // (1⌊3/4 = 1⌐3⌐4, black-box); MathIO answers improper
+        // A linear mixed-fraction entry answers concatenated
+        // (1⌊3/4 displays 13⌐4, black-box, via the rewrite
+        // above); MathIO answers improper
         // (recorded frames arith/060-061).
-        let mixed = self.mixed || (!self.math_io && self.last_expr.contains('⌊'));
+        let mixed = self.mixed;
         self.result_exact = if polar {
             exact.display_polar(self.angle, mixed)
         } else {
@@ -2229,13 +2284,14 @@ impl Calc {
         if slot.kind == SlotKind::Exponent && self.exponent_scoped(&slot) {
             return; // `2^(3+4`: the brackets already scope it
         }
-        if !self.math_io && slot.kind == SlotKind::FracDen
+        if self.linear_entry() && slot.kind == SlotKind::FracDen
             && matches!(first, '+' | '-' | '×' | '÷' | '/' | '⌊' | '·')
         {
-            // LineIO `/` is plain division: it does not capture a
+            // Linear `/` is plain division: it does not capture a
             // following sum into the denominator (1/2+3 is 7/2,
-            // 1/2+1/3 is 5/6, black-box), unlike MathIO and
-            // unlike the LineIO exponent/radicand boxes.
+            // 1/2+1/3 is 5/6, in LineIO and on the STAT/MATRIX
+            // screens alike, black-box), unlike MathIO and
+            // unlike the linear exponent/radicand boxes.
             self.wrap_range(slot.outer_start, slot.outer_end);
             self.cursor = slot.outer_end + 2;
             return;
@@ -2660,6 +2716,25 @@ impl Calc {
                             || self.expr[s.outer_start..].starts_with("d/dx("))
                 });
                 if calculus_end {
+                    // A log-base argument filling the slot is
+                    // exited first, landing back in the slot;
+                    // only the next ▶ steps to the next slot
+                    // (∫(log_[2](8 ▶ ▶ 3 fills the lower
+                    // bound, black-box). An Abs/root wrapper
+                    // steps straight to the next slot instead
+                    // (∫(Abs(1/2 ▶ ▶ 3 likewise fills the
+                    // lower bound, black-box).
+                    if let Some(wrapper) = self.slots_at_cursor().into_iter().find(|s| {
+                        s.end == self.cursor
+                            && s.kind == SlotKind::Arg
+                            && s.op.is_some_and(|op| {
+                                self.expr[..op].ends_with(']')
+                            })
+                    }) {
+                        self.exited.clear();
+                        self.exit_delimited_box(&wrapper);
+                        return;
+                    }
                     self.exited.clear();
                     // A grouped fraction filling the slot
                     // (`∫({1/2},,)`) sits before the separator:
@@ -2918,6 +2993,10 @@ impl Calc {
                         }
                         if slot.kind == SlotKind::Arg
                             && slot.close.is_none()
+                            && !slot.op.is_some_and(|op| {
+                                self.expr[..op].ends_with("Abs")
+                                    || self.expr[..op].ends_with(']')
+                            })
                             && self.expr[self.cursor..].starts_with(',')
                             && template_slots(&self.expr).into_iter().any(|s| {
                                 s.kind == SlotKind::Arg
@@ -3116,7 +3195,10 @@ impl Calc {
                     }
                 }
             }
-            if self.math_io && self.exited.pop().is_some() {
+            // ▲ after ▶ exited a denominator/exponent stays
+            // exited (1/2 ▶ ▲ 3 is (1/2)3, black-box); only
+            // the integral/sigma upper-bound step above moves.
+            if self.math_io && !self.exited.is_empty() {
                 return;
             }
             if let Some((kind, slots, index)) = self.calculus_slot() {
@@ -3165,17 +3247,11 @@ impl Calc {
                         self.cursor = slot.start - 2;
                         return;
                     }
-                    SlotKind::Exponent => {
-                        if let Some(op) = slot.op {
-                            self.cursor = op;
-                            return;
-                        }
-                    }
-                    SlotKind::RootBody => {
-                        if let Some(op) = slot.op {
-                            self.cursor = op;
-                            return;
-                        }
+                    // ▲ in an exponent, radicand or function
+                    // argument stays in it (2^3 ▲ 4 is 2^34,
+                    // black-box), like ▼.
+                    SlotKind::Exponent | SlotKind::RootBody | SlotKind::Arg => {
+                        return;
                     }
                     _ => {}
                 }
@@ -3225,7 +3301,18 @@ impl Calc {
                             matches!(s.kind, SlotKind::FracDen | SlotKind::Exponent)
                                 && self.cursor == s.end
                         });
-                    if kind != 'd' && index == 0 && at_box_end {
+                    // The derivative template takes the same
+                    // step from an exponent at the function
+                    // end (d/dx(X² ▼ 3 fills x=3), but a
+                    // denominator ▼ stays in it there
+                    // (d/dx(1/2 ▼ 3 is 1/23, black-box).
+                    let deriv_exponent = kind == 'd' && index == 0
+                        && (self.slots_at_cursor().into_iter().any(|s| {
+                            s.kind == SlotKind::Exponent && self.cursor == s.end
+                        }) || (self.cursor == slots[0].end
+                            && self.expr[..self.cursor]
+                                .ends_with(['²', '³'])));
+                    if (kind != 'd' && index == 0 && at_box_end) || deriv_exponent {
                         self.exited.clear();
                         self.cursor = slots[1].end;
                         return;
@@ -3279,8 +3366,15 @@ impl Calc {
                         }
                     }
                     SlotKind::LogBase => {
-                        self.cursor = slot.end;
-                        self.enter_log_argument();
+                        // ▼ in a fresh log base stays in it
+                        // (log_[2] ▼ 3 is log_[23], black-box);
+                        // once the argument is materialised,
+                        // ▼ from the base enters it at its
+                        // start (log_[2](8 ▲ ▼ 3 is log_[2](38).
+                        if self.expr[slot.end..].starts_with("](") {
+                            self.cursor = slot.end;
+                            self.enter_log_argument();
+                        }
                         return;
                     }
                     SlotKind::FracDen => {
@@ -3297,20 +3391,12 @@ impl Calc {
                                 return;
                             }
                         }
-                        // ▼ at a denominator's start stays in
-                        // it (black-box: outer denominator reached
-                        // by ▶▶, then ▼, then a digit fills it).
-                        if self.cursor == slot.start {
-                            return;
-                        }
-                        if self.cursor == slot.end && !self.exited.contains(&slot) {
-                            self.exited.push(slot);
-                        } else {
-                            self.cursor = slot.end;
-                            if !self.exited.contains(&slot) {
-                                self.exited.push(slot);
-                            }
-                        }
+                        // ▼ in a denominator stays in it, at
+                        // its start, middle or end (1/2 ▼ 3 is
+                        // 1/23, in COMP and inside d/dx alike;
+                        // black-box). ▶ is the exit. The
+                        // integral/sigma lower-bound step is
+                        // handled by the calculus context above.
                         return;
                     }
                     SlotKind::Exponent => {
@@ -3328,14 +3414,8 @@ impl Calc {
                                 return;
                             }
                         }
-                        if self.cursor == slot.end && !self.exited.contains(&slot) {
-                            self.exited.push(slot);
-                        } else {
-                            self.cursor = slot.end;
-                            if !self.exited.contains(&slot) {
-                                self.exited.push(slot);
-                            }
-                        }
+                        // ▼ in an exponent stays in it (2^3 ▼ 4
+                        // is 2^34, black-box); ▶ is the exit.
                         return;
                     }
                     SlotKind::Arg | SlotKind::RootBody => {
@@ -3357,9 +3437,9 @@ impl Calc {
                                 }
                             }
                         }
-                        self.cursor = slot.end;
-                        self.exit_delimited_box(&slot);
-                        self.exited.clear();
+                        // ▼ in a function argument or radicand
+                        // stays in it (sin(30 ▼ 4 is sin(304,
+                        // black-box); ▶ is the exit.
                         return;
                     }
                     SlotKind::MixedWhole => return,
@@ -3456,7 +3536,7 @@ impl Calc {
     fn show_stored(&mut self, entry: String, v: Cx) {
         self.pre_ans = self.ans;
         self.pre_ans_rat = self.ans_rat;
-        self.pre_ans_exact = self.ans_exact.clone();
+        self.pre_ans_exact = self.ans_exact.clone(); self.pre_ans_exact_shown = self.ans_exact_shown; self.pre_ans_mixed_concat = self.ans_mixed_concat;
         self.ans_rat = self.result_rat;
         self.ans_exact = self.result_exact_value.clone();
         self.ans = v;
@@ -3537,7 +3617,7 @@ impl Calc {
         if self.mode == Mode::BaseN {
             match basen::eval_vars(&text, self.base_kind(), self.ans.re as i32 as u32, &self.vars.map(|v| v.re as i32 as u32)) {
                 Ok(bits) => {
-                    self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None; self.pre_ans_exact = self.ans_exact.clone(); self.ans_exact = None;
+                    self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None; self.pre_ans_exact = self.ans_exact.clone(); self.pre_ans_exact_shown = self.ans_exact_shown; self.pre_ans_mixed_concat = self.ans_mixed_concat; self.ans_exact = None;
                     self.ans = Cx::r(bits as i32 as f64);
                     self.result = Some(Value::Scalar(self.ans));
                     self.result_prefix = "Ans".into();
@@ -3569,7 +3649,7 @@ impl Calc {
             }
             match self.verify_expr(&text) {
                 Ok(ok) => {
-                    self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None; self.pre_ans_exact = self.ans_exact.clone(); self.ans_exact = None;
+                    self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None; self.pre_ans_exact = self.ans_exact.clone(); self.pre_ans_exact_shown = self.ans_exact_shown; self.pre_ans_mixed_concat = self.ans_mixed_concat; self.ans_exact = None;
                     self.ans = Cx::r(if ok { 1.0 } else { 0.0 });
                     self.result = Some(Value::Scalar(self.ans));
                     self.result_prefix = "Ans".into();
@@ -3594,7 +3674,7 @@ impl Calc {
                 // Each answer memory keeps its own kind: a matrix result
                 // lands in MatAns and leaves scalar Ans untouched.
                 self.result_prefix = match &v {
-                    Value::Scalar(c) => { self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.pre_ans_exact = self.ans_exact.clone(); self.ans = *c; "Ans".into() }
+                    Value::Scalar(c) => { self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.pre_ans_exact = self.ans_exact.clone(); self.pre_ans_exact_shown = self.ans_exact_shown; self.pre_ans_mixed_concat = self.ans_mixed_concat; self.ans = *c; "Ans".into() }
                     Value::Matrix(m) => { self.mat_ans = m.clone(); "MatAns".into() }
                     Value::Vector(v) => { self.vec_ans = v.clone(); "VctAns".into() }
                 };
@@ -3666,7 +3746,11 @@ impl Calc {
                 // results are decimal. A top-level DMS expression
                 // in Deg displays in DMS form. Measured.
                 let lineio_fraction = (!self.math_io || self.line_output)
-                    && text.contains('/')
+                    && (text.contains('/')
+                        || (text.contains("Ans") && self.pre_ans_mixed_concat)
+                        || ["A","B","C","D","E","F","M","X","Y"].iter().enumerate()
+                            .any(|(i, name)| self.var_mixed_concat[i]
+                                && text.contains(name)))
                     && self.result_exact.as_deref()
                         .map_or(false, |t| t.contains('/') && !t.contains('√'));
                 self.form = if !approx && self.angle == Angle::Deg
@@ -3678,12 +3762,23 @@ impl Calc {
                     && ((self.math_io && !self.line_output) || lineio_fraction)
                     // STAT/MATRIX/VECTOR scalar results are
                     // decimal (√2, 1÷2, π there; black-box),
-                    // except a matrix/vector dot or det exact
-                    // fraction, which keeps its inline face.
+                    // except a fraction-template result, which
+                    // shows its exact form inline (1┘2 is 1⌐2,
+                    // S⇔D the wide decimal), and a matrix/vector
+                    // dot or det exact fraction, which keeps its
+                    // inline slash face.
                     && !(matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector)
                         && matches!(v, Value::Scalar(_))
                         && !text.contains('\u{b7}')
-                        && !text.contains("det("))
+                        && !text.contains("det(")
+                        && !((text.contains('/')
+                                || (text.contains("Ans") && self.pre_ans_exact_shown)
+                                || ["A","B","C","D","E","F","M","X","Y"].iter().enumerate()
+                                    .any(|(i, name)| self.var_exact_shown[i]
+                                        && text.contains(name)))
+                            && self.result_exact.as_deref().map_or(false, |t| {
+                                t.contains('/') && !t.contains('√') && !t.contains('π')
+                            })))
                     // An exact integer still follows Fix/Sci
                     // (Sci3 1+2 is 3.00×10^0, Fix2 is 3.00);
                     // exact fractions show under Fix/Sci in
@@ -3697,6 +3792,27 @@ impl Calc {
                 } else {
                     ResultForm::Decimal
                 };
+                if matches!(v, Value::Scalar(_)) {
+                    // Exact-shown origin is the fraction
+                    // template, not the displayed form: 1/2
+                    // typed with the fraction key recalls exact
+                    // in STAT, while 1÷2 and 0.5 recall decimal
+                    // there (S⇔D then toggles), black-box. The
+                    // flag rides Ans/variables through sums.
+                    let var_shown = ["A","B","C","D","E","F","M","X","Y"].iter().enumerate()
+                        .any(|(i, name)| self.var_exact_shown[i] && text.contains(name));
+                    self.ans_exact_shown = self.form == ResultForm::Exact
+                        && (text.contains('/')
+                            || (text.contains("Ans") && self.pre_ans_exact_shown)
+                            || var_shown);
+                    let var_concat = ["A","B","C","D","E","F","M","X","Y"].iter().enumerate()
+                        .any(|(i, name)| self.var_mixed_concat[i] && text.contains(name));
+                    self.result_mixed_concat =
+                        (self.linear_entry() && text.contains('⌊'))
+                        || (text.contains("Ans") && self.pre_ans_mixed_concat)
+                        || var_concat;
+                    self.ans_mixed_concat = self.result_mixed_concat;
+                }
                 self.history.push((text.clone(), v));
                 if self.history.len() > 100 { self.history.remove(0); }
                 self.hist_pos = None;
@@ -4295,6 +4411,20 @@ impl Calc {
                     } else {
                         evaluate_exact_complex(&auto_close(&self.expr), self.angle)
                     };
+                    self.var_exact_shown[idx] = if self.result.is_some() {
+                        self.ans_exact_shown
+                    } else if self.expr.is_empty() {
+                        self.ans_exact_shown
+                    } else {
+                        self.expr.contains('/')
+                    };
+                    self.var_mixed_concat[idx] = if self.result.is_some() {
+                        self.result_mixed_concat
+                    } else if self.expr.is_empty() {
+                        self.ans_mixed_concat
+                    } else {
+                        self.linear_entry() && self.expr.contains('⌊')
+                    };
                     let entry = format!("{}→{}", self.entry_or_ans(), names[idx]);
                     if alpha {
                         // ALPHA+variable stores but leaves the
@@ -4550,7 +4680,7 @@ impl Calc {
             99 => if shift { self.insert("Ran#"); } else if alpha { self.insert("RanInt#("); } else { self.insert("."); },
             98 => if shift { self.insert("π"); } else if alpha { self.insert("e"); } else { self.insert("\u{E051}10^"); },
             97 => if shift { if self.mode != Mode::BaseN { self.screen = Screen::Menu { title: "DRG".into(), items: vec!["1:°".into(),"2:ʳ".into(),"3:ᵍ".into()], kind: MenuKind::Drg }; } }
-                  else if alpha { if !matches!(self.mode, Mode::Cmplx | Mode::Verify | Mode::BaseN) { self.insert("PreAns"); } } else { self.insert("Ans"); },
+                  else if alpha { if !matches!(self.mode, Mode::Cmplx | Mode::Verify | Mode::BaseN | Mode::Stat | Mode::Matrix | Mode::Vector) { self.insert("PreAns"); } } else { self.insert("Ans"); },
             35 => if shift {
                     // % is eaten in CMPLX and BASE-N (measured).
                     if !matches!(self.mode, Mode::Cmplx | Mode::BaseN) { self.insert("%"); }
@@ -4611,7 +4741,18 @@ impl Calc {
                         });
                     let sci_display = self.result_display()
                         .is_some_and(|d| d.contains("×10^"));
+                    // On the linear screens (STAT/MATRIX/VECTOR
+                    // and LineIO) only a plain rational exact
+                    // form displays, inline as 1⌐2; a surd or
+                    // pi exact form is not shown there and S⇔D
+                    // is inert on it (√2, π in STAT; black-box).
+                    let linear_exact = !matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector)
+                        && self.math_io && !self.line_output
+                        || self.result_exact.as_deref().map_or(false, |t| {
+                            !t.contains('√') && !t.contains('π')
+                        });
                     let exact_displayable = self.result_exact.is_some()
+                        && linear_exact
                         && !exact_plain_suppressed
                         && !(self.mode == Mode::Cmplx && sci_display
                             && self.form == ResultForm::Decimal);
@@ -4619,7 +4760,8 @@ impl Calc {
                         || (self.result_polar.is_none() && self.cmplx_polar
                             && self.mode == Mode::Cmplx);
                     if exact_displayable
-                        || self.recurring_text().is_some()
+                        || (!matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector)
+                            && self.recurring_text().is_some())
                     {
                         let forms = self.available_forms();
                         let pos = forms.iter().position(|f| *f == self.form)
@@ -7270,7 +7412,7 @@ impl Calc {
         };
         match result {
             Ok(value) => {
-                self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None; self.pre_ans_exact = self.ans_exact.clone(); self.ans_exact = None;
+                self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None; self.pre_ans_exact = self.ans_exact.clone(); self.pre_ans_exact_shown = self.ans_exact_shown; self.pre_ans_mixed_concat = self.ans_mixed_concat; self.ans_exact = None;
                 self.ans = Cx::r(value);
                 self.result = Some(Value::Scalar(Cx::r(value)));
                 self.result_prefix = "Ans".into();
@@ -7307,7 +7449,7 @@ impl Calc {
             }
         }
         if let Some(Some(last)) = results.iter().rev().find(|r| r.is_some()) {
-            self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None; self.pre_ans_exact = self.ans_exact.clone(); self.ans_exact = None;
+            self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None; self.pre_ans_exact = self.ans_exact.clone(); self.pre_ans_exact_shown = self.ans_exact_shown; self.pre_ans_mixed_concat = self.ans_mixed_concat; self.ans_exact = None;
             self.ans = Cx::r(*last);
             self.result = Some(Value::Scalar(Cx::r(*last)));
             self.result_prefix = "Ans".into();
@@ -8399,7 +8541,8 @@ impl Calc {
                     && !self.expr.is_empty()
                     && (self.result.is_none()
                         || (matches!(self.result, Some(Value::Scalar(_)))
-                            && self.form != ResultForm::Exact))
+                            && !self.expr.contains('·')
+                            && !self.expr.contains("det(")))
                     && !(self.expr.contains('Σ') && !self.expr.contains("Σ("))
                     && !["x\u{304}", "y\u{304}", "x\u{302}", "ŷ",
                          "minX", "maxX", "minY", "maxY", "med", "Q1", "Q3",
@@ -10779,6 +10922,9 @@ fn draw_linear_entry(
                 let glyph = match ch {
                     '\u{E100}' => [4, 0, 12, 4, 4, 4, 4, 4, 14],
                     '\u{E101}' => [31, 10, 10, 10, 10, 10, 10, 10, 10],
+                    // Linear entry e is the small italic face
+                    // (black-box STAT/LineIO e entry).
+                    'e' => [0, 0, 12, 18, 26, 28, 24, 26, 28],
                     _ => glyph9(ch),
                 };
                 for (r, bits) in glyph.iter().enumerate() {
@@ -11869,20 +12015,18 @@ mod editor_tests {
     fn power_navigation_and_exit() {
         let mut c = Calc::new();
         press(&mut c, &[d(2), POW, d(3), DOWN, d(4), EQ]); // 2^3 ▼ 4
-        assert_eq!(display_expr(&c.expr), "(2^3)4");
-        assert_eq!(c.result_text(), "32");
+        // ▼ stays in the exponent (black-box): 2^34, not (2^3)4.
+        assert_eq!(display_expr(&c.expr), "2^34");
 
         let mut c = Calc::new();
         press(&mut c, &[d(2), POW, d(3), RIGHT, POW, d(2), EQ]);
         assert_eq!(display_expr(&c.expr), "(2^3)^2");
         assert_eq!(c.result_text(), "64");
 
-        // ▲ exponent -> base end, ▼ base end -> exponent start.
+        // ▲/▼ in the exponent stay in it (black-box).
         let mut c = Calc::new();
-        press(&mut c, &[d(2), POW, d(3), UP]);
-        assert_eq!(c.cursor, 1);
-        press(&mut c, &[DOWN]);
-        assert_eq!(c.cursor, 2);
+        press(&mut c, &[d(2), POW, d(3), UP, d(4)]);
+        assert_eq!(display_expr(&c.expr), "2^34");
 
         // A factor typed at the exponent end belongs to the exponent.
         let mut c = Calc::new();
