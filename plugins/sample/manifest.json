@@ -130,15 +130,15 @@
         "id": "com.example.study-timer.note",
         "slot": "notes.actions",
         "label": {
-          "en": "Send this note to Study timer",
-          "ar": "ابعت الملاحظة دي لمؤقّت المذاكرة"
+          "en": "Open Study timer",
+          "ar": "افتح مؤقّت المذاكرة"
         },
         "description": {
-          "en": "Sends only the note id to your service, after you confirm — never the title or text.",
-          "ar": "بيبعت بس معرّف الملاحظة لخدمتك، بعد ما تأكد — أبدًا العنوان أو النص."
+          "en": "Opens the timer page from the notes editor; an event action here would receive only the note id, never the title or text.",
+          "ar": "بيفتح صفحة المؤقّت من محرر الملاحظات؛ وأكشن حدث هنا كان هيستقبل بس معرّف الملاحظة، أبدًا العنوان أو النص."
         },
-        "kind": "webhook",
-        "target": "plugin.action"
+        "kind": "page",
+        "target": "com.example.study-timer.page"
       },
       {
         "id": "com.example.study-timer.command",

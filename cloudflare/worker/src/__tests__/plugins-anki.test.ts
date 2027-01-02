@@ -639,8 +639,8 @@ describe("plugin foundation hardening", () => {
     const bareSuffix = structuredClone(notion) as any;
     bareSuffix.networkDomains = ["notion.site"];
     expect(validatePluginManifest(bareSuffix).ok).toBe(false);
-    const webhooks = OFFICIAL_PLUGINS.find((m) => m.id === "osler.webhooks")!;
-    expect(validatePluginManifest(webhooks).ok).toBe(true);
+    const official = OFFICIAL_PLUGINS.find((m) => m.id === "osler.webhooks")!;
+    expect(validatePluginManifest(official).ok).toBe(true);
     const offStep = baseManifest() as any;
     offStep.contributes.settings = [{ key: "minutes", type: "number", label: { en: "M", ar: "د" }, default: 27, min: 5, max: 180, step: 5 }];
     expect(validatePluginManifest(offStep).ok).toBe(false); // default off the declared step
@@ -1875,19 +1875,14 @@ describe("contextual action surfaces", () => {
       label: L("Flag", "علّم"), kind: "progress", target: "flag",
     });
     expect(validatePluginManifest(progressOnNote).ok).toBe(false);
-    const exportOnNote: any = contextualManifest();
-    exportOnNote.permissions.push("export.anki");
-    exportOnNote.contributes.actions.push({
-      id: "com.example.contextual.note-export", slot: "notes.actions",
-      label: L("Export", "صدّر"), kind: "anki-export",
-    });
-    expect(validatePluginManifest(exportOnNote).ok).toBe(false);
     const exportOnArticle: any = contextualManifest();
     exportOnArticle.permissions.push("export.anki");
     exportOnArticle.contributes.actions.push({
       id: "com.example.contextual.article-export", slot: "lesson.toolbar",
       label: L("Export", "صدّر"), kind: "anki-export",
     });
+    expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
+    exportOnArticle.contributes.actions.at(-1).slot = "notes.actions";
     expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
   });
 
@@ -2014,11 +2009,11 @@ describe("contextual action surfaces", () => {
   });
 
   it("the official drawing widget needs no ui.notesActions consent", () => {
-    const drawing = OFFICIAL_PLUGINS.find((m) => m.id === "osler.excalidraw");
+    const drawing = OFFICIAL_PLUGINS.find((m) => m.contributes.actions.some(
+      (a) => a.slot === "notes.actions" && a.kind === "widget"));
     expect(drawing).toBeTruthy();
     expect(drawing!.permissions).not.toContain("ui.notesActions");
-    expect(drawing!.contributes.actions.some(
-      (a) => a.slot === "notes.actions" && a.kind === "widget")).toBe(true);
+    expect(drawing!.permissions).toContain("ui.action");
     // Valid as shipped: existing installs neither park nor re-consent.
     expect(validatePluginManifest(drawing).ok).toBe(true);
     expect(validatePluginManifest(drawing, { allowDeclaredOnly: true }).ok).toBe(true);

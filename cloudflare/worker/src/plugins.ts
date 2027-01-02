@@ -2064,7 +2064,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     } else if (surface === "settings" || surface === "") {
       // Official host widgets run from the Settings card only in their
       // dedicated slots; a widget parked in a contextual slot (e.g.
-      // UrWorld in question.actions) must not bypass that surface's
+      // a quiz widget in question.actions) must not bypass that surface's
       // permission/toggle. notes.actions is the drawing widget's own
       // slot, so it stays reachable here without ui.notesActions.
       surfaceAllowed = action.slot === "settings.sections"

@@ -108,8 +108,8 @@ destination. Context is identifiers only, never content:
    "label": {"en": "Open my plugin", "ar": "افتح إضافتي"},
    "kind": "page", "target": "com.example.my-plugin.page"},
   {"id": "com.example.my-plugin.note", "slot": "notes.actions",
-   "label": {"en": "Send this note", "ar": "ابعت الملاحظة دي"},
-   "kind": "webhook", "target": "plugin.action"}
+   "label": {"en": "Open my plugin", "ar": "افتح إضافتي"},
+   "kind": "page", "target": "com.example.my-plugin.page"}
 ]
 ```
 
