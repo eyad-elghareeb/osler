@@ -915,22 +915,48 @@ export function EditorView({
   // flows r4 — stored title "…Body …", body empty, 3/3). While the
   // handover is pending, title edits are diverted into a buffer that is
   // flushed into the body the moment the editor mounts and takes focus.
-  const bodyHandoverRef = React.useRef<{ buffer: string; timer: number } | null>(null);
+  // The pending handover is bound to the note it started on (review r5):
+  // EditorView is reused across notes (no key at either surface), so an
+  // unbound buffer flushed through the latest onUpdate landed the typed
+  // body text in whichever note was open when the editor mounted — or
+  // vanished when the editor closed first, since the unmount cleanup
+  // only cleared the timer.
+  const bodyHandoverRef = React.useRef<{ noteId: string; buffer: string; timer: number } | null>(null);
   const latestRef = React.useRef({ note, onUpdate });
   latestRef.current = { note, onUpdate };
+  // The note the buffer belongs to is no longer open: append it to that
+  // note in the store instead of the open one. Delayed past the 400ms
+  // autosave debounce so the stored copy already holds the title the
+  // student typed before Enter, and skipped if the buffer already
+  // landed, so a double flush cannot duplicate the text.
+  const flushOrphanHandover = React.useCallback((pending: { noteId: string; buffer: string }) => {
+    if (!pending.buffer) return;
+    window.setTimeout(() => {
+      void (async () => {
+        const stored = await notesStore.get(pending.noteId).catch(() => null);
+        if (stored && !stored.body.endsWith(pending.buffer)) {
+          await notesStore.save({ ...stored, body: stored.body + pending.buffer }).catch(() => {});
+        }
+      })();
+    }, 600);
+  }, []);
   const flushBodyHandover = React.useCallback((focus: boolean) => {
     const pending = bodyHandoverRef.current;
     if (!pending) return;
     window.clearTimeout(pending.timer);
     bodyHandoverRef.current = null;
     const { note: current, onUpdate: update } = latestRef.current;
-    if (pending.buffer && current) update({ body: current.body + pending.buffer });
+    if (!current || current.id !== pending.noteId) {
+      flushOrphanHandover(pending);
+      return;
+    }
+    if (pending.buffer) update({ body: current.body + pending.buffer });
     if (focus) {
       rootRef.current
         ?.querySelector<HTMLElement>(".ProseMirror[contenteditable='true']")
         ?.focus();
     }
-  }, []);
+  }, [flushOrphanHandover]);
   const handOverToBody = React.useCallback(() => {
     const editor = rootRef.current
       ?.querySelector<HTMLElement>(".ProseMirror[contenteditable='true']");
@@ -939,6 +965,8 @@ export function EditorView({
       return;
     }
     if (bodyHandoverRef.current) return;
+    const noteId = latestRef.current.note?.id;
+    if (!noteId) return;
     const deadline = Date.now() + 5_000;
     const poll = () => {
       const mounted = rootRef.current
@@ -957,11 +985,27 @@ export function EditorView({
         bodyHandoverRef.current.timer = window.setTimeout(poll, 50);
       }
     };
-    bodyHandoverRef.current = { buffer: "", timer: window.setTimeout(poll, 50) };
+    bodyHandoverRef.current = { noteId, buffer: "", timer: window.setTimeout(poll, 50) };
   }, [flushBodyHandover]);
+  // Switching notes (or closing to the list) mid-handover: the buffer
+  // belongs to the note that just left, never the one arriving.
+  const openNoteId = note?.id ?? null;
+  React.useEffect(() => {
+    const pending = bodyHandoverRef.current;
+    if (pending && pending.noteId !== openNoteId) {
+      window.clearTimeout(pending.timer);
+      bodyHandoverRef.current = null;
+      flushOrphanHandover(pending);
+    }
+  }, [openNoteId, flushOrphanHandover]);
   React.useEffect(() => () => {
-    if (bodyHandoverRef.current) window.clearTimeout(bodyHandoverRef.current.timer);
-  }, []);
+    const pending = bodyHandoverRef.current;
+    if (pending) {
+      window.clearTimeout(pending.timer);
+      bodyHandoverRef.current = null;
+      flushOrphanHandover(pending);
+    }
+  }, [flushOrphanHandover]);
   if (!note) return null;
 
   return (
@@ -993,14 +1037,30 @@ export function EditorView({
           value={note.title}
           onChange={(e) => {
             const pending = bodyHandoverRef.current;
-            if (pending) {
+            if (pending && pending.noteId === note.id) {
               // Handover in flight: this keystroke belongs to the body.
+              // Diff against the title rather than requiring a prefix:
+              // an arrow-key caret mid-title inserts inside it, and the
+              // old prefix checks dropped that keystroke outright
+              // (review r5). Inserted text joins the buffer wherever
+              // the caret sat; a deletion shrinks the buffer instead
+              // of eating title characters.
               const value = e.target.value;
-              if (value.startsWith(note.title)) {
-                pending.buffer += value.slice(note.title.length);
-              } else if (note.title.startsWith(value)) {
+              const title = note.title;
+              let start = 0;
+              while (start < title.length && start < value.length && title[start] === value[start]) start++;
+              let endTitle = title.length;
+              let endValue = value.length;
+              while (endTitle > start && endValue > start && title[endTitle - 1] === value[endValue - 1]) {
+                endTitle--;
+                endValue--;
+              }
+              const inserted = value.slice(start, endValue);
+              const removed = endTitle - start;
+              if (inserted) pending.buffer += inserted;
+              else if (removed) {
                 pending.buffer = pending.buffer.slice(
-                  0, Math.max(0, pending.buffer.length - (note.title.length - value.length)),
+                  0, Math.max(0, pending.buffer.length - removed),
                 );
               }
               return;
