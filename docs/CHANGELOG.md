@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Exam results open after the sitting, not on the first submit
+
+An exam set to release automatically used to publish its grades as soon
+as the first attempt was fully graded — while the window was still open,
+so that student could read the answer key and retake with it, or hand it
+to a classmate who had not started. Results now open only once no new
+attempt can start (the window has ended, or an admin closed the exam)
+and every attempt is graded; a released exam accepts no new attempts.
+Manual release stays an explicit admin override. The exam form's option
+is renamed from "Immediate" to "Automatic" to say what it now does.
+
 ### Article text can be selected on phones again
 
 On a phone the article reader rides a swipe-back layer, and that layer

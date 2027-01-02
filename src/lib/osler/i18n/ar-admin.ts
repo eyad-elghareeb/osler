@@ -3004,7 +3004,7 @@ export const arAdmin = {
     "admin.exams.fieldUntil": "يُغلق",
     "admin.exams.fieldRelease": "النتائج",
     "admin.exams.releaseManualOption": "إصدار لاحق",
-    "admin.exams.releaseImmediateOption": "فوري",
+    "admin.exams.releaseImmediateOption": "تلقائي",
     "admin.exams.releaseImmediateHint": "تُعلن النتائج تلقائيًا بعد انتهاء نافذة الامتحان (أو إغلاقك له) واكتمال تصحيح كل المحاولات — وليس أبدًا أثناء إمكانية بدء محاولة جديدة.",
     "admin.exams.fieldShowAnswers": "بعد الإعلان، يرى الطالب",
     "admin.exams.showFullOption": "مراجعة كاملة",
