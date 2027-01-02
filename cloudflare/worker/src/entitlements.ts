@@ -874,7 +874,15 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
   // while answering ok — paid access for the wrong name.
   if (typeof raw.subjectId !== "string" || !raw.subjectId.trim()) return { ok: false, error: "subjectId is required" };
   if (raw.subjectId.trim().length > 80) return { ok: false, error: "subjectId must be at most 80 characters" };
-  const subjectId = raw.subjectId.trim();
+  // A cohort subject is a cohort id, and cohort ids are lowercase
+  // slugs everywhere else (the registry CHECK, the URL seam): a
+  // mixed-case or non-slug spelling stored as-is was a grant no
+  // reader could ever match, answering ok. Canonicalise the case,
+  // refuse the rest — the same rule normalizeCohortId applies.
+  const subjectId = subjectType === "cohort" ? raw.subjectId.trim().toLowerCase() : raw.subjectId.trim();
+  if (subjectType === "cohort" && !SCOPE_SLUG.test(subjectId)) {
+    return { ok: false, error: "subjectId must be a cohort slug" };
+  }
   const kind = raw.kind === "pack" ? "pack" : raw.kind === "plan" ? "plan" : null;
   if (!kind) return { ok: false, error: "kind must be plan or pack" };
   const itemRaw = kind === "plan" ? raw.planId : raw.packId;
@@ -931,13 +939,18 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
   const semesterRaw = text(raw.semesterId, 63).toLowerCase();
   if (cohortRaw && !SCOPE_SLUG.test(cohortRaw)) return { ok: false, error: "cohortId must be a cohort slug" };
   if (semesterRaw && !SCOPE_SLUG.test(semesterRaw)) return { ok: false, error: "semesterId must be a semester slug" };
-  if (subjectType === "cohort" && cohortRaw && cohortRaw !== subjectId.toLowerCase()) {
+  if (subjectType === "cohort" && cohortRaw && cohortRaw !== subjectId) {
     return { ok: false, error: "cohortId must match the cohort subject" };
   }
-  // A cohort subject needs no cohort_id: the subject filter already
-  // scopes it to that batch, and leaving it null keeps the grant
-  // writable on a pre-0060 database. semesterId still narrows it.
-  const cohortId = cohortRaw || null;
+  // A cohort subject's cohort IS the subject, and it is stored that
+  // way on every door. Leaving it null here while the batch panel
+  // stamped the effective cohort gave one purchase two identities:
+  // the live-row index and the extend update keyed on the raw
+  // column, so the two doors stacked two live rows and revoking one
+  // left the twin opening the pack for the whole cohort. A pre-0060
+  // database still writes the legacy shape (grantEntitlement knows
+  // this spelling is not a narrowing).
+  const cohortId = subjectType === "cohort" ? subjectId : cohortRaw || null;
   return {
     ok: true,
     value: { subjectType, subjectId, kind, itemKey, cohortId, semesterId: semesterRaw || null, note, expiresAt },
@@ -963,19 +976,56 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
  */
 export async function grantEntitlement(
   db: D1Database,
-  input: GrantInput,
+  rawInput: GrantInput,
   meta: { id: string; actorId: string; source?: string; nowMs: number },
 ): Promise<{ id: string; extended: boolean }> {
+  // Canonicalise at the write, whichever door spelled it: a cohort
+  // subject's cohort is the subject (parseGrant already stamps it;
+  // direct callers may still pass the legacy null), and absent scope
+  // fields are null, never undefined binds.
+  const input: GrantInput = {
+    ...rawInput,
+    subjectId: rawInput.subjectType === "cohort" ? rawInput.subjectId.toLowerCase() : rawInput.subjectId,
+    cohortId: rawInput.subjectType === "cohort" && (!rawInput.cohortId || rawInput.cohortId.toLowerCase() === rawInput.subjectId.toLowerCase())
+      ? rawInput.subjectId.toLowerCase()
+      : rawInput.cohortId ?? null,
+    semesterId: rawInput.semesterId ?? null,
+  };
   // The live-row identity includes the scope: the same pack sold for two
   // batches is two purchases, and extending one must not move the other.
-  const scoped = async (): Promise<{ id: string } | null> =>
-    db
-      .prepare(
-        "SELECT id FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ?" +
-          " AND COALESCE(cohort_id, '') = ? AND COALESCE(semester_id, '') = ? AND revoked_at IS NULL",
-      )
-      .bind(input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId ?? "", input.semesterId ?? "")
+  // Two spellings of ONE scope must not split it, though:
+  //  - a cohort subject with cohort_id NULL (written before the
+  //    canonical stamp) is the same grant as cohort_id = subject;
+  //  - a semester-scoped user grant's cohort column is redundant —
+  //    semester ids are global and name their cohort — so the
+  //    semester-only spelling (cohort_id NULL, the MCP door's old
+  //    shape) and the stamped spelling are one purchase.
+  // The predicate below is that identity, shared by the extend, the
+  // guarded insert and the winner lookup so they cannot drift.
+  const identity = (): { clause: string; binds: unknown[] } => {
+    const base = "subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ?";
+    const head = [input.subjectType, input.subjectId, input.kind, input.itemKey];
+    if (input.subjectType === "cohort") {
+      return {
+        clause: `${base} AND COALESCE(semester_id, '') = ? AND COALESCE(cohort_id, '') IN ('', ?)`,
+        binds: [...head, input.semesterId ?? "", input.subjectId],
+      };
+    }
+    if (input.semesterId) {
+      return { clause: `${base} AND semester_id = ?`, binds: [...head, input.semesterId] };
+    }
+    return {
+      clause: `${base} AND COALESCE(cohort_id, '') = ? AND COALESCE(semester_id, '') = ''`,
+      binds: [...head, input.cohortId ?? ""],
+    };
+  };
+  const scoped = async (): Promise<{ id: string } | null> => {
+    const idn = identity();
+    return db
+      .prepare(`SELECT id FROM entitlements WHERE ${idn.clause} AND revoked_at IS NULL`)
+      .bind(...idn.binds)
       .first<{ id: string }>();
+  };
   // Extend-by-id, for the guarded insert's loser below. Guarded on
   // the row still being live, and null when it is not: extending a
   // row a revoke just killed would answer ok and audit an extension
@@ -990,18 +1040,21 @@ export async function grantEntitlement(
     return (result.meta?.changes ?? 0) > 0 ? { id, extended: true } : null;
   };
   // Extend-first, by live-row identity: one statement on the replay
-  // path. The live-row unique index means at most one row can match.
+  // path. Already-split twins (both spellings live) both move, so
+  // their expiry can never disagree about the one purchase.
   const extendLive = async (withScope: boolean): Promise<{ id: string; extended: true } | null> => {
+    const idn = withScope
+      ? identity()
+      : {
+          clause: "subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ?",
+          binds: [input.subjectType, input.subjectId, input.kind, input.itemKey] as unknown[],
+        };
     const row = await db
       .prepare(
         "UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ?" +
-          " WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ?" +
-          (withScope ? " AND COALESCE(cohort_id, '') = ? AND COALESCE(semester_id, '') = ?" : "") +
-          " AND revoked_at IS NULL RETURNING id",
+          ` WHERE ${idn.clause} AND revoked_at IS NULL RETURNING id`,
       )
-      .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note,
-        input.subjectType, input.subjectId, input.kind, input.itemKey,
-        ...(withScope ? [input.cohortId ?? "", input.semesterId ?? ""] : []))
+      .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note, ...idn.binds)
       .first<{ id: string }>();
     return row ? { id: row.id, extended: true } : null;
   };
@@ -1012,8 +1065,11 @@ export async function grantEntitlement(
     if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
     // Pre-0060 database: no scope columns, and a scoped grant cannot be
     // recorded as scoped. Refuse a scoped grant rather than silently
-    // widening it instance-wide; an unscoped one writes as before.
-    if (input.cohortId || input.semesterId) {
+    // widening it instance-wide; an unscoped one writes as before. A
+    // cohort subject's stamped cohort_id is not a narrowing — the
+    // subject already scopes it — so it writes the legacy shape.
+    const cohortSubjectStamp = input.subjectType === "cohort" && input.cohortId === input.subjectId;
+    if ((input.cohortId && !cohortSubjectStamp) || input.semesterId) {
       throw new Error("entitlement scope needs migration 0060");
     }
     const unscoped = async (): Promise<{ id: string } | null> =>
@@ -1044,15 +1100,15 @@ export async function grantEntitlement(
     }
     throw new Error("entitlement grant raced a revoke; retry");
   }
+  const idn = identity();
   const inserted = await db
     .prepare(
       "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, cohort_id, semester_id, source, note, granted_by, granted_at, expires_at)" +
         " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS" +
-        " (SELECT 1 FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ?" +
-        " AND COALESCE(cohort_id, '') = ? AND COALESCE(semester_id, '') = ? AND revoked_at IS NULL)",
+        ` (SELECT 1 FROM entitlements WHERE ${idn.clause} AND revoked_at IS NULL)`,
     )
     .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId, input.semesterId, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt,
-      input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId ?? "", input.semesterId ?? "")
+      ...idn.binds)
     .run();
   if ((inserted.meta?.changes ?? 0) > 0) return { id: meta.id, extended: false };
   const winner = await scoped();
@@ -1063,13 +1119,44 @@ export async function grantEntitlement(
   throw new Error("entitlement grant raced a revoke; retry");
 }
 
-/** Revoke one grant. The row stays; `revoked_at` stops it resolving. */
+/**
+ * Revoke one grant. The row stays; `revoked_at` stops it resolving.
+ *
+ * An already-split twin dies with it: rows written before the
+ * canonical stamp can hold one purchase under both spellings (a
+ * cohort subject with cohort_id NULL beside cohort_id = subject, a
+ * semester grant with and without its cohort), and revoking the
+ * named row while its twin kept resolving answered ok for a pack
+ * that stayed open. The twin test is grantEntitlement's identity,
+ * spelled against the target row; the target must itself be live,
+ * so re-revoking a history row cannot kill a later regrant.
+ */
 export async function revokeEntitlement(db: D1Database, id: string, actorId: string, nowMs: number): Promise<boolean> {
-  const result = await db
-    .prepare("UPDATE entitlements SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL")
-    .bind(nowMs, actorId, id)
-    .run();
-  return (result.meta?.changes ?? 0) > 0;
+  try {
+    const result = await db
+      .prepare(
+        "UPDATE entitlements SET revoked_at = ?, revoked_by = ? WHERE revoked_at IS NULL AND (id = ? OR EXISTS (" +
+          "SELECT 1 FROM entitlements t WHERE t.id = ? AND t.revoked_at IS NULL" +
+          " AND entitlements.subject_type = t.subject_type AND entitlements.subject_id = t.subject_id" +
+          " AND entitlements.kind = t.kind AND entitlements.item_key = t.item_key AND (" +
+          "(t.subject_type = 'cohort' AND COALESCE(entitlements.semester_id, '') = COALESCE(t.semester_id, '')" +
+          " AND COALESCE(entitlements.cohort_id, '') IN ('', t.subject_id)" +
+          " AND COALESCE(t.cohort_id, '') IN ('', t.subject_id))" +
+          " OR (t.subject_type = 'user' AND t.semester_id IS NOT NULL AND entitlements.semester_id = t.semester_id)" +
+          ")))",
+      )
+      .bind(nowMs, actorId, id, id)
+      .run();
+    return (result.meta?.changes ?? 0) > 0;
+  } catch (error) {
+    // Pre-0060 database: no scope columns, no twins to kill.
+    if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    const result = await db
+      .prepare("UPDATE entitlements SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL")
+      .bind(nowMs, actorId, id)
+      .run();
+    return (result.meta?.changes ?? 0) > 0;
+  }
 }
 
 /** Every grant for one subject, live and historical, newest first, for the
