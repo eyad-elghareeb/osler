@@ -76,7 +76,7 @@ We do not currently offer a monetary bug bounty. We will publicly credit reporte
 
 - The GitHub Security Advisory
 - The next release's CHANGELOG entry
-- The README's "Hall of Fame" section (if you consent)
+- The Acknowledgements section below (if you consent)
 
 ## Hardening Recommendations for Operators
 

@@ -31,7 +31,7 @@ npm run db:migrate:local && npm run dev
 ```
 
 and run the frontend with `npm run dev:full` from the repo root. Setup details
-are in the [README](../README.md#full-stack-locally-worker-d1-r2).
+are in [`docs/contributing.md`](../docs/contributing.md#3-development-setup).
 
 ## 2. Conventions you can infer from the code
 
@@ -117,7 +117,7 @@ The full authoring reference, including flashcards, OSCE stations, articles and
 bulk import, is [`docs/skills/osler-content-authoring.md`](../docs/skills/osler-content-authoring.md).
 
 If you are donating content, add yourself as `author` once that field exists
-(see `NOTICE.md`). Until then, say so in the pull request description so credit
+(see [`docs/NOTICE.md`](../docs/NOTICE.md)). Until then, say so in the pull request description so credit
 can be recorded.
 
 ## 4. Issues are the backlog
@@ -175,7 +175,7 @@ Security vulnerabilities are the one exception: never a public issue, follow
 
 5. Fill in the pull request template. Screenshots or a short screen recording
    for anything visual, in both LTR and RTL if the change touches layout.
-6. CI runs the Frontend, Worker, UI and Sweep jobs on every pull request.
+6. CI runs the Frontend, Worker-only hosting, UI, Sweep, Worker and Native jobs on every pull request.
    Typecheck is advisory while `ignoreBuildErrors` is still on; do not treat
    a green run as proof that your types are clean.
 
