@@ -1103,6 +1103,23 @@ export function compactOptions(
   };
 }
 
+/** Manual-editor tags field: Arabic keyboards type ، (and ؛) where
+ *  English ones type a comma, so both separate tags — splitting on
+ *  "," alone filed "قلب، صدر" as one tag no filter could match. */
+export function parseTagsInput(text: string): string[] {
+  return text.split(/[,،;؛]/).map((s) => s.trim()).filter(Boolean);
+}
+
+/** How many images the manual editor may hold for one item. Import
+ *  merges an article's explanation images into its images, so a
+ *  stored article can legitimately hold up to twice the per-list
+ *  cap; capping the editor at the per-list cap made such an article
+ *  uneditable (every save refused until images were deleted).
+ *  Existing images may stay; new ones only fill up to the cap. */
+export function manualImageLimit(existingCount: number): number {
+  return Math.max(CAPS.imagesPerItem, existingCount);
+}
+
 /** Full searchable text for one item: every field a student might type
  *  into global search, not just the title and a stem preview. */
 export function searchTextOf(item: MyItem, folderName?: string): string {

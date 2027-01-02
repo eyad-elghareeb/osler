@@ -56,6 +56,15 @@ thirty-five failures that name the app. `--strict` makes an
 What the sweep cannot replace: the export itself, the asset graph, and bundle
 boundaries. Only a real build in CI proves those.
 
+## Finding Chrome
+
+Every browser runner resolves Chrome the same way (`scripts/e2e/lib/chrome.mjs`):
+an explicit `CHROME_PATH` alone, then system Chrome/Chromium, then Playwright's
+downloaded browsers under `~/.cache/ms-playwright`. If none exists the run
+**fails** — a suite that drove zero screens proves nothing and must never
+report green, in CI or locally. `--list` is the only mode that needs no
+browser. `npm run test:e2e-chrome-guard` (in `prebuild`) pins this.
+
 ## Traps worth knowing
 
 - The stub must be applied per flow (`stub(context)` inside the loop). Without

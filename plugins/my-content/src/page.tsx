@@ -34,7 +34,8 @@ import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import {
   CAPS, MY_CONTENT_SOURCE_UID, buildLaunchSpec, cleanFolderName, cleanText, compactOptions,
-  exportDocument, exportExceedsImportCaps, isDue, poolIdsOf, validateImport, validateItem,
+  exportDocument, exportExceedsImportCaps, isDue, manualImageLimit, parseTagsInput,
+  poolIdsOf, validateImport, validateItem,
   type MyFolder, type MyImageRef, type MyItem, type MyQuestionType, type PendingItem,
 } from "./model";
 import {
@@ -74,7 +75,7 @@ export async function exportMyContentFile(): Promise<MyContentExportResult> {
   return {
     count: items.length,
     tooLargeToReimport: exportExceedsImportCaps(
-      items.length, folders.length, imageIds.length, blob.size,
+      items.length, folders.length, new Set(imageIds).size, blob.size,
     ),
   };
 }
@@ -90,12 +91,12 @@ const ERROR_RULES: Array<[RegExp, string]> = [
   [/must be an array/, "myContent.err.listShape"],
   [/contains no questions/, "myContent.err.empty"],
   [/at most \d+|exceed \d+ bytes in total|limited to/, "myContent.err.tooMany"],
+  [/already exists|duplicate/, "myContent.err.duplicate"],
   [/folder/, "myContent.err.folder"],
   [/is required|needs a model answer|needs 1-|needs at least/, "myContent.err.required"],
   [/options|correct/, "myContent.err.options"],
   [/unknown question type/, "myContent.err.type"],
   [/image/, "myContent.err.image"],
-  [/already exists/, "myContent.err.duplicate"],
 ];
 function localizeError(
   error: string, lang: string,
@@ -172,6 +173,8 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
   const [editor, setEditor] = React.useState<{ item: MyItem | null; kind: "question" | "article" } | null>(null);
   const [reader, setReader] = React.useState<MyItem | null>(null);
   const [confirmDelete, setConfirmDelete] = React.useState<MyItem | null>(null);
+  const [confirmDeleteFolder, setConfirmDeleteFolder] = React.useState<MyFolder | null>(null);
+  const [shownCount, setShownCount] = React.useState(60);
   const [importErrors, setImportErrors] = React.useState<string[] | null>(null);
   const [newFolderName, setNewFolderName] = React.useState("");
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -244,13 +247,26 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
   const filteredQuestions = questions.filter((item) =>
     (!folderFilter || item.folderId === folderFilter)
     && (!tagFilter || item.tags.includes(tagFilter)));
+  // Progress is read once per question per library load: the counts
+  // below and every card used to re-read storage five-plus times per
+  // render, which a 10,000-item library feels on every keystroke.
+  const progressById = React.useMemo(
+    () => new Map(questions.map((q) => [q.id, progressOf(q)])),
+    [questions],
+  );
+  const progressFor = (q: MyItem) => progressById.get(q.id) ?? progressOf(q);
   // Session buttons act on what the student is looking at (folder + tag
   // filters together), so their counts are the filtered counts too.
-  const dueCount = filteredQuestions.reduce((sum, q) => sum + progressOf(q).dueCount, 0);
-  const wrongCount = filteredQuestions.filter((q) => progressOf(q).wrong).length;
-  const flaggedCount = filteredQuestions.filter((q) => progressOf(q).flagged).length;
-  const attemptedCount = questions.filter((q) => progressOf(q).attempted > 0).length;
-  const globalDueCount = questions.reduce((sum, q) => sum + progressOf(q).dueCount, 0);
+  const dueCount = filteredQuestions.reduce((sum, q) => sum + progressFor(q).dueCount, 0);
+  const wrongCount = filteredQuestions.filter((q) => progressFor(q).wrong).length;
+  const flaggedCount = filteredQuestions.filter((q) => progressFor(q).flagged).length;
+  const attemptedCount = questions.filter((q) => progressFor(q).attempted > 0).length;
+  const globalDueCount = questions.reduce((sum, q) => sum + progressFor(q).dueCount, 0);
+  // Render a page of cards, not the whole library: 10,000 cards is a
+  // frozen phone. A deep-linked item expands the page to include it.
+  React.useEffect(() => { setShownCount(60); }, [tab, folderFilter, tagFilter]);
+  const deepLinkIndex = itemId ? visible.findIndex((i) => i.id === itemId) : -1;
+  const shownItems = visible.slice(0, Math.max(shownCount, deepLinkIndex + 1));
 
   const startSession = (mode: "all" | "due" | "wrong" | "flagged" | "item", itemId?: string) => {
     haptic("selection");
@@ -349,6 +365,27 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const createFolder = () => {
+    // Same identity rule as import: folder names are
+    // case-insensitively unique. Re-adding an existing name
+    // selects that folder instead of creating a twin.
+    const name = cleanFolderName(newFolderName);
+    setNewFolderName("");
+    if (!name) return;
+    const existing = (library?.folders ?? [])
+      .find((f) => f.name.toLowerCase() === name.toLowerCase());
+    if (existing) { setFolderFilter(existing.id); return; }
+    if ((library?.folders.length ?? 0) >= CAPS.libraryFolders) {
+      toast({ title: tr("myContent.failed"), variant: "destructive" });
+      return;
+    }
+    haptic("light");
+    void putMyFolder({
+      id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
+    }).then(reload).catch(() =>
+      toast({ title: tr("myContent.failed"), variant: "destructive" }));
   };
 
   const runExport = async () => {
@@ -483,11 +520,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
                 {folder.name}
               </Button>
               <Button size="iconSm" variant="ghost" aria-label={tr("myContent.deleteFolder", { name: folder.name })}
-                onClick={() => {
-                  void deleteMyFolder(folder.id).then(reload).catch(() =>
-                    toast({ title: tr("myContent.failed"), variant: "destructive" }));
-                  if (folderFilter === folder.id) setFolderFilter(null);
-                }}>
+                onClick={() => { haptic("warning"); setConfirmDeleteFolder(folder); }}>
                 <X className="size-3.5" />
               </Button>
             </span>
@@ -500,28 +533,11 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
               aria-label={tr("myContent.newFolder")}
               className="h-8 w-36"
               maxLength={CAPS.folderChars}
+              onKeyDown={(e) => { if (e.key === "Enter") createFolder(); }}
             />
             <Button size="iconSm" variant="outline" aria-label={tr("myContent.addFolder")}
               disabled={!cleanFolderName(newFolderName)}
-              onClick={() => {
-                // Same identity rule as import: folder names are
-                // case-insensitively unique. Re-adding an existing name
-                // selects that folder instead of creating a twin.
-                const name = cleanFolderName(newFolderName);
-                setNewFolderName("");
-                if (!name) return;
-                const existing = (library?.folders ?? [])
-                  .find((f) => f.name.toLowerCase() === name.toLowerCase());
-                if (existing) { setFolderFilter(existing.id); return; }
-                if ((library?.folders.length ?? 0) >= CAPS.libraryFolders) {
-                  toast({ title: tr("myContent.failed"), variant: "destructive" });
-                  return;
-                }
-                void putMyFolder({
-                  id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
-                }).then(reload).catch(() =>
-                  toast({ title: tr("myContent.failed"), variant: "destructive" }));
-              }}>
+              onClick={createFolder}>
               <FolderPlus className="size-4" />
             </Button>
           </span>
@@ -536,7 +552,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
                 aria-pressed={tagFilter === tag}
                 onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
                 className={cn(
-                  "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                  "min-h-9 rounded-full border px-3 py-1.5 text-xs transition-colors",
                   tagFilter === tag
                     ? "border-primary bg-primary/10 text-foreground"
                     : "border-border text-muted-foreground hover:bg-muted/60",
@@ -582,8 +598,8 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
           )
         ) : (
           <div className="grid gap-2 sm:grid-cols-2">
-            {visible.map((item) => {
-              const progress = item.kind === "question" ? progressOf(item) : null;
+            {shownItems.map((item) => {
+              const progress = item.kind === "question" ? progressFor(item) : null;
               const folder = library?.folders.find((f) => f.id === item.folderId);
               return (
                 <Card
@@ -642,6 +658,12 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
             })}
           </div>
         )}
+        {visible.length > shownItems.length ? (
+          <Button variant="outline" className="self-center"
+            onClick={() => { haptic("light"); setShownCount((n) => n + 60); }}>
+            {tr("myContent.showMore", { n: visible.length - shownItems.length })}
+          </Button>
+        ) : null}
       </div>
 
       {editor ? (
@@ -682,6 +704,33 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!confirmDeleteFolder} onOpenChange={(open) => { if (!open) setConfirmDeleteFolder(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{tr("myContent.deleteFolderTitle")}</DialogTitle>
+            <DialogDescription>
+              {tr("myContent.deleteFolderHint", { name: confirmDeleteFolder?.name ?? "" })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmDeleteFolder(null)}>{tr("common.cancel")}</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const folder = confirmDeleteFolder;
+                setConfirmDeleteFolder(null);
+                if (!folder) return;
+                if (folderFilter === folder.id) setFolderFilter(null);
+                void deleteMyFolder(folder.id).then(reload).catch(() =>
+                  toast({ title: tr("myContent.failed"), variant: "destructive" }));
+              }}
+            >
+              {tr("myContent.delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!importErrors} onOpenChange={(open) => { if (!open) setImportErrors(null); }}>
         <DialogContent>
           <DialogHeader>
@@ -703,19 +752,19 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
 function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void }) {
   const { t } = useI18n();
   const tr = t as (key: string, vars?: Record<string, string | number>) => string;
-  const [imageUrls, setImageUrls] = React.useState<Array<{ url: string; alt: string }>>([]);
+  const [imageUrls, setImageUrls] = React.useState<Array<{ url: string; alt: string; caption: string }>>([]);
   React.useEffect(() => {
     let alive = true;
     const urls: string[] = [];
     void myImageBlobs(item.images.map((i) => i.id)).then((blobs) => {
       if (!alive) return;
-      const pairs: Array<{ url: string; alt: string }> = [];
+      const pairs: Array<{ url: string; alt: string; caption: string }> = [];
       for (const image of item.images) {
         const blob = blobs.get(image.id);
         if (!blob) continue;
         const url = URL.createObjectURL(blob);
         urls.push(url);
-        pairs.push({ url, alt: image.alt ?? "" });
+        pairs.push({ url, alt: image.alt ?? "", caption: image.caption ?? "" });
       }
       setImageUrls(pairs);
     });
@@ -740,8 +789,13 @@ function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void })
             target="body"
           />
         </div>
-        {imageUrls.map(({ url, alt }) => (
-          <img key={url} src={url} alt={alt} className="max-w-full rounded-lg" loading="lazy" decoding="async" />
+        {imageUrls.map(({ url, alt, caption }) => (
+          <figure key={url} className="flex flex-col gap-1.5">
+            <img src={url} alt={alt} className="max-w-full rounded-xl" loading="lazy" decoding="async" />
+            {caption ? (
+              <figcaption dir="auto" className="text-xs text-muted-foreground">{caption}</figcaption>
+            ) : null}
+          </figure>
         ))}
         <DialogFooter>
           <Button onClick={onClose}>{tr("common.close")}</Button>
@@ -810,6 +864,9 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
   const [tagsText, setTagsText] = React.useState((item?.tags ?? []).join(", "));
   const [difficulty, setDifficulty] = React.useState(item?.difficulty ? String(item.difficulty) : "");
   const [keptImages, setKeptImages] = React.useState<MyImageRef[]>(item?.images ?? []);
+  const [keptExplanationImages, setKeptExplanationImages] = React.useState<MyImageRef[]>(
+    item?.explanationImages ?? [],
+  );
   const [pickedFiles, setPickedFiles] = React.useState<File[]>([]);
   const [errors, setErrors] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
@@ -827,7 +884,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
       const raw: Record<string, unknown> = kind === "article"
         ? {
           title, body,
-          tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean),
+          tags: parseTagsInput(tagsText),
           // No difficulty field in the article form; keep the imported one.
           difficulty: item?.difficulty,
         }
@@ -870,7 +927,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               explanation: s.explanation,
             };
           }),
-          tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean),
+          tags: parseTagsInput(tagsText),
           difficulty: difficulty ? Number(difficulty) : undefined,
         };
       const { item: pending, errors: validationErrors } = validateItem(
@@ -880,7 +937,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
         setErrors(validationErrors);
         return;
       }
-      if (keptImages.length + pickedFiles.length > CAPS.imagesPerItem) {
+      if (keptImages.length + pickedFiles.length > manualImageLimit(item?.images.length ?? 0)) {
         setErrors([tr("myContent.tooManyImages")]);
         return;
       }
@@ -898,7 +955,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
         folderId: folderId || null,
         images: [...keptImages, ...newRefs],
         // Explanation images arrive via import; manual edits keep them.
-        explanationImages: item?.explanationImages ?? [],
+        explanationImages: keptExplanationImages,
         // Identity/images ride with the draft sub, so deleting a
         // sibling does not hand its progress/images to the next one.
         subs: pending.subs?.map((sub, i) => ({
@@ -955,22 +1012,22 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
             </select>
           )) : null}
           {field(tr("myContent.field.title"), (
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} dir="auto" aria-label={tr("myContent.field.title")} />
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} dir="auto" maxLength={CAPS.titleChars} aria-label={tr("myContent.field.title")} />
           ))}
           {kind === "article" ? field(tr("myContent.field.body"), (
-            <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} dir="auto" aria-label={tr("myContent.field.body")} />
+            <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} dir="auto" maxLength={CAPS.articleChars} aria-label={tr("myContent.field.body")} />
           )) : null}
           {kind === "question" && qtype !== "emq" && qtype !== "passage" ? field(
             tr(qtype === "written" ? "myContent.field.prompt" : "myContent.field.stem"),
-            <Textarea value={stem} onChange={(e) => setStem(e.target.value)} rows={4} dir="auto" aria-label={tr("myContent.field.stem")} />,
+            <Textarea value={stem} onChange={(e) => setStem(e.target.value)} rows={4} dir="auto" maxLength={CAPS.stemChars} aria-label={tr("myContent.field.stem")} />,
           ) : null}
           {kind === "question" && qtype === "passage" ? field(tr("myContent.field.passage"), (
-            <Textarea value={passage} onChange={(e) => setPassage(e.target.value)} rows={6} dir="auto" aria-label={tr("myContent.field.passage")} />
+            <Textarea value={passage} onChange={(e) => setPassage(e.target.value)} rows={6} dir="auto" maxLength={CAPS.articleChars} aria-label={tr("myContent.field.passage")} />
           )) : null}
           {kind === "question" && qtype === "emq" ? (
             <>
               {field(tr("myContent.field.theme"), (
-                <Input value={theme} onChange={(e) => setTheme(e.target.value)} dir="auto" aria-label={tr("myContent.field.theme")} />
+                <Input value={theme} onChange={(e) => setTheme(e.target.value)} dir="auto" maxLength={CAPS.titleChars} aria-label={tr("myContent.field.theme")} />
               ))}
               {field(tr("myContent.field.instruction"), (
                 <Input value={instruction} onChange={(e) => setInstruction(e.target.value)} dir="auto" aria-label={tr("myContent.field.instruction")} />
@@ -1024,7 +1081,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                 {tr(qtype === "emq" ? "myContent.field.stems" : "myContent.field.subQuestions")}
               </span>
               {subs.map((sub, i) => (
-                <Card key={i} className="flex flex-col gap-2 p-3">
+                <Card key={sub.id} className="flex flex-col gap-2 p-3">
                   {field(tr("myContent.field.stem"), (
                     <Textarea value={sub.stem} rows={2} dir="auto" aria-label={tr("myContent.field.stem")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, stem: e.target.value } : s))} />
@@ -1040,6 +1097,17 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                   {field(tr("myContent.field.explanation"), (
                     <Textarea value={sub.explanation} rows={2} dir="auto" aria-label={tr("myContent.field.explanation")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, explanation: e.target.value } : s))} />
+                  ))}
+                  {sub.images.map((image) => (
+                    <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                      {image.alt || image.mime} · {formatBytes(image.bytes)}
+                      <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                        onClick={() => setSubs(subs.map((entry, j) => j === i
+                          ? { ...entry, images: entry.images.filter((img) => img.id !== image.id) }
+                          : entry))}>
+                        <X className="size-3.5" />
+                      </Button>
+                    </span>
                   ))}
                   <Button size="sm" variant="ghost" className="self-start" disabled={subs.length <= 1}
                     onClick={() => setSubs(subs.filter((_, j) => j !== i))}>
@@ -1059,7 +1127,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
           {kind === "question" && qtype === "written" ? (
             <>
               {field(tr("myContent.field.modelAnswer"), (
-                <Textarea value={modelAnswer} onChange={(e) => setModelAnswer(e.target.value)} rows={5} dir="auto" aria-label={tr("myContent.field.modelAnswer")} />
+                <Textarea value={modelAnswer} onChange={(e) => setModelAnswer(e.target.value)} rows={5} dir="auto" maxLength={CAPS.explanationChars} aria-label={tr("myContent.field.modelAnswer")} />
               ))}
               {field(tr("myContent.field.rubric"), (
                 <Textarea value={rubricText} onChange={(e) => setRubricText(e.target.value)} rows={4} dir="auto" aria-label={tr("myContent.field.rubric")} />
@@ -1068,7 +1136,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
           ) : null}
           {kind === "question" && qtype !== "emq" && qtype !== "passage" ? field(
             tr("myContent.field.explanation"),
-            <Textarea value={explanation} onChange={(e) => setExplanation(e.target.value)} rows={3} dir="auto" aria-label={tr("myContent.field.explanation")} />,
+            <Textarea value={explanation} onChange={(e) => setExplanation(e.target.value)} rows={3} dir="auto" maxLength={CAPS.explanationChars} aria-label={tr("myContent.field.explanation")} />,
           ) : null}
           <div className="grid gap-3 sm:grid-cols-3">
             {field(tr("myContent.field.folder"), (
@@ -1110,12 +1178,32 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                   </Button>
                 </span>
               ))}
+              {keptExplanationImages.map((image) => (
+                <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                  {tr("myContent.explanationImage")} · {image.alt || image.mime} · {formatBytes(image.bytes)}
+                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                    onClick={() => setKeptExplanationImages(
+                      keptExplanationImages.filter((i) => i.id !== image.id),
+                    )}>
+                    <X className="size-3.5" />
+                  </Button>
+                </span>
+              ))}
+              {pickedFiles.map((file, i) => (
+                <span key={`${file.name}-${i}`} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                  <span dir="auto" className="max-w-56 truncate">{file.name}</span> · {formatBytes(file.size)}
+                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                    onClick={() => setPickedFiles(pickedFiles.filter((_, j) => j !== i))}>
+                    <X className="size-3.5" />
+                  </Button>
+                </span>
+              ))}
               <Input
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/gif"
                 multiple
                 aria-label={tr("myContent.field.images")}
-                onChange={(e) => setPickedFiles([...(e.target.files ?? [])])}
+                onChange={(e) => setPickedFiles((prev) => [...prev, ...(e.target.files ?? [])])}
               />
               <span className="text-xs text-muted-foreground">{tr("myContent.imagesHint")}</span>
             </div>

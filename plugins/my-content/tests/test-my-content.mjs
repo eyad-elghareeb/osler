@@ -534,6 +534,32 @@ eq(articleRoundTrip.items[0].explanationImages.length, 0, "article explanation i
 ok(read("plugins/my-content/src/page.tsx").includes("stackActions"),
   "page header stacks actions on phones");
 
+/* ── Polish round: editor/page regressions ─────────────────────────── */
+// Arabic comma separates manual tags; English comma still does.
+eq(JSON.stringify(M.parseTagsInput("قلب، صدر, cardio؛ pharma")),
+  JSON.stringify(["قلب", "صدر", "cardio", "pharma"]),
+  "manual tags split on Arabic and English separators");
+// An imported article holding 8 merged images stays editable: the
+// editor limit never drops below what is already stored.
+eq(M.manualImageLimit(8), 8, "merged article images stay editable");
+eq(M.manualImageLimit(0), M.CAPS.imagesPerItem, "new items keep the per-item cap");
+eq(M.manualImageLimit(2), M.CAPS.imagesPerItem, "small existing sets keep the cap");
+const pageSource = read("plugins/my-content/src/page.tsx");
+ok(pageSource.includes("confirmDeleteFolder")
+  && pageSource.includes("myContent.deleteFolderTitle"),
+  "folder delete asks first instead of deleting on the chip tap");
+ok(pageSource.includes("figcaption") && pageSource.includes("caption: image.caption"),
+  "article reader shows image captions, not just alt text");
+ok(pageSource.includes("keptExplanationImages")
+  && pageSource.includes("images: entry.images.filter"),
+  "explanation and sub-question images are removable in the editor");
+ok(pageSource.includes("new Set(imageIds).size"),
+  "export re-import warning counts unique images, not references");
+ok(pageSource.includes("shownItems") && pageSource.includes("myContent.showMore"),
+  "library renders a page of cards with show-more, not every card");
+ok(pageSource.includes("progressById"),
+  "card progress is computed once per library load, not per count");
+
 if (failures.length) {
   console.error(`test-my-content: ${failures.length} failure(s)`);
   for (const f of failures) console.error(`  - ${f}`);

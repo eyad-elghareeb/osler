@@ -39,6 +39,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BASE, chromeAvailable, ensureServer, launchBrowser, openSession, url } from "./lib/harness.mjs";
+import { failNoChrome } from "./lib/chrome.mjs";
 import { waitForPaint } from "./lib/paint.mjs";
 import { CONFIG_FOR_TESTS } from "./lib/world.mjs";
 
@@ -256,10 +257,7 @@ async function walk(page) {
     .catch(() => {});
 }
 
-if (!chromeAvailable()) {
-  console.log("mobile-overflow: no Chrome. Set CHROME_PATH to a Chrome binary.");
-  process.exit(0);
-}
+if (!chromeAvailable()) failNoChrome("mobile-overflow");
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
 /**

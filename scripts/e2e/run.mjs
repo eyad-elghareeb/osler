@@ -18,9 +18,9 @@
  *   npm run test:e2e -- --only signin --keep-open
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { failNoChrome, resolveChrome } from "./lib/chrome.mjs";
 
-const CHROME = process.env.CHROME_PATH || "/usr/bin/google-chrome";
+const CHROME = resolveChrome();
 const PORT = Number(process.env.E2E_PORT || 3100);
 const BASE = process.env.E2E_BASE_URL || `http://localhost:${PORT}`;
 const args = process.argv.slice(2);
@@ -28,10 +28,7 @@ const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
 const noServer = args.includes("--no-server") || Boolean(process.env.E2E_BASE_URL);
 const keepOpen = args.includes("--keep-open");
 
-if (!existsSync(CHROME)) {
-  console.log(`e2e: no Chrome at ${CHROME}. Set CHROME_PATH to a Chrome binary.`);
-  process.exit(0);
-}
+if (!CHROME) failNoChrome("e2e");
 
 const { chromium } = await import("playwright-core");
 
