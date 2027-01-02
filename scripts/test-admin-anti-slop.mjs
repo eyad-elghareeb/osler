@@ -143,9 +143,43 @@ check(users.includes("setFilters((prev) => ({ sort: prev.sort }))"),
   "users: clearing filters must not silently reset the chosen sort");
 
 
+// Round 4 (#1209): pipeline/email/access headings, tables and surfaces,
+// plus the notifications gate that could never be clicked.
+for (const [file, name] of [
+  ["src/components/osler/admin/pipeline-panel.tsx", "pipeline"],
+  ["src/components/osler/admin/email-admin.tsx", "email"],
+  ["src/components/osler/admin/access-panel.tsx", "access"],
+]) {
+  const src = read(file);
+  check(!src.includes("rounded-lg"),
+    `${name}: surfaces use the rounded-xl card recipe, not rounded-lg`);
+  check(!src.includes('<h2 className="text-sm font-semibold">'),
+    `${name}: section headings go through SectionHeading`);
+  check(src.includes('scope="col"'),
+    `${name}: table headers keep scope=col`);
+}
+const pipeline = read("src/components/osler/admin/pipeline-panel.tsx");
+check(pipeline.includes('variant={report ? "outline" : "default"}'),
+  "pipeline: one primary action per state (dry run, then publish)");
+check(pipeline.includes('role="alert"'),
+  "pipeline: the error banner announces itself");
+check(pipeline.includes("divide-y divide-border"),
+  "pipeline: batches are divided rows in one surface, not card-per-row");
+const email = read("src/components/osler/admin/email-admin.tsx");
+check(!email.includes("overflow-x-auto osler-scroll-x rounded"),
+  "email: the delivery log sits flush in its card, no card-in-card");
+const access = read("src/components/osler/admin/access-panel.tsx");
+check(access.includes("divide-y divide-border") && !access.includes("osler-card--compact"),
+  "access: request lists are divided rows in one surface, not card-per-row");
+check(!access.includes("bg-primary/5"),
+  "access: the code card uses the primary-soft token, not a raw tint");
+const notifications = read("src/components/osler/admin/notifications-admin.tsx");
+check(notifications.includes("busy={primed && items === null}"),
+  "notifications: the un-primed gate is clickable, not a disabled spinner");
+
 if (failures.length > 0) {
   console.error("admin anti-slop guard FAILED:");
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, one toolbar row, single DialogContent, top-bar assistant, sortable tables — ok");
+console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, one toolbar row, single DialogContent, top-bar assistant, sortable tables, pipeline/email/access recipe, clickable notifications gate — ok");

@@ -2660,6 +2660,7 @@ export const arAdmin = {
     "admin.pipeline.subtitle": "اطّلع على ما سيغيّره النشر، ثم انشره دفعة واحدة، وأعِد الدفعة إن كانت خاطئة.",
     "admin.pipeline.loading": "جارٍ تحميل الدفعات…",
     "admin.pipeline.dryRun": "فحص مبدئي",
+    "admin.pipeline.dryRunTitle": "التحقق قبل النشر",
     "admin.pipeline.publishCount": "نشر {n}",
     "admin.pipeline.published": "نُشر {n} ملفًا",
     "admin.pipeline.publishResult": "نُشر {published}، وفشل {failed}، وتُخطي {skipped}، وبقي {remaining} في التحضير.",

@@ -2660,6 +2660,7 @@ export const enAdmin = {
     "admin.pipeline.subtitle": "Check what a publish would change, publish it as a batch, and take the batch back if it was wrong.",
     "admin.pipeline.loading": "Loading batches…",
     "admin.pipeline.dryRun": "Dry run",
+    "admin.pipeline.dryRunTitle": "Check before publishing",
     "admin.pipeline.publishCount": "Publish {n}",
     "admin.pipeline.published": "Published {n} files",
     "admin.pipeline.publishResult": "{published} published, {failed} failed, {skipped} skipped, {remaining} still staged.",

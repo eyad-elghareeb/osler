@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { dateLocale } from "@/lib/osler/i18n";
-import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
+import { EmptyState, LoadingState, SectionHeading } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
 import {
   adminApi,
@@ -149,18 +149,22 @@ export function PipelinePanel() {
   const publishableKeys = report ? report.items.filter((i) => i.block === null && i.kind !== "unchanged") : [];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {error ? (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+        <div role="alert" className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3.5 text-sm text-foreground">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
           <span>{error}</span>
         </div>
       ) : null}
 
       {/* Dry run */}
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={() => void runDryRun()} disabled={busy === "dry-run"} className="gap-2">
+        <SectionHeading icon={ScanSearch}>{t("admin.pipeline.dryRunTitle")}</SectionHeading>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* One primary per state: the dry run leads until a report
+              exists, then publishing is the primary and re-checking
+              steps back to outline. */}
+          <Button onClick={() => void runDryRun()} disabled={busy === "dry-run"} variant={report ? "outline" : "default"} className="min-h-11 gap-2 sm:min-h-9">
             {busy === "dry-run" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ScanSearch className="h-4 w-4" aria-hidden />}
             {t("admin.pipeline.dryRun")}
           </Button>
@@ -169,7 +173,7 @@ export function PipelinePanel() {
               onClick={() => void publish()}
               disabled={busy === "publish" || publishableKeys.length === 0}
               variant="default"
-              className="gap-2"
+              className="min-h-11 gap-2 sm:min-h-9"
             >
               {busy === "publish" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CloudUpload className="h-4 w-4" aria-hidden />}
               {t("admin.pipeline.publishCount", { n: publishableKeys.length })}
@@ -178,7 +182,7 @@ export function PipelinePanel() {
         </div>
 
         {publishResult ? (
-          <div className="rounded-lg border border-border p-3 text-sm">
+          <div className="rounded-xl border border-border bg-card p-3.5 text-sm">
             <p className="font-medium">
               {t("admin.pipeline.publishResult", {
                 published: publishResult.published.length,
@@ -250,19 +254,19 @@ export function PipelinePanel() {
             {report.items.length === 0 ? (
               <EmptyState icon={CheckCircle2} title={t("admin.pipeline.empty")} description={t("admin.pipeline.emptyHint")} />
             ) : (
-              <div className="overflow-x-auto osler-scroll-x rounded-lg border border-border">
+              <div className="overflow-x-auto osler-scroll-x rounded-xl border border-border bg-card">
                 <table className="w-full min-w-[30rem] text-sm">
                   <thead className="bg-muted/40 text-start">
-                    <tr>
-                      <th className="p-2 font-medium">{t("admin.pipeline.col.file")}</th>
-                      <th className="p-2 font-medium">{t("admin.pipeline.col.category")}</th>
-                      <th className="p-2 font-medium">{t("admin.pipeline.col.change")}</th>
+                    <tr className="text-xs uppercase tracking-wider text-muted-foreground">
+                      <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.pipeline.col.file")}</th>
+                      <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.pipeline.col.category")}</th>
+                      <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.pipeline.col.change")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {report.items.map((item) => (
                       <tr key={item.key} className="border-t border-border align-top">
-                        <td className="p-2">
+                        <td className="px-3 py-2.5">
                           <KeyText value={item.key.replace(/^content-staging\//, "")} />
                           {item.errors.length ? (
                             <ul className="mt-1 space-y-0.5">
@@ -272,10 +276,10 @@ export function PipelinePanel() {
                             </ul>
                           ) : null}
                         </td>
-                        <td className="p-2">
+                        <td className="px-3 py-2.5">
                           <KeyText value={item.category || "—"} />
                         </td>
-                        <td className="p-2">
+                        <td className="px-3 py-2.5">
                           {item.block ? (
                             <Badge variant="outline" className="border-destructive/30 text-destructive">
                               {t(`admin.pipeline.block.${item.block}` as "admin.pipeline.block.invalid_key")}
@@ -299,7 +303,7 @@ export function PipelinePanel() {
 
       {/* Undo result */}
       {undoResult ? (
-        <section className="rounded-lg border border-border p-3 text-sm">
+        <section className="rounded-xl border border-border bg-card p-3.5 text-sm">
           <p className="font-medium">{t(`admin.pipeline.undoVerdict.${undoResult.verdict}` as "admin.pipeline.undoVerdict.clean")}</p>
           <p className="mt-1 text-muted-foreground">
             {t("admin.pipeline.undoCounts", {
@@ -347,7 +351,7 @@ export function PipelinePanel() {
 
       {/* Batches */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold">{t("admin.pipeline.batches.title")}</h2>
+        <SectionHeading icon={RotateCcw}>{t("admin.pipeline.batches.title")}</SectionHeading>
         {batches.length === 0 ? (
           batchesFailed ? (
             <EmptyState icon={RotateCcw} title={t("admin.pipeline.batches.loadFailed")} description={t("admin.pipeline.batches.loadFailedHint")} />
@@ -355,9 +359,9 @@ export function PipelinePanel() {
             <EmptyState icon={RotateCcw} title={t("admin.pipeline.batches.empty")} description={t("admin.pipeline.batches.emptyHint")} />
           )
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {batches.map((batch) => (
-              <li key={batch.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+              <li key={batch.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
                 <div className="min-w-0">
                   <p className="text-sm">
                     {t("admin.pipeline.batches.line", { files: batch.files, published: batch.published, failed: batch.failed })}
@@ -367,7 +371,7 @@ export function PipelinePanel() {
                 {batch.status === "undone" ? (
                   <Badge variant="outline">{t("admin.pipeline.batches.undone")}</Badge>
                 ) : (
-                  <Button size="sm" variant="outline" onClick={() => void undo(batch.id)} disabled={busy === batch.id} className="gap-1.5">
+                  <Button size="sm" variant="outline" onClick={() => void undo(batch.id)} disabled={busy === batch.id} className="h-11 gap-1.5 sm:h-8">
                     {busy === batch.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RotateCcw className="h-3.5 w-3.5" aria-hidden />}
                     {t("admin.pipeline.batches.undo")}
                   </Button>
