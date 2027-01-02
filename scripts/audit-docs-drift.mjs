@@ -13,13 +13,19 @@
  * WHAT IT DOES NOT PROVE: that any other sentence in those docs is
  * true. Prose drifts in ways a path check cannot see; this only pins
  * the mechanical claims that have already drifted once.
+ *
+ * `--root <dir>` audits another checkout/fixture instead of this one;
+ * scripts/test-docs-drift.mjs uses it for the negative test.
  */
 const CLAIM = "source: backticked repo paths and npm-run aliases in the key docs, engine ids and exam defaults in src/lib/osler/config.ts, palette ids in src/lib/osler/themes.ts, the shipped public/osler.config.json, and both content-authoring guide copies as written";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const rootFlag = process.argv.indexOf("--root");
+const ROOT = rootFlag >= 0 && process.argv[rootFlag + 1]
+  ? resolve(process.argv[rootFlag + 1])
+  : resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(resolve(ROOT, path), "utf8");
 
 const KEY_DOCS = [
@@ -105,8 +111,13 @@ if (!/exam:\s*\{\s*enabled:\s*false\s*\}/.test(configSource)) {
   fail("src/lib/osler/config.ts", "DEFAULT_CONFIG exam default is no longer disabled; update the docs and this audit together");
 }
 const shipped = JSON.parse(read("public/osler.config.json"));
-if (shipped.engines?.exam?.enabled !== false) {
-  fail("public/osler.config.json", "shipped/fork config enables exams, diverging from the opt-in DEFAULT_CONFIG default the docs describe");
+/* Deliberately NOT pinned to false: the shipped config is the maintainer
+ * instance's baked fallback and enables exams, while DEFAULT_CONFIG (the
+ * opt-in default the docs describe, pinned above) keeps them off. Only
+ * the shape is checked here, so a fork flipping it either way is a
+ * config choice, not docs drift. */
+if (typeof shipped.engines?.exam?.enabled !== "boolean") {
+  fail("public/osler.config.json", "engines.exam.enabled must be a boolean (DEFAULT_CONFIG is the opt-in false; the shipped instance config may enable exams)");
 }
 for (const doc of ["docs/SELF-HOSTING.md", "docs/overview.md"]) {
   const text = read(doc);
