@@ -10,7 +10,11 @@
  * wearing a control character. The anchored raw-spelling test read
  * both as relative paths and let them reach the href (the same hole
  * richtext.ts closed in #1163; this copy was missed).
- */
+ * CLAIM: runs: renderMarkdown from lite/js/markdown.js, executed
+ * here against the destinations below; the HTML it returns is
+ * what is asserted, nothing about a browser. */
+const CLAIM = "runs: renderMarkdown from lite/js/markdown.js, executed here";
+void CLAIM;
 import { renderMarkdown } from "../lite/js/markdown.js";
 
 const failures = [];
