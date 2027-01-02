@@ -8,6 +8,8 @@
  * claims a source match cannot prove, so the pure module is bundled and
  * exercised directly.
  */
+const CLAIM =
+  "runs: the bundled explorer-sort module over fixture nodes - folders-first and missing-last ordering in both directions, the authored-order cycle, and persistence parse/serialize";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
