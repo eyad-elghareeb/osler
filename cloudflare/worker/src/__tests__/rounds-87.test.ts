@@ -182,3 +182,79 @@ describe("the email seam body is bounded and depth-capped", () => {
     expect(body.results[0]).toMatchObject({ sent: false, error: "invalid fields" });
   });
 });
+
+describe("an unconfigured relay fails closed with 503, health leaks no mode", () => {
+  // Integration of contributor PR #1120: a missing/short EMAIL_TOKEN,
+  // a missing GMAIL_USER, a partial OAuth set, or no credential at
+  // all is a misconfigured instance, not a caller error and not an
+  // internal fault — every route answers 503, and the unauthenticated
+  // health check reports { ok } only, never the connection mode,
+  // the sender address, or which secret is missing.
+  const TOKEN = "relay-test-token-0123456789";
+  const base = { GMAIL_USER: "relay@example.com", EMAIL_TOKEN: TOKEN };
+  const health = (relayEnv: Record<string, unknown>) =>
+    emailWorker.fetch(new Request("https://osler-email/health"), relayEnv as any);
+  const post = (path: string, relayEnv: Record<string, unknown>) =>
+    emailWorker.fetch(
+      new Request(`https://osler-email${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${TOKEN}`,
+        },
+        body:
+          path === "/send"
+            ? '{"to":"student@example.com","subject":"Reset","text":"link"}'
+            : '{"messages":[{"to":"student@example.com","subject":"Reset","text":"link"}]}',
+      }),
+      relayEnv as any,
+    );
+
+  it("health is { ok: true } for either full connection method", async () => {
+    for (const relayEnv of [
+      { ...base, GMAIL_APP_PASSWORD: "abcd efgh ijkl mnop" },
+      {
+        ...base,
+        GMAIL_OAUTH_CLIENT_ID: "client-id",
+        GMAIL_OAUTH_CLIENT_SECRET: "client-secret",
+        GMAIL_OAUTH_REFRESH_TOKEN: "refresh-token",
+      },
+    ]) {
+      const response = await health(relayEnv);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+    }
+  });
+
+  it("health is 503 { ok: false } until fully configured, naming nothing", async () => {
+    for (const relayEnv of [
+      base, // no credential at all
+      { ...base, GMAIL_APP_PASSWORD: "   " }, // whitespace is not a credential
+      { ...base, GMAIL_OAUTH_CLIENT_ID: "client-id", GMAIL_APP_PASSWORD: "abcd" }, // partial OAuth, no SMTP fallback
+      { GMAIL_USER: base.GMAIL_USER, GMAIL_APP_PASSWORD: "abcd", EMAIL_TOKEN: "short" },
+      { GMAIL_APP_PASSWORD: "abcd", EMAIL_TOKEN: TOKEN }, // no sender
+    ]) {
+      const response = await health(relayEnv);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ ok: false });
+    }
+  });
+
+  it("/send and /batch answer 503 for partial OAuth and for no credential", async () => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [
+        { ...base, GMAIL_OAUTH_CLIENT_ID: "client-id", GMAIL_APP_PASSWORD: "abcd" },
+        "Gmail OAuth is partially configured",
+      ],
+      [base, "Relay is not configured"],
+      [{ GMAIL_APP_PASSWORD: "abcd", EMAIL_TOKEN: TOKEN }, "Relay is not configured"],
+    ];
+    for (const path of ["/send", "/batch"]) {
+      for (const [relayEnv, error] of cases) {
+        const response = await post(path, relayEnv);
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error });
+      }
+    }
+  });
+});
