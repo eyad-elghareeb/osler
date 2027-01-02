@@ -27,7 +27,7 @@
  */
 
 import * as React from "react";
-import { Inbox, Loader2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Inbox, Loader2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,15 @@ import { ExplorerContextMenu } from "./explorer-context-menu";
 import { TreeView } from "./tree-view";
 import { NodeIcon, NodeBadges, folderIconCls, folderTileCls, folderRowCls } from "./ui";
 import { PaidBadge, packIdOfNode } from "./paid-pack";
+import {
+  nextExplorerSort,
+  parseExplorerSort,
+  serializeExplorerSort,
+  sortExplorerItems,
+  type ExplorerSort,
+  type ExplorerSortKey,
+} from "./explorer-sort";
+import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import type { AdminBilling } from "@/components/osler/admin/admin-api";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -117,13 +126,33 @@ export interface ContextMenuActions {
 // ── Component ───────────────────────────────────────────────────────────────
 
 export function FileExplorer({
-  items, treeRoots, query, selectedIds, onSelectionChange, onOpen, onOpenFolder,
+  items: rawItems, treeRoots, query, selectedIds, onSelectionChange, onOpen, onOpenFolder,
   viewMode, loading, canManage, billing, cohortId, onDropFiles, dropTargetPath,
   contextActions, className,
 }: FileExplorerProps) {
-  const { t } = useI18n();
-  const containerRef = React.useRef<HTMLDivElement>(null);
+  const { t, lang } = useI18n();
   const anchorRef = React.useRef<number | null>(null);
+  // Column sort (#1201), persisted like the view mode. Applied here, once,
+  // so grid inherits the order and selection/keyboard indices match the
+  // rows on screen; tree view keeps hierarchy order. Null = authored.
+  const [sort, setSort] = React.useState<ExplorerSort | null>(() =>
+    parseExplorerSort(readLocal("osler-studio-sort")),
+  );
+  const cycleSort = React.useCallback((key: ExplorerSortKey) => {
+    haptic("selection");
+    setSort((prev) => {
+      const next = nextExplorerSort(prev, key);
+      if (next) writeLocal("osler-studio-sort", serializeExplorerSort(next));
+      else removeLocal("osler-studio-sort");
+      return next;
+    });
+    anchorRef.current = null;
+  }, []);
+  const items = React.useMemo(
+    () => sortExplorerItems(rawItems, sort, lang),
+    [rawItems, sort, lang],
+  );
+  const containerRef = React.useRef<HTMLDivElement>(null);
   const [dragOver, setDragOver] = React.useState(false);
   const [contextNode, setContextNode] = React.useState<ContentTreeNode | null>(null);
 
@@ -324,6 +353,8 @@ export function FileExplorer({
             />
           ) : (
             <ListView
+              sort={sort}
+              onSort={cycleSort}
               items={items}
               billing={billing}
               cohortId={cohortId}
@@ -523,8 +554,44 @@ function GridTile({
 
 // ── List view ───────────────────────────────────────────────────────────────
 
-function ListView({ items, billing, cohortId, selectedIds, onSelectSingle, onToggle, onSelectRange, onOpenFolder, onOpen, onDropOnFolder }: ItemViewProps) {
+function ListView({ items, billing, cohortId, selectedIds, onSelectSingle, onToggle, onSelectRange, onOpenFolder, onOpen, onDropOnFolder, sort, onSort }: ItemViewProps & {
+  sort: ExplorerSort | null;
+  onSort: (key: ExplorerSortKey) => void;
+}) {
   const { t } = useI18n();
+  // The rows are a listbox, where aria-sort is not a valid attribute, so
+  // each header is a real button whose label names the column and, when
+  // active, the current direction (and that one more press restores the
+  // authored order). Same indicator icons as AdminTable.
+  const header = (key: ExplorerSortKey, label: string, className?: string) => {
+    const active = sort?.key === key;
+    const state = !active
+      ? ""
+      : sort.direction === "asc"
+        ? `, ${t("admin.studio.sortedAscending")}`
+        : `, ${t("admin.studio.sortedDescending")}`;
+    return (
+      <button
+        type="button"
+        onClick={() => onSort(key)}
+        aria-label={`${t("admin.table.sortBy", { label })}${state}`}
+        className={cn(
+          "flex min-h-11 items-center gap-1 text-start uppercase tracking-wider outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 sm:min-h-9",
+          active ? "text-foreground" : "text-muted-foreground",
+          className,
+        )}
+      >
+        <span className="truncate">{label}</span>
+        {active ? (
+          sort.direction === "asc"
+            ? <ArrowUp className="size-3.5 shrink-0" aria-hidden />
+            : <ArrowDown className="size-3.5 shrink-0" aria-hidden />
+        ) : (
+          <ArrowUpDown className="size-3.5 shrink-0 opacity-50" aria-hidden />
+        )}
+      </button>
+    );
+  };
   return (
     // On a phone the list keeps name + status and drops size/type/updated
     // (the detail sheet carries them); forcing a 440px-wide grid made every
@@ -532,13 +599,13 @@ function ListView({ items, billing, cohortId, selectedIds, onSelectSingle, onTog
     // with horizontal scroll as the narrow-window fallback.
     <div className="flex-1 overflow-auto osler-scroll-y osler-scroll-x">
       <div className="sm:min-w-[440px]">
-      {/* Header row */}
-      <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_88px] items-center gap-2 border-b border-border bg-background/95 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur sm:grid-cols-[minmax(0,1fr)_100px_70px_100px_100px]">
-        <span>{t("admin.studio.columnName")}</span>
-        <span>{t("admin.studio.columnStatus")}</span>
-        <span className="hidden text-end sm:block">{t("admin.studio.columnSize")}</span>
-        <span className="hidden sm:block">{t("admin.studio.columnType")}</span>
-        <span className="hidden sm:block">{t("admin.studio.columnUpdated")}</span>
+      {/* Header row: sortable columns (#1201) */}
+      <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_88px] items-center gap-2 border-b border-border bg-background/95 px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur sm:grid-cols-[minmax(0,1fr)_100px_70px_100px_100px]">
+        {header("name", t("admin.studio.columnName"))}
+        {header("status", t("admin.studio.columnStatus"))}
+        {header("size", t("admin.studio.columnSize"), "hidden justify-end text-end sm:flex")}
+        {header("type", t("admin.studio.columnType"), "hidden sm:flex")}
+        {header("updated", t("admin.studio.columnUpdated"), "hidden sm:flex")}
       </div>
 
       {/* Rows */}

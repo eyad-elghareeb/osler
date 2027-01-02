@@ -1868,6 +1868,8 @@ export const arAdmin = {
     "admin.studio.columnType": "النوع",
     "admin.studio.columnSize": "الحجم",
     "admin.studio.columnUpdated": "آخر تحديث",
+    "admin.studio.sortedAscending": "مرتّب تصاعديًا، اضغط مجددًا للتنازلي",
+    "admin.studio.sortedDescending": "مرتّب تنازليًا، اضغط مجددًا للترتيب الأصلي",
     "admin.studio.folder": "مجلد",
     "admin.studio.folders": "المجلدات",
     "admin.studio.files": "الملفات",

@@ -1868,6 +1868,8 @@ export const enAdmin = {
     "admin.studio.columnType": "Type",
     "admin.studio.columnSize": "Size",
     "admin.studio.columnUpdated": "Updated",
+    "admin.studio.sortedAscending": "sorted ascending, press again for descending",
+    "admin.studio.sortedDescending": "sorted descending, press again for the authored order",
     "admin.studio.folder": "Folder",
     "admin.studio.folders": "Folders",
     "admin.studio.files": "Files",

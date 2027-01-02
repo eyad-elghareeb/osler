@@ -142,10 +142,23 @@ check(review.includes("aria-pressed={sortNewest}"),
 check(users.includes("setFilters((prev) => ({ sort: prev.sort }))"),
   "users: clearing filters must not silently reset the chosen sort");
 
+// Content Studio list columns (#1201): header buttons (the rows are a
+// listbox, so no aria-sort), order applied once in FileExplorer so grid
+// inherits it and selection indices match, persisted like the view mode.
+const explorer = read("src/components/osler/admin/content-studio/file-explorer.tsx");
+check(explorer.includes("sortExplorerItems(rawItems, sort, lang)"),
+  "content studio: sort applies once in FileExplorer, grid inherits, indices match");
+check(explorer.includes('readLocal("osler-studio-sort")') && explorer.includes("nextExplorerSort"),
+  "content studio: sort persists like view mode and cycles back to authored order");
+check(!explorer.includes("aria-sort="),
+  "content studio: listbox rows must not carry aria-sort; header buttons name the state");
+check(explorer.includes('t("admin.studio.sortedAscending")') && explorer.includes("min-h-11"),
+  "content studio: sort headers name direction in the label and keep a 44px target");
+
 
 if (failures.length > 0) {
   console.error("admin anti-slop guard FAILED:");
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, one toolbar row, single DialogContent, top-bar assistant, sortable tables — ok");
+console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, one toolbar row, single DialogContent, top-bar assistant, sortable tables, sortable studio columns — ok");
