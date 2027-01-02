@@ -31,7 +31,7 @@ import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
 import { OPS_TOOLS } from "./ops-tools";
 import { bindingAllowsTool, bindingWorkspaceRefusal, UNBOUND, type TokenBinding } from "./token-binding";
-import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
+import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, stagedUploadApprovalFacts, type UploadStore } from "./uploads";
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
@@ -2472,18 +2472,14 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError("uploadId must be a non-empty string");
       }
       const uploadId = args.uploadId;
-      // Name the file, not just its id: an id-only summary asked the
-      // human to approve deleting bytes they could not identify.
-      const staged = ctx.humanApprovalPregranted ? null
-        : await readUpload(ctxUploadStore(ctx), ctx.userId, uploadId).catch(() => null);
+      // Shared with the HTTP twin: same summary, same body binding,
+      // so an approval parked through either door spends through
+      // the other (stagedUploadApprovalFacts).
+      const facts = ctx.humanApprovalPregranted
+        ? { summary: "", binding: "" }
+        : await stagedUploadApprovalFacts(ctxUploadStore(ctx), ctx.userId, uploadId);
       await requireConfirmation(ctx, "delete_upload", uploadId, args,
-        staged
-          ? `Delete staged upload "${staged.filename}" (${staged.bytes.length} bytes, ${staged.contentType}, id ${uploadId}).`
-          : `Delete staged upload ${uploadId} (no staged file found under that id — the delete will refuse).`,
-        undefined,
-        { binding: approvalFingerprint("staged-upload", staged
-          ? { filename: staged.filename, size: staged.bytes.length, body: await sha1Hex(bytesToDataUri(staged.bytes, staged.contentType)) }
-          : null) });
+        facts.summary, undefined, { binding: facts.binding });
       const removed = await deleteUpload(ctxUploadStore(ctx), ctx.userId, uploadId);
       if (!removed) throw new ToolError(`No staged upload '${uploadId}' for this token`);
       await ctx.audit("mcp_delete_upload", null, { uploadId, via: "mcp" });
