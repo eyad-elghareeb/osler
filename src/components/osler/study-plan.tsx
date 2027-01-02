@@ -186,8 +186,9 @@ export function StudyPlan() {
                 unconditionally, so a student with nothing due saw a
                 faded disabled primary button as the loudest element and
                 the actionable library session as a quiet outline. */}
-            <div className="mt-4 flex flex-wrap gap-2">
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <Button
+                className="w-full sm:w-auto"
                 variant={plan.due > 0 ? "default" : "outline"}
                 onClick={() => start("flashcards")}
                 disabled={plan.due === 0}
@@ -195,6 +196,7 @@ export function StudyPlan() {
                 {t("plan.startDue", { n: plan.due })}
               </Button>
               <Button
+                className="w-full sm:w-auto"
                 variant={plan.due === 0 && plan.weak > 0 ? "default" : "outline"}
                 onClick={() => start("qbank", "tracker")}
                 disabled={plan.weak === 0}
@@ -202,6 +204,7 @@ export function StudyPlan() {
                 {t("plan.startWeak", { n: plan.weak })}
               </Button>
               <Button
+                className="w-full sm:w-auto"
                 variant={plan.due === 0 && plan.weak === 0 && plan.fresh > 0 ? "default" : "outline"}
                 onClick={() => start("library")}
                 disabled={plan.fresh === 0}

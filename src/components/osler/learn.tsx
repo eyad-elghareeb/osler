@@ -348,20 +348,20 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
                   haptic("selection");
                   navigate("plugin-page", { plugin: page.pluginId, pluginPage: page.pageId });
                 }}
-                className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="group relative flex h-full flex-col text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
-                <div className="flex items-start gap-4">
+                <div className="flex flex-1 items-start gap-4">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <PageIcon className="size-6" />
                   </div>
-                  <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 flex-1 flex-col self-stretch">
                     <h2 className="mb-1 text-base font-semibold md:text-lg">
                       {localizedText(page.label, lang)}
                     </h2>
                     <p className="mb-3 line-clamp-2 text-xs text-muted-foreground">
                       {localizedText(page.description, lang) || localizedText(page.pluginName, lang)}
                     </p>
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright">
+                    <span className="mt-auto inline-flex items-center gap-1 self-start text-xs font-medium text-primary-bright">
                       {t("learn.open")}
                       <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
                     </span>
@@ -402,9 +402,9 @@ function ModuleCard({
       variants={fadeUp}
       whileHover={{ y: -2 }}
       whileTap={{ scale: 0.99 }}
-      className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="group relative flex h-full flex-col text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <div className="flex items-start gap-4">
+      <div className="flex flex-1 items-start gap-4">
         {/* Icon chip — themed via ENGINE_META so custom palettes and the
             selected theme's tokens flow through (no hardcoded oklch). */}
         <div
@@ -418,7 +418,7 @@ function ModuleCard({
         </div>
 
         {/* Title + description + meta */}
-        <div className="flex-1 min-w-0">
+        <div className="flex min-w-0 flex-1 flex-col self-stretch">
           <div className="flex items-center gap-2 mb-1">
             <h2 className="text-base md:text-lg font-semibold">
               {t(def.titleKey)}
@@ -433,7 +433,7 @@ function ModuleCard({
             {t(def.descKey)}
           </p>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="mt-auto flex items-center justify-between gap-2">
             <span className="text-2xs text-muted-foreground tabular-nums">
               {count === null ? "—" : count === 1 ? t(`learn.count.${def.id}One`) : t(`learn.count.${def.id}`, { n: count })}
             </span>
@@ -461,16 +461,16 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
       variants={fadeUp}
       whileHover={{ y: -2 }}
       whileTap={{ scale: 0.99 }}
-      className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="group relative flex h-full flex-col text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <div className="flex items-start gap-4">
+      <div className="flex flex-1 items-start gap-4">
         <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
           <SquareKanban className="size-6" />
         </div>
-        <div className="flex-1 min-w-0">
+        <div className="flex min-w-0 flex-1 flex-col self-stretch">
           <h2 className="text-base md:text-lg font-semibold mb-1">{t("learn.tracker.title")}</h2>
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.tracker.desc")}</p>
-          <div className="flex items-center justify-end">
+          <div className="mt-auto flex items-center justify-end">
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5">
               {t("learn.open")}
               <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
@@ -493,16 +493,16 @@ function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null
       variants={fadeUp}
       whileHover={{ y: -2 }}
       whileTap={{ scale: 0.99 }}
-      className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="group relative flex h-full flex-col text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <div className="flex items-start gap-4">
+      <div className="flex flex-1 items-start gap-4">
         <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
           <NotebookPen className="size-6" />
         </div>
-        <div className="flex-1 min-w-0">
+        <div className="flex min-w-0 flex-1 flex-col self-stretch">
           <h2 className="text-base md:text-lg font-semibold mb-1">{t("learn.notes.title")}</h2>
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.notes.desc")}</p>
-          <div className="flex items-center justify-between gap-2">
+          <div className="mt-auto flex items-center justify-between gap-2">
             <span className="text-2xs text-muted-foreground tabular-nums">
               {count === null ? "—" : count === 1 ? t("learn.count.notesOne") : t("learn.count.notes", { n: count })}
             </span>

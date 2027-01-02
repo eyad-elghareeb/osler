@@ -306,10 +306,14 @@ export function Settings({
           rtl={rtl}
           home={
             <div className="max-w-2xl mx-auto px-4 pt-3 pb-[calc(min(env(safe-area-inset-bottom,0px),2.5rem)+4.75rem)]">
-              <h1 className="sr-only">{t("settings.title")}</h1>
-              <div className="text-2xs uppercase tracking-wider text-muted-foreground px-1 mb-2">
+              {/* Visible title, like every other student surface on the
+                  phone: the mobile top bar carries only logo + search, so
+                  an sr-only h1 left Settings as the one screen with no
+                  name on it and a 10px uppercase line as its loudest text. */}
+              <h1 className="px-1 text-xl font-bold tracking-tight">{t("settings.title")}</h1>
+              <p className="px-1 pb-3 pt-0.5 text-sm text-muted-foreground">
                 {t("settings.mobileHomeSubtitle")}
-              </div>
+              </p>
               <div className="rounded-xl border border-border overflow-hidden bg-card">
                 {SECTIONS.map((s, idx) => {
                   const I = s.icon;
