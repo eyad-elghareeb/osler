@@ -20,6 +20,8 @@
 // already inside.
 // ---------------------------------------------------------------------------
 
+import { validDisplayName } from "./request-helpers";
+
 /** The instance's access settings, resolved from `worker.access` in the config. */
 export interface AccessSettings {
   mode: "open" | "invite";
@@ -419,7 +421,7 @@ export function parseAccessRequest(body: unknown): { ok: true; value: AccessRequ
   // one message the admin decides on. The login form caps both fields.
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   const email = typeof raw.email === "string" ? raw.email.trim().toLowerCase() : "";
-  if (!name || name.length > 80) return { ok: false, error: "A name is required (max 80 characters)" };
+  if (!validDisplayName(name)) return { ok: false, error: "A name is required (max 80 characters)" };
   if (raw.note !== undefined && raw.note !== null && typeof raw.note !== "string") {
     return { ok: false, error: "The note must be text" };
   }

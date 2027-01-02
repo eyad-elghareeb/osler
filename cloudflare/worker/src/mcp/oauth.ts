@@ -43,6 +43,7 @@ import { BodyRefusalError, readJsonBody, requestBodyText } from "../http";
 import { caseVariantQueryParam, conflictingQueryParam } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, type McpEnv } from "./auth";
 import { effectiveRole, parseScopes } from "../roles";
+import { cleanDisplayName, validDisplayName } from "../request-helpers";
 import { loadActorScope } from "../staff-scope";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -297,7 +298,7 @@ export async function handleRegister(request: Request, env: McpOAuthEnv, origin:
 
   // The name is what the authorizing admin reads to decide: a coerced
   // "[object Object]" or a clipped look-alike must refuse, not store.
-  if (body?.client_name !== undefined && body?.client_name !== null && (typeof body.client_name !== "string" || body.client_name.trim().length > 80)) {
+  if (body?.client_name !== undefined && body?.client_name !== null && !validDisplayName(body.client_name)) {
     return oauthError(400, "invalid_client_metadata", "client_name must be a string of at most 80 characters", origin);
   }
   const clientId = `osler_mc_${randomId(16)}`;
@@ -380,7 +381,9 @@ async function validateAuthorize(env: McpOAuthEnv, params: AuthorizeParams, expe
   if (params.scope && !params.scope.split(/[\s+]/).every((s) => SUPPORTED_SCOPES.includes(s))) {
     return { error: "invalid_scope", description: `Only ${SUPPORTED_SCOPES.join(", ")} is supported` };
   }
-  return { client_name: client.client_name };
+  // Cleaned on read too: a row stored before registration refused
+  // spoofing marks must not reach the consent screen verbatim.
+  return { client_name: cleanDisplayName(client.client_name, "MCP client") };
 }
 
 /** The api_tokens name an OAuth grant writes for a client. Both the mint and
@@ -388,7 +391,10 @@ async function validateAuthorize(env: McpOAuthEnv, params: AuthorizeParams, expe
  *  so the two can never drift: the only durable record that a client was
  *  authorized on this instance is the token row it got. */
 function oauthTokenName(clientName: unknown): string {
-  return `MCP · ${String(clientName ?? "client").slice(0, 64)}`;
+  // Cleaned, not just sliced: a client row stored before the
+  // registration check existed must not carry its spoofing marks into
+  // the token list's revoke dialog.
+  return `MCP · ${cleanDisplayName(clientName, "client").slice(0, 64)}`;
 }
 
 /** Host of a redirect URI, for showing on the consent page. */
