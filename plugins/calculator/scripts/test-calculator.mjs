@@ -174,6 +174,12 @@ eq(C.CALCULATOR_STATUS.filter(([, , , , , kind]) => kind === "box").map(([label]
 if (surface.includes("CALCULATOR_STATUS.length") && surface.includes("slot")) {
   failures.push("annunciator strip regressed to equal slots");
 }
+// LCD dots must paint in ink explicitly: a face with no annunciator
+// lit (MODE 0 QR check) never enters the strip loop, so an inherited
+// fillStyle is still the paper colour and the screen renders empty.
+if (!surface.includes("ctx.fillStyle = colors.ink;\n      ctx.fill(dots);")) {
+  failures.push("LCD dots do not set ink before painting; no-annunciator faces render empty");
+}
 const calcLogic = readFileSync("plugins/calculator/src/calculator.ts", "utf8");
 if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v8.svg"')) {
   failures.push("calculator body is not the versioned SVG; devices keep the cached raster artwork");
