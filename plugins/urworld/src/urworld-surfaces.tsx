@@ -7,7 +7,7 @@
  */
 
 import * as React from "react";
-import { RotateCcw, User, BookOpen, Zap } from "lucide-react";
+import { RotateCcw, BookOpen, Zap } from "lucide-react";
 import { UrwWindow, type UrwWindowState } from "./urworld-window";
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { ExhibitType } from "@/lib/osler/types";

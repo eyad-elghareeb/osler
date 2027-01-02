@@ -9,7 +9,7 @@
  * own data, so the admin-role gate deliberately does not apply to it.
  */
 
-import { effectiveRole, isStaffRole, parseScopes } from "../roles";
+import { effectiveRole, parseScopes } from "../roles";
 import { loadActorScope } from "../staff-scope";
 import { bindingFromRow, intersectPairsWithBinding, UNBOUND, type TokenBinding } from "./token-binding";
 

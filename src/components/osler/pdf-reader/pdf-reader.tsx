@@ -49,7 +49,7 @@ import { formatPercent } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 
-import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
+import type { InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
 import { clampScale, fitScale, stepZoom } from "./pdf-scale";
 

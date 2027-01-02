@@ -25,7 +25,6 @@ import {
   Target,
   TrendingUp,
   CalendarCheck,
-  Info,
   Sliders,
   NotebookPen,
   LifeBuoy,
@@ -35,10 +34,8 @@ import { useRouter } from "next/navigation";
 import { pushSavePreferences } from "@/lib/osler/cloud";
 import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
 import type {
-  AnyContent,
   FlashcardContent,
   ContentTreeNode,
-  Flashcard,
   FlashcardImage,
 } from "@/lib/osler/types";
 import { resolveContentAsset } from "@/lib/osler/richtext";
@@ -57,14 +54,6 @@ import { formatPercent } from "@/lib/number-format";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { haptic } from "@/lib/osler/native";
 import { setImmersiveMode } from "../immersive-mode";
 import { useI18n } from "../i18n-provider";

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Dead imports swept, with a ratchet
+
+The seam refactors split big files by copying the whole import block
+into every piece, and nothing complained about the names each piece
+never used: 932 dead named imports across 60 files (276 in the worker
+entry alone). They are removed, and `npm run audit:dead-imports` joins
+prebuild beside the dead-exports audit so the count stays at zero.
+The sweep also exposed the admin cohort echo store as read by nobody
+since the echo-mismatch hard-fail replaced its label, so the store and
+its label decision are deleted and the docs now say the echo is judged,
+not rendered. The orphaned admin-api singletons guard, stale since
+`withCohortSelection` gained its method parameter, is fixed and wired
+into prebuild so it cannot rot unwatched again. No behaviour changes;
+selection, layout and strings are untouched in both languages.
+
 ### Paid no-select now covers choices and the alternate player
 
 The previous round scoped prose text under a paid pack's no-select
@@ -57,6 +72,7 @@ Article text now stays selectable under the swipe-back layer (the
 gesture itself is unchanged), except where a paid pack's no-select
 policy applies. Desktop selection was restored in the previous round;
 this closes the phone half of the same fault.
+
 ### Results no longer invent a peer percentile
 
 The results hero claimed "You scored higher than {n}% of users" where n was

@@ -29,31 +29,12 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { formatPercent } from "@/lib/number-format";
 
 
 
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -70,25 +51,16 @@ import type { StringKey } from "@/lib/osler/i18n";
 import {
   SectionHeading,
 } from "@/components/osler/ui-primitives";
-import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 
 
 
-import { specFromExamTop3, type CardSpec } from "@/lib/osler/cards";
 
 import {
   adminApi,
   errText,
   type AdminExam,
-  type AdminExamConfig,
-  type AdminExamScores,
   type AdminExamAttemptRow,
-  type AdminExamGradingEntry,
-  type AdminGradingWrittenItem,
-  type AdminExamFolder,
-  type ContentObject,
 } from "@/components/osler/admin/admin-api";
-import { folderChildren, examsInSubtree, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
 
 import { LETTERS } from "./utils";
 

@@ -13,13 +13,12 @@
  * is a bypass), and the guest write budget is consulted before the global daily
  * cap so a guest flood cannot exhaust a student's allowance.
  */
-import type { Env, Logger, Session, UserRow } from "./env";
+import type { Env, Logger, Session } from "./env";
 import { now, parseIntParam } from "./core";
 import { json, cors, SECURITY_HEADERS, stampServerTiming } from "./http";
 import { cohortOf } from "./tenant";
-import { requireUser } from "./shared/session";
 import { contentAccessGranted, guestWriteCounter, unauthWriteDailyCapFor } from "./shared/access";
-import { bumpCachedDailyCounter, bumpDailyCounter, bumpDailyCounters, dailyWriteCountOk, dailyWriteCountsOk, readDailyCounter, utcDateString } from "./shared/daily";
+import { bumpCachedDailyCounter, bumpDailyCounter, bumpDailyCounters, dailyWriteCountOk, dailyWriteCountsOk, utcDateString } from "./shared/daily";
 import { ADMIN_ANALYTICS_EDGE_TTL_S, ANALYTICS_SERIES_EDGE_TTL_S, CONTENT_ANALYTICS_EDGE_TTL_S, matchCachedAdminJson, putCachedAdminJson, serveCachedAdminJson } from "./shared/edge-json";
 import { percentile } from "./shared/stats";
 import { r2Get } from "./shared/r2";

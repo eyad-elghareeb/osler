@@ -9,7 +9,7 @@ import { CohortControl } from "@/components/osler/admin/cohort-control";
 import { CohortWorkspaceProvider, useCohortWorkspaceState } from "@/components/osler/admin/cohort-workspace";
 import { withCohortParam } from "@/components/osler/admin/admin-api/cohort";
 import { m as Motion } from "framer-motion";
-import { Activity, AlertTriangle, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Menu, Moon, ScrollText, RotateCcw, Search, Settings as SettingsIcon, Share2, Sun, Users, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, GraduationCap, Home, LogOut, Menu, Moon, RotateCcw, Search, Settings as SettingsIcon, Sun, Users, X } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import { ADMIN_NAV, buildAdminNav, splitWorkspaceNav } from "./admin-nav";
 import {

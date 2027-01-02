@@ -23,7 +23,6 @@ import * as React from "react";
 import {
   constrainToLine,
   densifyStrokeSamples,
-  distanceToStroke,
   pointInPolygon,
   speedWidthFactor,
   sweptNibQuads,

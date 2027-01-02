@@ -2,25 +2,32 @@
 /**
  * The admin API's singletons are singletons - `npm run test:admin-api-singletons`.
  *
- * Three things in this client must exist exactly once, and none of them fails
- * when a second copy appears:
+ * These things in this client must exist exactly once, and none of them
+ * fails when a second copy appears:
  *
  *   AdminApiError      every `instanceof` check silently stops matching, and
  *                      each error message degrades to the generic text;
  *   inflightGets       concurrent identical reads stop sharing a fetch - more
  *                      traffic, same answers, nothing reported;
- *   the cohort echo    the panel's control reads a store nobody writes, which
- *                      looks exactly like an old Worker that does not report one.
+ *   the upload parts   a second part size, attempt count, concurrency or
+ *                      bounded-loop helper runs a different upload shape
+ *                      against the same endpoint, and nothing says so.
  *
  * So this checks both halves: each is declared once across the set, and the
  * consumers import it rather than holding a copy. The second half is what
- * catches a future "small local copy for this module", which is how all three
- * of these go wrong.
+ * catches a future "small local copy for this module", which is how all of
+ * these go wrong.
  *
  * It also pins the dedupe key. The cohort selection is applied on the way out,
  * so a key built from the path alone would let a request for one cohort join an
  * in-flight request for another and receive the wrong rows with no error.
+ *
+ * Review r8 wired this into prebuild: unwatched, its withCohortSelection
+ * signature check went stale when that function gained a method parameter,
+ * and its header still named the cohort echo store deleted in the same round.
  */
+const CLAIM =
+  "source: declarations of the admin API singletons across src/components/osler/admin, their consumers' imports, and the dedupe-key and selection signatures in transport/cohort as written";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -55,8 +62,6 @@ function declarations(name) {
 const SINGLETONS = [
   { name: "AdminApiError", home: TRANSPORT },
   { name: "inflightGets", home: TRANSPORT },
-  { name: "lastCohortEcho", home: COHORT },
-  { name: "cohortEchoListeners", home: COHORT },
   { name: "getApiBase", home: TRANSPORT },
   // Moved with the upload and loop plumbing: one part size, one attempt count,
   // one concurrency, one bounded-loop helper. A second copy would run a
@@ -88,8 +93,6 @@ for (const [file, text] of source) {
   if (/new AdminApiError\(/.test(text) && !/from "@\/components\/osler\/admin\/admin-api\/transport"/.test(text) && !/from "\.\/transport"/.test(text)) {
     failures.push(`${file} constructs AdminApiError without importing it from the transport`);
   }
-  // The echo store is written by the transport and read by the control only.
-  if (/lastCohortEcho\s*=/.test(text)) failures.push(`${file} writes the cohort echo store; only ${COHORT} may`);
 }
 
 /* ── The dedupe key carries the cohort selection ──────────────────────────── */
@@ -100,7 +103,7 @@ if (!/const key = `\$\{path\}\|\$\{selection \?\? ""\}`/.test(transport)) {
 if (!/reqInner<T>\(path, method, body, contentType, selection\)/.test(transport)) {
   failures.push("the selection must be passed into the request, not re-read from the window inside it");
 }
-if (!/export function withCohortSelection\(path: string, selected: string \| null\)/.test(source.get(COHORT) ?? "")) {
+if (!/export function withCohortSelection\(path: string, selected: string \| null, method: string = "GET"\)/.test(source.get(COHORT) ?? "")) {
   failures.push("withCohortSelection must take the selection rather than reading the URL itself, so the key and the request agree");
 }
 
@@ -110,3 +113,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`test:admin-api-singletons — ${SINGLETONS.length} singletons declared once and imported, dedupe key carries the cohort`);
+console.log(CLAIM);

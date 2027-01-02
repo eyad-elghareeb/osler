@@ -33,7 +33,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
-import { CATEGORIES, folderPathOf, type CategoryDef, isDraftsFolder } from "./types";
+import { CATEGORIES, folderPathOf, isDraftsFolder } from "./types";
 import { folderRowCls } from "./ui";
 
 export interface MoveContentDialogProps {

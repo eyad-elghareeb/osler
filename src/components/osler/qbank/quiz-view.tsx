@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion, AnimatePresence, useMotionValue, useTransform, useSpring, useReducedMotion, animate } from "framer-motion";
-import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen, Loader2, Download } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen, Loader2, Download } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
 import { toast } from "@/hooks/use-toast";
@@ -32,25 +32,19 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
-import { MarkdownContent } from "./markdown-content";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs, multiSelectAnswer, questionIsMcq } from "./shared";
+import { matchSingleChordBinding, imageListOf, SessionData, SessionQuestion, SessionToolRow, formatTime, multiSelectAnswer, questionIsMcq } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
 import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
-import { ExhibitPanel } from "./exhibit-panel";
-import { dirForContent } from "@/lib/osler/i18n";
 import {
   TWO_COL_MIN_OPTIONS,
   TWO_COL_MIN_VIEWPORT,
   contentIsRtl,
 } from "@/components/osler/qbank/quiz-view/geometry";
-import { hasArabic } from "@/lib/osler/text-script";
-import { PeerChoicePercent } from "./peer-choice-percent";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
-import { WrittenEngineView, WrittenEvaluationPanel } from "./written-engine";
+import { WrittenEvaluationPanel } from "./written-engine";
 import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
-import { OsceEngineView } from "./osce-engine-view";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { ArticlePickerDialog, RelatedArticlesStrip } from "./article-picker";

@@ -31,7 +31,6 @@ import {
   parsePackAnswerKey,
   sessionItemCounters,
   sessionItemDeltas,
-  type ItemStatsRow,
   type PackAnswerKey,
   type SessionRecord,
 } from "./question-quality";

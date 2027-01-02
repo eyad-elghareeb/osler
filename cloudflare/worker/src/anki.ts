@@ -22,7 +22,7 @@
 import { auditLog } from "./audit";
 import { buildApkg, OSLER_ANKI_MODELS, type ApkgMedia, type ApkgNote } from "./apkg/collection";
 import { id, now, safeDecodePathSegment, sha256 } from "./core";
-import { packIdFromContentPath, readEntitlementsForUser, resolveAccess } from "./entitlements";
+import { readEntitlementsForUser, resolveAccess } from "./entitlements";
 import type { Env, Logger, Session } from "./env";
 import { bodyFallback, json, readJson } from "./http";
 import { contentServeDecision } from "./content-serve";

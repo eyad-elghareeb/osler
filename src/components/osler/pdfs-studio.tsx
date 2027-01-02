@@ -28,7 +28,6 @@ import { loadCategoryTreeByFolder, getManifestFallbackByFolder } from "@/lib/osl
 import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath, pdfShelfTree } from "@/lib/osler/pdfs";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
-import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { AnnotationsFromReading } from "./annotations-dock";
 import { useI18n } from "./i18n-provider";
@@ -38,7 +37,6 @@ import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { NavigationStack } from "./navigation-stack";
 import { PdfViewer } from "./pdf-viewer";
 import { ContentCacheButton } from "./content-cache-button";
-import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { contentFileUrl } from "@/lib/osler/content-url";
 import { ContentUnavailableState, EmptyState, HubSkeleton, PageHeader, StaleTreeBanner } from "./ui-primitives";
 

@@ -22,7 +22,7 @@
  * plumbing, not a document API.
  */
 
-import type { AnyContent, ContentChapter, ContentTreeNode } from "@/lib/osler/types";
+import type { AnyContent, ContentChapter } from "@/lib/osler/types";
 import type { PoolQuestion } from "@/lib/osler/qbank-pool";
 import { UNASSIGNED_CHAPTER_ID } from "./types";
 import type { AdvancedPdfChapter, AdvancedPdfPart, FullQuestion, PdfImage } from "./types";

@@ -34,7 +34,7 @@ import { clearSearchIndex } from "@/lib/osler/search";
 import { collectStagedKeys, folderPathOf, keyspaceOf, stripKeyspace, isDraftsFolder } from "./types";
 import { downloadBlob } from "@/lib/osler/download";
 import { buildBundle, bundleFileName, BUNDLE_MAX_ASSETS, type BundlePack, type BundleSource } from "./bundle";
-import type { BundleImportItemResult, BundleImportResult } from "@/components/osler/admin/admin-api";
+import type { BundleImportResult } from "@/components/osler/admin/admin-api";
 import { LIVE_DIVERGED_MARKER } from "./publish-diverged-dialog";
 
 // ── Types ───────────────────────────────────────────────────────────────────

@@ -21,106 +21,14 @@
  */
 
 import {
-  ArrowLeft,
-  ArrowRight,
-  BarChart3,
-  CalendarClock,
-  CheckCircle2,
-  ChevronRight,
-  ClipboardCheck,
-  Clock,
-  Download,
-  FileSpreadsheet,
-  FileJson,
-  Eye,
-  FileBadge,
   Folder,
-  FolderPlus,
-  Hourglass,
-  Lock,
-  LockOpen,
-  Mail,
-  Megaphone,
-  MoreVertical,
-  Pencil,
-  PlayCircle,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Settings2,
-  Sparkles,
-  Trash2,
-  Trophy,
-  Medal,
-  Share2,
-  Upload,
-  Users,
-  X,
 } from "lucide-react";
 
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-
-
-
-
-
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-
-
-
-
-import type { StringKey } from "@/lib/osler/i18n";
-import {
-  EmptyState,
-  LoadingState,
-  MetricBar,
-  SectionHeading,
-  StatTile,
-} from "@/components/osler/ui-primitives";
-import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
-
-
-
-import { specFromExamTop3, type CardSpec } from "@/lib/osler/cards";
-
-import {
   errText,
-  type AdminExam,
-  type AdminExamConfig,
-  type AdminExamScores,
-  type AdminExamAttemptRow,
-  type AdminExamGradingEntry,
-  type AdminGradingWrittenItem,
   type AdminExamFolder,
-  type ContentObject,
 } from "@/components/osler/admin/admin-api";
 import { folderChildren, folderSubtreeIds } from "@/lib/osler/exam-folders";
-
 
 export const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 

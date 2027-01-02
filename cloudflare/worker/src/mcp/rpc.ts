@@ -5,7 +5,7 @@
  */
 
 import { PROTOCOL_VERSION, PROMPTS, SERVER_INSTRUCTIONS, STUDENT_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from "./instructions";
-import { bindingRefusal, findTool, toolForScope, unknownToolArgument, workspaceWriteRefusal, TOOLS, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
+import { bindingRefusal, findTool, toolForScope, unknownToolArgument, workspaceWriteRefusal, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
 
 const JSON_RPC_VERSION = "2.0";
 

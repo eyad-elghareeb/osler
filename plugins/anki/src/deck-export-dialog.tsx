@@ -2,40 +2,11 @@
 
 import * as React from "react";
 import {
-  Layers,
-  RotateCcw,
-  Trash2,
-  Undo2,
-  Check,
-  X,
-  Clock,
-  Sparkles,
-  Brain,
-  Zap,
-  BookOpen,
-  ArrowLeft,
-  ChevronRight,
-  ChevronLeft,
-  Lightbulb,
-  Folder,
   Download,
-  X as XIcon,
-  GraduationCap,
-  Target,
-  TrendingUp,
-  CalendarCheck,
   Info,
-  Sliders,
-  NotebookPen,
-  LifeBuoy,
-  Play,
 } from "lucide-react";
 import type {
-  AnyContent,
-  FlashcardContent,
   ContentTreeNode,
-  Flashcard,
-  FlashcardImage,
 } from "@/lib/osler/types";
 
 import { Button } from "@/components/ui/button";
@@ -48,32 +19,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useI18n } from "@/components/osler/i18n-provider";
-import {
-  cardNoteBody,
-  cardNoteTitle,
-  hasOnlyImages,
-} from "@/lib/osler/flashcard-note-text";
-import {
-  expandCards,
-  isClozeCard,
-  sourceCardId,
-  type StudyCard,
-} from "@/lib/osler/flashcard-card";
-import {
-  asImageList,
-  renderCardMarkdown,
-  renderCloze,
-} from "@/lib/osler/flashcard-render";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 
 
 

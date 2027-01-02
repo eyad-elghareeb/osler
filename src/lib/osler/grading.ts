@@ -8,7 +8,7 @@ import { rubricEarnedPoints, rubricTotalPoints, type RubricItem } from "./types"
 import { rubricText } from "./qbank-pool";
 import { geminiRequest, hasGeminiAccess } from "./gemini-transport";
 import { gradeWithDecisions } from "./decision-grade";
-import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { getConfig } from "./config";
 
 // Resolve at CALL time: config may load after this module is evaluated.
@@ -52,7 +52,7 @@ export function writtenGrade(score: number | null): string | null {
   return band ? band.grade : "F";
 }
 
-import { GEMINI_MODELS as GRADING_MODELS, DEFAULT_GEMINI_MODEL } from "./gemini-models";
+import { DEFAULT_GEMINI_MODEL } from "./gemini-models";
 
 const SYSTEM_PROMPT = [
   "You are an expert medical education grading assistant. Your role is to evaluate student written exam answers fairly, consistently, and constructively.",

@@ -5,36 +5,22 @@ import "plyr/dist/plyr.css";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import {
-  PlayCircle,
   Play,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   ArrowLeft,
   Clock,
   Tag,
-  Folder,
   Video as VideoIcon,
   ListVideo,
   BookOpen,
-  ExternalLink,
-  ArrowDownUp,
-  Check,
   CheckCircle2,
-  Minus,
-  Plus,
-  RotateCcw,
 } from "lucide-react";
 import "plyr/dist/plyr.css";
 import {
-  loadVideoTree,
-  loadNodeVideos,
-  listAllVideos,
-  resolveThumbnail,
   resolveVideoUrl,
   videoStreamKind,
   formatDuration,
-  withVideoNode,
   isVideoWatched,
   type VideoListItem,
 } from "@/lib/osler/videos";
@@ -42,20 +28,10 @@ import { settings, videoWatch, videoProgress } from "@/lib/osler/storage";
 import { useVideoWatch } from "@/hooks/use-video-watch";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
 import { useShortcutListener } from "@/hooks/use-shortcuts";
 import { useI18n } from "../i18n-provider";
 import {
   haptic,
-  acquireWakeLock,
-  releaseWakeLock,
 } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import {
@@ -63,9 +39,7 @@ import {
   FINISH_MARGIN_S,
   RESUME_MIN_S,
   SPEED_MAX,
-  SPEED_MIN,
   clampRate,
-  fmtRate,
   fmtTime,
   parseStoredRate,
   resumeFromEntry,

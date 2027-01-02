@@ -14,31 +14,23 @@
  */
 
 import * as React from "react";
-import { m as Motion } from "framer-motion";
 import {
   BookOpen,
-  CheckCircle2,
   ChevronLeft,
-  CircleDashed,
   Clock,
   FileBadge,
-  FileText,
   Hourglass,
-  Layers,
   ListChecks,
   RotateCcw,
   Target,
   Trophy,
-  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { useLightbox } from "@/components/osler/lightbox-provider";
 import { haptic } from "@/lib/osler/native";
-import { LANGUAGES, type UiLang } from "@/lib/osler/i18n/languages";
 import { dateLocale } from "@/lib/osler/i18n";
-import { fetchExamAttemptResult, type ExamAttemptResult, type ExamResultQuestion } from "@/lib/osler/cloud";
+import { fetchExamAttemptResult, type ExamAttemptResult } from "@/lib/osler/cloud";
 import { LoadingState, PageHeader, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { useCountUp } from "@/hooks/use-count-up";

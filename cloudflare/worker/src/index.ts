@@ -54,8 +54,8 @@ import {
   caseVariantQueryParam,
 } from "./core";
 import type { Env, UserRow, SessionRow, Session, Logger } from "./env";
-import { syncDbProgressTotals, SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
-import { RATE_LIMIT_WINDOW_MS, adminRateBucket, allowWithAppeal, loginFailureClear, loginFailureRecord, loginLockoutCheck, loginLockoutKeyForUser, LOGIN_LOCKOUT_MS, rateLimit, rateLimitUser } from "./rate-limit";
+import { syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
+import { RATE_LIMIT_WINDOW_MS, allowWithAppeal, loginFailureClear, loginFailureRecord, loginLockoutCheck, loginLockoutKeyForUser, LOGIN_LOCKOUT_MS, rateLimit, rateLimitUser } from "./rate-limit";
 
 import {
   createLogger,
@@ -68,57 +68,39 @@ import {
   requestOrigin,
   originConfigError,
   clientIp,
-  requestBodyText,
   readJson,
   bodyFallback,
   BodyRefusalError,
   readBodyOrNull,
   readJsonBody,
-  readJsonLarge,
-  safeParseJSON,
-  jsonDepth,
   SECURITY_HEADERS,
   validate,
 } from "./http";
 
-import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, parseRequestedSyncKinds, parseSyncSinceHeaders, type SyncKind } from "./sync-docs";
-import { instanceHealth } from "./instance-health";
-import { reportExamsSchemaDrift } from "./exams-schema";
-import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
+import { SYNC_KINDS, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, parseRequestedSyncKinds, parseSyncSinceHeaders } from "./sync-docs";
+import { readCurriculumDoc } from "./curriculum";
 import { handleCohortShellRequest, handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { contentServeDecision, safeRelayContentType } from "./content-serve";
 import { percentile } from "./shared/stats";
 import { pathUnder } from "./shared/path";
-import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./shared/session";
+import { requireUser } from "./shared/session";
 import { resolveSessionCohort, SessionScopeRefused } from "./session-scope";
 import { mintRefreshToken } from "./refresh-tokens";
 import { setStudentSemester, syncMembership, syncSemester } from "./scope-sync";
 import { planSignupChoice, readGuestCohorts, readSignupCohorts, readUserMemberships } from "./cohort-admin";
-import { UNAUTH_WRITE_SESSION_RESERVE, unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
+import { unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
 import { r2Get } from "./shared/r2";
 import {
-  ANALYTICS_MAX_BATCH,
-  ANALYTICS_MAX_DETAIL_BYTES,
-  ANALYTICS_MAX_PATH_LEN,
-  ANALYTICS_RETENTION_MS,
-  QUESTION_QUALITY_SOURCE_RETENTION_MS,
-  backfillStoredSessionQuality,
-  handleAnalytics,
   handleAnalyticsIngest,
   handleQuestionStatsGet,
   handleQuestionStatsReport,
   questionStatsReadAllowed,
-  recordQuestionQuality,
 } from "./analytics";
-import { fetchCfLiveUsage, r2BucketBytes, type CfLiveUsage, type CfLiveDiag } from "./cloudflare-usage";
-import { CONTENT_ANALYTICS_EDGE_TTL_S, ADMIN_ANALYTICS_EDGE_TTL_S, matchCachedAdminJson, putCachedAdminJson, serveCachedAdminJson } from "./shared/edge-json";
 import {
-  bumpCachedDailyCounter,
   bumpDailyCounter,
   bumpDailyCounters,
   bumpDailyCountersStrict,
-  dailyCounterBumpStmt,
   dailyWriteCountOk,
   dailyWriteCountsOk,
   readDailyCounter,
@@ -135,114 +117,45 @@ import {
   utcDateString,
 } from "./shared/daily";
 import { readAnalyticsOverviewTelemetry, readAuditTrail } from "./admin-reads";
-import {
-  SEGMENTED_KINDS,
-  splitSegmentKind,
-  baseKindOfRow,
-  packKindSegments,
-  projectUserStorageBytes,
-  unchangedSegmentKinds,
-  kindRowPredicate,
-  kindRowsPredicate,
-} from "./sync-orchestrator";
-import {
-  ingestSessionItemStats,
-  backfillQuestionItemStats,
-  loadPackAnswerKey,
-  QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY,
-  QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY,
-  type ItemStatsDeps,
-} from "./question-quality-ingest";
-import { itemMetrics, difficultyBand, discriminationBand, type ItemStatsRow } from "./question-quality";
-import {
-  AE_SAMPLE_AT_RATIO,
-  aeAnswersSince,
-  aeItemTiming,
-  instanceTag,
-  learningAeEnabled,
-  samplePoints,
-  writeLearningPoints,
-  type LearningPoint,
-} from "./question-quality-ae";
-import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
-import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
+import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady } from "./email";
+import { addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
 import { availableGoogleUsername, googleAccountExists, markEmailVerified, readEmailVerifyToken, readHandoffUser, spendOauthState, updateAccountProfile } from "./auth-lookups";
 import { AccountDeletionRefused, deletionGuardSql, handleMcpRequest, insertUnlessDeleting, listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleConsentInfo, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { bindingAllowsInstanceRoute } from "./mcp/token-binding";
-import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS, MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
-import { asTicketSource } from "./support-ticket-sources";
-import { planShed, type ShedCandidate } from "./analytics-shed";
-import {
-  type ChoiceCountRow,
-  type ChoiceCounts,
-  groupChoiceRows,
-  readLiveChoiceRows,
-  qstatsMinSample,
-  toPercentages,
-} from "./question-stats-aggregate";
+import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
+import { planShed } from "./analytics-shed";
 import { parseHttpRange } from "./http-range";
 import { rangeMetadata } from "./media-meta";
-import { buildAdminUsersListQuery } from "./admin-users";
-import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
-import { ensureExamSchema, examDb } from "./exams";
-import { handleQuestionBankRoutes, handleQuestionBankStudentRoutes, type QuestionBankCtx } from "./question-banks";
+import { handleExamRoutes, handleExamAssetRequest, type ExamRouteCtx } from "./exams";
+import { ensureExamSchema } from "./exams";
+import { handleQuestionBankStudentRoutes, type QuestionBankCtx } from "./question-banks";
 import { handlePluginRoutes } from "./plugins";
 import { handleAnkiRoutes } from "./anki";
-import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, publishedPackPaths, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
+import { publishedPackPaths, searchContent, SEARCH_CATEGORIES } from "./search-index";
 import { filterQidIndexEntries, lookupRef, parseRefQuery } from "./ref-lookup";
-import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
-import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionDetailSnapshot, accountDeletionIntentAuditDetail, accountDeletionResidue, completeAccountDeletion, mergeAccountDeletionDetail, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
-import { supportThreadsWithMessages } from "./support-threads";
 import {
-  TICKET_STATUSES,
   handleSupportThreadGet,
-  handleSupportThreadUpdate,
   handleSupportThreadsList,
   handleSupportTicketCreate,
   handleSupportTicketsMine,
   handleSupportTicketsStatus,
-  mapTicketRow,
 } from "./support";
-import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
-import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
-import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
+import { listContentEditEvents } from "./content-edit-events";
 import { validGatewayBaseUrl } from "./webhook-url";
-import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
-import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
+import { escapeLike, BACKFILL_CATEGORIES } from "./backfill-scope";
 import { canonicalPushEndpoint, canonicalPushKey, deletePushSubscriptions, fanOut, parsePushPreferenceFlags, pushConfigured, pushCopy, queueAnnouncementPush, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
 import { adminPushAudienceKinds, isAdminPushAudience, notifyAdmins, parseAdminPushToggles, readAdminPushPreferences, upsertAdminPushPreferences, type AdminPushEvent, type AdminPushNotifyInput } from "./admin-push";
-import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
-import { measureR2Bytes } from "./r2-size";
-import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
-import { copyPackAssets, withMissingReferences, type AssetCopyResult } from "./pack-assets";
+import { CATEGORY_TYPE_MAP, clampInt } from "./r2-keys";
 import {
-  contentWriteKeyError,
-  planParts,
   readBinaryBody,
-  completePartsError,
-  manifestPropagationForKey,
-  MAX_UPLOAD_BYTES,
-  UPLOAD_EXPIRY_MS,
-  MULTIPART_DEFAULT_PART_BYTES,
-  MULTIPART_MAX_PART_BYTES,
-  MULTIPART_MAX_PARTS,
-  MULTIPART_MIN_PART_BYTES,
 } from "./upload-multipart";
-import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
-import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, writeQuestionStats } from "./question-stats-write";
-import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
+import { sanitizeStatsId } from "./question-stats-write";
 import { handleVoiceRoutes } from "./voice";
-import { callAiWorker, handleAiRoutes, recordUsage, resetAiKeyCaches, saveAccountGeminiSettings, type AiRouteCtx } from "./ai";
+import { callAiWorker, handleAiRoutes, recordUsage, saveAccountGeminiSettings, type AiRouteCtx } from "./ai";
 import { judgeLegacyGeminiCall, legacyUsageFromText, scanLegacyUsage } from "./legacy-gemini";
 import { handleDecisionsGrading } from "./ai-decisions";
-import {
-  isStagedKey,
-  dedupeStagedKeys,
-  publishStagedBatch,
-  MAX_PUBLISH_PER_RUN,
-} from "./publish-staged";
 import {
   canonicalCacheKey,
   coalesceScoped,
@@ -255,7 +168,6 @@ import {
   getCacheFlags,
   invalidateWorkerConfigCache,
   mutateWorkerConfig,
-  purgePublishedCache,
   readConfigForRequest,
   readR2JsonMemo,
   rangeSliceHit,
@@ -263,18 +175,16 @@ import {
   resetCacheFlags,
   WORKER_CONFIG_KEY,
 } from "./caching";
-import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
-import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
+import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
-import { BillingConfigUnknownError, refreshWorkerPlan, invalidateWorkerPlan, billingSettings, isBillingConfigKnown, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
-import { COHORT_ECHO_HEADER, SEMESTER_ECHO_HEADER, adminCohortScope, cohortEchoFor, semesterEchoFor } from "./admin-cohort";
-import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, estimateCostMicros, geminiEndpointAllowed, legacyVoiceSessionSeconds, readAiSettings } from "./ai-policy";
-import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
+import { BillingConfigUnknownError, refreshWorkerPlan, invalidateWorkerPlan, billingSettings, isBillingConfigKnown, engineCategoryEnabled } from "./worker-plan";
+import { COHORT_ECHO_HEADER, SEMESTER_ECHO_HEADER, cohortEchoFor, semesterEchoFor } from "./admin-cohort";
+import { DEFAULT_VOICE, capWindows, estimateCostMicros, geminiEndpointAllowed, legacyVoiceSessionSeconds, readAiSettings } from "./ai-policy";
 import { planViewFor } from "./me-plan";
-import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, hasPaidPacks, isPaidPack, listEntitlements, packAllowed, parseBillingSettings, parseGrant, protectionForPack, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
-import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
+import { TOKENS_PER_ANSWER, billingEnabled, hasPaidPacks, protectionForPack, protectionHeaderValue, readEntitlementsForUser, resolveAccess } from "./entitlements";
+import { DEFAULT_COHORT, cohortOf, hostSetOf, mayMintForCohort, originAllowed } from "./tenant";
 import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, scopeFromPath, staffScope } from "./cohort-context";
 import { planActiveSemesterSwitch, planCohortSwitch, planSemesterSet } from "./me-scope";
 import { createSemesterRequest, readMySemesterChoices } from "./semester-requests";
@@ -282,21 +192,15 @@ import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequest
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
 import { MAX_APKG_EXPORTS_PER_USER, MAX_QUEUED_APKG_EXPORTS_PER_USER, clearAnnouncementsRouteMemo, exportAccess, findExportTwin, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
-import { loadAccessPolicy, loadAccessSettings, loadAccountScope, parseGuestClaimNames, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
-import { blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, scopeOfEnv, type ContentReader } from "./pack-access";
-import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
+import { loadAccessSettings, loadAccountScope, parseGuestClaimNames, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
+import { blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, requestReader, scopeOfEnv } from "./pack-access";
 import { publicConfig } from "./public-config";
 import {
-  accessPreview,
   guestRenewalCapMs,
   claimInviteUse,
   findInviteByCode,
-  generateInviteCode,
-  inviteCodeHash,
   inviteVerdict,
-  normalizeInviteCode,
   parseAccessRequest,
-  parseMintInvite,
   googleSignInGate,
   releaseInviteUse,
   emailRequirementRefusal,
@@ -305,36 +209,16 @@ import {
   INVITE_REFUSED_MESSAGE,
   type InviteRow,
 } from "./access";
-import { batchBackupKey, planUndo, undoCategories, type BatchItemFacts } from "./content-batch-undo";
-import {
-  DRY_RUN_ITEM_LIMIT,
-  dryRunContent,
-  dryRunVerdict,
-  stagedRelative,
-  type StagedFacts,
-} from "./content-pipeline";
-import { planLimits, planName, PLAN_LIMIT_NAMES, FREE_LIMITS, PAID_LIMITS } from "./plan-limits";
-import {
-  isVersionString,
-  readRecordedVersion,
-  readSchemaVersion,
-  readUpgrades,
-  recordVersion,
-} from "./instance-version";
-import { abandonContentRestore, backupChunk, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
-import {
-  aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
-  aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
-} from "./ae-analytics";
-import { auditLog, makeAuditEntry } from "./audit";
-import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent, reconcileAccountDeletions } from "./account-deletion-complete";
+import { planLimits } from "./plan-limits";
+import { auditLog } from "./audit";
+import { beginAccountDeletion, completePersistedAccountDeletion } from "./account-deletion-complete";
 import { emailEnv, validEmail, validPassword, validUsername } from "./request-helpers";
-import { reportExamsSchemaDriftCron, runScheduled } from "./cron";
+import { runScheduled } from "./cron";
 import { closeRealtimeSockets, closeRealtimeSocketsNow, reassignRealtimeSocketsNow } from "./realtime-close";
 import { handleAdmin, isAdmin, isAdminOrContent } from "./admin";
 import { loadActorScope } from "./staff-scope";
-import { MAX_USER_STORAGE_BYTES, applySyncPush, getAllDocuments, getDocumentsBatch, getSelectedDocuments, getSyncHead, splitValidPushKinds, SyncPushError, toSyncPushBody, userStorageLimit, type SyncPushResponse, type SyncUser } from "./sync-store";
-import { CATEGORY_TYPE_TO_TYPE, ANNOUNCEMENTS_R2_KEY, announcementsEtag, announcementsForReader, readAnnouncementsRaw, COHORT_CREDENTIAL_REFUSED, CONTENT_NOT_FOUND_EDGE_TTL_S, CONTENT_VERSION_EDGE_TTL_MS, COPY_MARKER_FILE, DAILY_ROLLUP_CRON, GUEST_CHAIN_EXHAUSTED_MESSAGE, MANIFEST_UNVERSIONED_EDGE_TTL_MS, PACK_ASSET_FOLDERS, RANGE_CACHE_MAX_BYTES, UNVERSIONED_JSON_EDGE_TTL_MS, adoptInsertStmt, countInserted, deleteContentObject, deleteManagedBase, hybridPublish, lastAssetCopyReports, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, readContentVersion, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, unpublishContentObject, updateManifestIncremental, writeImportAssetsHttp } from "./content";
+import { MAX_USER_STORAGE_BYTES, applySyncPush, getAllDocuments, getDocumentsBatch, getSelectedDocuments, getSyncHead, SyncPushError, toSyncPushBody, userStorageLimit, type SyncPushResponse } from "./sync-store";
+import { ANNOUNCEMENTS_R2_KEY, announcementsEtag, announcementsForReader, readAnnouncementsRaw, COHORT_CREDENTIAL_REFUSED, CONTENT_VERSION_EDGE_TTL_MS, GUEST_CHAIN_EXHAUSTED_MESSAGE, MANIFEST_UNVERSIONED_EDGE_TTL_MS, RANGE_CACHE_MAX_BYTES, UNVERSIONED_JSON_EDGE_TTL_MS, deleteContentObject, publishContentObject, r2Put, readContentVersion, regenerateManifestForScope, unpublishContentObject, updateManifestIncremental } from "./content";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };

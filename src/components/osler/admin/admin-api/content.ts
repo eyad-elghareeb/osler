@@ -30,7 +30,6 @@ import { cloudEnabled, readCloudSession } from "@/lib/osler/cloud";
 import { planUpload } from "@/lib/osler/upload-limits";
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import type {
-  BundleImportItemResult,
   BundleImportPack,
   BundleImportResult,
   ContentObject,

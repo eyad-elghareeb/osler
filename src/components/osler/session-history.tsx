@@ -48,7 +48,6 @@ import {
   generateResultsPdf,
   downloadPdf,
   type FullQuestion,
-  type ResultsPdfConfig,
 } from "@/lib/osler/pdf";
 import { type PdfExportOptions } from "./pdf-export-dialog";
 import { PdfExportDialog } from "./lazy-tools";

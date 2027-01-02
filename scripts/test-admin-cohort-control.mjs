@@ -8,26 +8,22 @@
  *
  *   it starts on the cohort the server reports, never on "all";
  *   the selection lives in the URL, so a link keeps its filter;
- *   it carries what the last read answered for in the trigger's title (no
- *   visible label beside the dropdown - the owner hid it), and says so when
- *   the Worker reports nothing.
+ *   a response echoing another scope hard-fails instead of rendering
+ *   under the workspace label.
  *
  * Plus the two things that make those rules real rather than decorative: the
  * selection is only sent to the reads that honour it, and the Worker echoes the
  * header at one dispatch point and exposes it to the browser.
  */
-/**
- * source: the cohort control's default, its URL-carried selection and its
- * answered-label wiring are matched in the control's source, and
- * cohortAnswerFor is executed over the eight cases below.
- */
-// `runs:`, not `source:`: this check executes the app's own cohortAnswerFor over
-// eight cases, one of them the exact defect. Calling app code is executing, and
-// the rule now refuses a source: claim on a script that does it - the pass line
-// looked identical either way, which is why the rule is a lint rather than a
-// thing to remember.
+// `runs:`, not `source:`: this check executes the app's own cohort rules
+// (resolveWorkspaceCohort, cohortEchoMismatch, the selection rewrites).
+// Calling app code is executing, and the claim rule refuses a source: claim
+// on a script that does it - the pass line looked identical either way,
+// which is why the rule is a lint rather than a thing to remember. (The
+// cohortAnswerFor label cases this header used to name went with the unread
+// echo store in review r8; the mismatch cases below are the live contract.)
 const CLAIM =
-  "runs: cohortAnswerFor, resolveWorkspaceCohort, seam prefix, echo mismatch and href cohort cases, plus workspace/switcher wiring as source facts";
+  "runs: resolveWorkspaceCohort, seam prefix, echo mismatch and href cohort cases, plus workspace/switcher wiring as source facts";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -102,15 +98,12 @@ check(cohortModule.includes("COHORT_SCOPED_READS = /^\\/v1\\/admin\\/(question-b
   "only the reads that honour the parameter may receive the cohort selection");
 check(!/\|stats\||\|audit\||\|health\|/.test(cohortModule),
   "a read that ignores the parameter must not be given the selection");
-check(/recordCohortEcho\(path, echo,/.test(transport),
-  "every admin response's echo must be recorded");
-check(/window\.location\.pathname/.test(transport),
-  "the echo must record the page the read was made on, not only the API path");
+check(!/recordCohortEcho|lastCohortAnswer|onCohortEcho/.test(transport + cohortModule),
+  "the unread echo store stays deleted (review r8); the mismatch hard-fail is the contract");
 
-/* ── 6. The label decision, executed ──────────────────────────────────────── */
-// Source matching cannot see whether the control says "another screen's
-// answer" about its own read, so the decision is bundled and run: the two
-// facts are separate, and this is the assertion that keeps them so.
+/* ── 6. The cohort rules, executed ─────────────────────────────────────── */
+// Source matching cannot see whether the rules decide right, so the module
+// is bundled and run over the cases below.
 const outfile = join(mkdtempSync(join(tmpdir(), "cohort-echo-")), "cohort.mjs");
 await build({
   entryPoints: [join(ROOT, COHORT)],
@@ -119,23 +112,7 @@ await build({
   outfile,
   logLevel: "silent",
 });
-const { cohortAnswerFor, resolveWorkspaceCohort, withWorkspaceScope, cohortEchoMismatch, withCohortParam, workspaceCohortId, withCohortSelection, workspaceWriteRefusal, isInstanceDoorAdminPath } = await import(pathToFileURL(outfile).href);
-const echo = (page, cohort = "cohort-a") => ({ path: "/v1/admin/users", page, cohort, at: 1 });
-const labelCases = [
-  ["its own read on the same screen answers with that cohort", echo("/admin/users"), "/admin/users", "cohort-a"],
-  ["a nested route counts as the same screen", echo("/admin/users/123"), "/admin/users", "cohort-a"],
-  ["a trailing slash on either side is the same screen", echo("/admin/users/"), "/admin/users", "cohort-a"],
-  ["a read made on another screen is not this screen's answer", echo("/admin/exams"), "/admin/users", null],
-  ["an echo with no page recorded cannot be claimed", echo(null), "/admin/users", null],
-  ["no echo at all is not this screen's answer", null, "/admin/users", null],
-  ["the server answering all is reachable", echo("/admin/users", "all"), "/admin/users", "all"],
-  ["the server answering instance is reachable", echo("/admin/users", "instance"), "/admin/users", "instance"],
-];
-for (const [label, e, pathname, expected] of labelCases) {
-  const actual = cohortAnswerFor(e, pathname);
-  check(actual === expected, `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
-}
-
+const { resolveWorkspaceCohort, withWorkspaceScope, cohortEchoMismatch, withCohortParam, workspaceCohortId, withCohortSelection, workspaceWriteRefusal, isInstanceDoorAdminPath } = await import(pathToFileURL(outfile).href);
 /* ── 6b. Workspace rules, executed ──────────────────────────────────────── */
 const resolveCases = [
   ["grant admin lands in grant batch, not membership/shared", { requested: null, cohorts: ["batch-61", "batch-62"], current: "shared", global: false, grantBatches: ["batch-62"] }, "batch-62"],

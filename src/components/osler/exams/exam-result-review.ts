@@ -13,7 +13,7 @@ import type { ExamAttemptResult, ExamResultQuestion } from "@/lib/osler/cloud";
 import { examAssetRef, examRewriteAssetText } from "@/lib/osler/exams";
 import { rubricItems, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { ContentImage } from "@/lib/osler/types";
-import type { HighlightItem, WrittenDraft, WrittenEvaluation } from "@/lib/osler/storage";
+import type { HighlightItem, WrittenDraft } from "@/lib/osler/storage";
 import type { StringKey } from "@/lib/osler/i18n";
 
 function imagesOf(raw: unknown): ContentImage[] {

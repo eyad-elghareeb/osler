@@ -1,33 +1,19 @@
 "use client";
 
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
-import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { getConfig } from "@/lib/osler/config";
 import type { TicketContext, TicketSource } from "@/lib/osler/support";
 import { contentApi } from "@/components/osler/admin/admin-api/content";
 import {
   AdminApiError,
-  MULTIPART_PART_ATTEMPTS,
-  MULTIPART_PART_BYTES,
-  MULTIPART_CONCURRENCY,
-  MULTIPART_THRESHOLD_BYTES,
   getApiBase,
-  loopBoundedRun,
-  sleep,
   assertAdminScopeEcho,
   assertWorkspaceWrite,
-  putBinaryWithProgress,
   req,
   currentWorkspaceSelection,
   scopedAdminPath,
   reqBinary,
 } from "@/components/osler/admin/admin-api/transport";
-import {
-  cohortSelectionFromSearch,
-  lastCohortAnswer,
-  onCohortEcho,
-  type CohortEcho,
-} from "@/components/osler/admin/admin-api/cohort";
 import {
   parseAssistantStreamLine,
   type AssistantActivity,

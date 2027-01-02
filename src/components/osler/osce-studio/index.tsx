@@ -3,7 +3,7 @@
 import * as React from "react";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { m as Motion, AnimatePresence } from "framer-motion";
-import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical, Flag } from "lucide-react";
+import { Send, RotateCcw, Stethoscope, Clock, ChevronLeft, ChevronRight, Activity, Loader2, AlertCircle, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical, Flag } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { loadCategoryTree, loadContentByUid, loadPackByUid, flattenTree, collectPackUrls, getCachedCategoryTree, getCategoryTreeFallback } from "@/lib/osler/content";
 import { NavigationStack } from "@/components/osler/navigation-stack";
@@ -28,7 +28,7 @@ import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { NextActionStrip } from "@/components/osler/next-action-strip";
 import { MAX_TURNS, WARN_TURNS, EXAM_TIME, STORAGE, MAP_STEPS, formatTime, timerState, diffClass, userTurnCount, sanitizeModelText, isPediatric, normalizeStation, buildPatientSysPrompt, buildDataInterpSysPrompt, ExamResult, getApiKey, hasApiKey, getLiveModel, dataImageUrl, askPatient, askExaminer, scoreInterview, scoreDataInterpExam, TranscriptEntry, OscePhase } from "../osce/gemini";
-import { nodeFromPack, buildAchievements, launchConfetti, getSpeakerName, OsceStreamBubble } from "../osce/session-utils";
+import { nodeFromPack, launchConfetti, getSpeakerName, OsceStreamBubble } from "../osce/session-utils";
 import { OsceDebrief } from "./debrief";
 import { reportLiveClose, reportLiveErrorFrame } from "@/lib/osler/osce/live-errors";
 import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoiceOverlay } from "../osce/renderers";

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { FREE_LIMITS, PAID_LIMITS, PLAN_LIMIT_NAMES, planLimits, planName } from "../plan-limits";
 import { refreshWorkerPlan, invalidateWorkerPlan } from "../worker-plan";
 

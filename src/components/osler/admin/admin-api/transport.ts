@@ -15,7 +15,7 @@
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
 import { MULTIPART_DEFAULT_PART_BYTES } from "@/lib/osler/upload-limits.generated";
 import { getConfig } from "@/lib/osler/config";
-import { activeWorkspaceSelection, cohortEchoMismatch, isInstanceDoorAdminPath, recordCohortEcho, withCohortSelection, withWorkspaceScope, workspaceCohortId, workspaceWriteRefusal } from "./cohort";
+import { activeWorkspaceSelection, cohortEchoMismatch, isInstanceDoorAdminPath, withCohortSelection, withWorkspaceScope, workspaceCohortId, workspaceWriteRefusal } from "./cohort";
 
 /** Fired when a response echoes a scope other than the workspace the
  *  request was bound to. The shell hard-fails on it: acting under a label
@@ -150,13 +150,7 @@ async function reqInner<T>(path: string, method: string = "GET", body?: unknown,
   const bootstrap = method === "GET" && (path === "/v1/admin/me" || path === "/v1/admin/cohorts");
   const requested = bootstrap ? path : scopedAdminPath(path, selection, method);
   const res = await fetch(`${base}${requested}`, init);
-  // Every admin response carries this; record it before the status check so a
-  // refused read also stops the panel showing the previous answer.
-  // The page is recorded with the read: the label has to say whether THIS screen
-  // asked, and the API path cannot answer that (/v1/admin/users is not
-  // /admin/users). Read here because this is where the request is sent.
   const echo = res.headers.get("x-osler-cohort");
-  recordCohortEcho(path, echo, typeof window === "undefined" ? null : window.location.pathname);
   const data = await res.json().catch(() => ({})) as T & { error?: string };
   // Echo hard-fail on error responses too: a refusal that answered for
   // another batch is still proof the label and the server disagree, and

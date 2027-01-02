@@ -26,7 +26,6 @@ import {
   Pencil,
   Trash2,
   Loader2,
-  X,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -72,7 +71,6 @@ import { parseContentPrefix } from "./folder-prefix";
 import { FolderUploadPreview } from "./folder-upload-preview";
 import {
   initialUploadPath,
-  normalizeUploadPath,
   normalizeUploadSubpath,
   resolveUploadPlan,
   uploadPlanReady,

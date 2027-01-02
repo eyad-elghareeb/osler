@@ -16,7 +16,6 @@
  * HTTPS; only a small preset map may relax the sandbox for known providers.
  */
 
-import { $prose } from "@milkdown/kit/utils";
 import { Plugin as ProseMirrorPlugin } from "@milkdown/kit/prose/state";
 
 export type HtmlEmbed =

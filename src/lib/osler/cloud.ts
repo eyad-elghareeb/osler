@@ -25,7 +25,6 @@ import {
   type SyncKind,
   type DataSummary,
   type DataSummaryKind,
-  setActiveAccountScope,
 } from "@/lib/osler/storage";
 import {
   getRealtimeConnId,

@@ -37,7 +37,6 @@ import { commandsCtx, editorViewCtx } from "@milkdown/kit/core";
 import { clearTextInCurrentBlockCommand } from "@milkdown/kit/preset/commonmark";
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react";
 import { insert, replaceAll } from "@milkdown/utils";
-import { $prose } from "@milkdown/kit/utils";
 import { Plugin as ProseMirrorPlugin } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import { ImagePlus, Loader2 } from "lucide-react";

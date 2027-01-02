@@ -28,7 +28,6 @@ import {
   voiceCounters,
   voiceProtocol,
   voiceTextBudgetChars,
-  type VoiceClientFrame,
   type VoiceEvent,
   type VoiceProtocol,
   type VoiceSetupFrame,

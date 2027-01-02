@@ -25,67 +25,22 @@ import {
   ChevronRight,
 } from "lucide-react";
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 
 
-import type { StringKey } from "@/lib/osler/i18n";
-import {
-  EmptyState,
-  LoadingState,
-  MetricBar,
-  SectionHeading,
-  StatTile,
-} from "@/components/osler/ui-primitives";
-import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 
 
 
-import { specFromExamTop3, type CardSpec } from "@/lib/osler/cards";
 
 import {
-  type AdminExam,
-  type AdminExamConfig,
-  type AdminExamScores,
-  type AdminExamAttemptRow,
-  type AdminExamGradingEntry,
   type AdminGradingWrittenItem,
-  type AdminExamFolder,
-  type ContentObject,
 } from "@/components/osler/admin/admin-api";
-import { folderChildren, examsInSubtree, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
 
 
 export function WrittenItemGrader({

@@ -24,7 +24,6 @@ import * as React from "react";
 import { AnimatePresence } from "framer-motion";
 import { Crepe } from "@milkdown/crepe";
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react";
-import { $prose } from "@milkdown/kit/utils";
 import { Plugin as ProseMirrorPlugin } from "@milkdown/kit/prose/state";
 import {
   Decoration,

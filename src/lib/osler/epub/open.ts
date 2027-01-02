@@ -18,7 +18,7 @@ import type { Book } from "epubjs";
 import { chaptersFromNav, chaptersFromSpine } from "./manifest";
 import { installRemoteResourceBlock } from "./remote";
 import { EPUB_CHAPTERS_TIMEOUT_MS, EPUB_COVER_TIMEOUT_MS, EPUB_ENGINE_TIMEOUT_MS, EPUB_READY_TIMEOUT_MS, EPUB_RTL_LANGS } from "./tokens";
-import { EpubOpenError, type EpubMetadata, type EpubTocEntry, type OpenEpubBook } from "./types";
+import { EpubOpenError, type EpubTocEntry, type OpenEpubBook } from "./types";
 import { parseZipCentralDirectory, verifyZipEntryDeclaredSize, zipCentralDirectoryRange } from "@plugins/_host/local-package";
 import { contentRequestHeaders, ensureGuestCredential, isContentApiUrl } from "../guest-credential";
 import { ensureMediaToken, withMediaToken } from "../media-token";

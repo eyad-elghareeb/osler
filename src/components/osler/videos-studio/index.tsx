@@ -5,22 +5,14 @@ import { m as Motion } from "framer-motion";
 import {
   PlayCircle,
   Play,
-  ChevronLeft,
   ChevronRight,
-  ChevronDown,
   ArrowLeft,
-  Clock,
   Tag,
   Folder,
   Video as VideoIcon,
-  ListVideo,
-  BookOpen,
-  ExternalLink,
   ArrowDownUp,
   Check,
   CheckCircle2,
-  Minus,
-  Plus,
   RotateCcw,
 } from "lucide-react";
 import "plyr/dist/plyr.css";
@@ -29,8 +21,6 @@ import {
   loadNodeVideos,
   listAllVideos,
   resolveThumbnail,
-  resolveVideoUrl,
-  videoStreamKind,
   formatDuration,
   withVideoNode,
   isVideoWatched,
@@ -49,8 +39,6 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { setImmersiveMode } from "../immersive-mode";
 import { useToast } from "@/hooks/use-toast";
@@ -65,15 +53,7 @@ import {
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { staggerContainer, staggerContainerFlat, fadeUp } from "@/lib/osler/motion";
 import {
-  DEFAULT_SPEED,
-  FINISH_MARGIN_S,
-  RESUME_MIN_S,
-  SPEED_MAX,
-  SPEED_MIN,
-  clampRate,
-  fmtRate,
   fmtTime,
-  parseStoredRate,
   resumeFromEntry,
 } from "@/lib/osler/videos/playback";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";

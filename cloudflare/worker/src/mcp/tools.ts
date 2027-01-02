@@ -14,7 +14,7 @@ import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
 import { r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape, CATEGORY_TYPE_MAP } from "../r2-keys";
 import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-events";
 import { packIdFromContentPath } from "../entitlements";
-import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
+import { escapeLike, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, validateCurriculumTree, type MinimalEnv } from "../curriculum";
 import { changedConfigKeys, formatSensitiveConfigChange, isConfigRecord, sensitiveConfigChanges, validateConfigDocument } from "../config-validation";

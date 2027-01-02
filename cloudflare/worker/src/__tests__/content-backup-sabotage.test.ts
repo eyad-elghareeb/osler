@@ -16,7 +16,6 @@ import {
   backupChunk,
   readManifest,
   restoreContentBackup,
-  sha256Hex,
   startContentBackup,
   verifyContentBackup,
 } from "../content-backup";

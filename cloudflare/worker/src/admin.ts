@@ -11,7 +11,7 @@ import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } fr
 import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan, userSnapshotGuard } from "./roles";
 import { clearLegacyGlobalTier, setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
-import { adminCohortScope, cohortParamHonoured, cohortParamValid } from "./admin-cohort";
+import { cohortParamHonoured, cohortParamValid } from "./admin-cohort";
 import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
 import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, ADMIN_ACCESS_PREVIEW_SQL, adminBadgesSql, adminStatsCache, readAdminContentPage, readAdminEmailLog, readAdminGuestPage, readAdminTicketPage, readAdminUserPage, readAdminUserSessionsAndContent, shouldCountContent } from "./admin-reads";

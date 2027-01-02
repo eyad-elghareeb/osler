@@ -21,7 +21,6 @@
  * delete its figures either.
  */
 
-import { $nodeSchema } from "@milkdown/kit/utils";
 import type { NodeSchema } from "@milkdown/kit/transformer";
 
 const IMAGE_DATA_TYPE = "image-block";

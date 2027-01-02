@@ -8,7 +8,6 @@
  */
 
 import * as React from "react";
-import { m as Motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 /* ─── MetricBar ───────────────────────────────────────────────────────

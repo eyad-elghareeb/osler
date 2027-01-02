@@ -39,39 +39,9 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { formatPercent } from "@/lib/number-format";
 
-
-
-
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -83,24 +53,15 @@ import {
   MetricBar,
   StatTile,
 } from "@/components/osler/ui-primitives";
-import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { AdminTable } from "@/components/osler/admin/admin-table";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
-
-import { specFromExamTop3, type CardSpec } from "@/lib/osler/cards";
 
 import {
   adminApi,
   errText,
   type AdminExam,
-  type AdminExamConfig,
-  type AdminExamScores,
-  type AdminExamAttemptRow,
-  type AdminExamGradingEntry,
-  type AdminGradingWrittenItem,
   type AdminExamFolder,
-  type ContentObject,
 } from "@/components/osler/admin/admin-api";
 import { examsInSubtree, folderPath } from "@/lib/osler/exam-folders";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";

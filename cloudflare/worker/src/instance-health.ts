@@ -10,7 +10,7 @@
  * reachable, and are Google and Turnstile on" for a browser that has not signed
  * in. This one needs an admin session, because the counts are instance data.
  */
-import { checkExamsSchema, describeExamsSchema, type ExamsSchemaReport } from "./exams-schema";
+import { checkExamsSchema, type ExamsSchemaReport } from "./exams-schema";
 
 export interface InstanceHealth {
   /** Worker build id, when the platform supplies one. */

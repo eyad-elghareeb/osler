@@ -44,9 +44,6 @@ import {
 
 import { Input } from "@/components/ui/input";
 
-
-
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -67,25 +64,15 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 
-import type { StringKey } from "@/lib/osler/i18n";
 import {
   EmptyState,
 } from "@/components/osler/ui-primitives";
-import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 
-import { specFromExamTop3, type CardSpec } from "@/lib/osler/cards";
-
 import {
   type AdminExam,
-  type AdminExamConfig,
-  type AdminExamScores,
-  type AdminExamAttemptRow,
-  type AdminExamGradingEntry,
-  type AdminGradingWrittenItem,
   type AdminExamFolder,
-  type ContentObject,
 } from "@/components/osler/admin/admin-api";
 import { folderChildren, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
 

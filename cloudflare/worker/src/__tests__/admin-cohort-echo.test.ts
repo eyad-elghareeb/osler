@@ -3,10 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_COHORTS,
-  CROSS_COHORT_ADMIN_READS,
-  HOST_COHORT_ADMIN_READS,
   INSTANCE_WIDE,
-  SCOPED_ADMIN_READS,
   adminCohortScope,
   cohortEchoFor,
 } from "../admin-cohort";

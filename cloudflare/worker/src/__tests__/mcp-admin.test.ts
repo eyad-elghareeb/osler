@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { handleRpc } from "../mcp/rpc";
 import { findTool, toolForScope, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";

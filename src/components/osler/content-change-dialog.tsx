@@ -17,7 +17,7 @@ import { FadeIn } from "@/components/osler/motion-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import type { ContentEditAlert } from "@/lib/osler/notifications";
 import { markContentEditNotificationsRead } from "@/lib/osler/notifications";
-import { OPEN_CONTENT_CHANGES_EVENT, type ContentEditField } from "@/lib/osler/content-edits";
+import { OPEN_CONTENT_CHANGES_EVENT } from "@/lib/osler/content-edits";
 
 /** Partial on purpose: the server's field set can grow, and an unknown field
  *  must render a generic label rather than a missing-translation key. */

@@ -22,10 +22,9 @@ import {
   mergeAccountDeletionDetail,
   type AccountDeletionIntent,
   type AccountDeletionMode,
-  type AccountDeletionOutcome,
 } from "./account-deletion";
 import { ensureExamSchema, examDb, clearExamAssetAccessCache } from "./exams";
-import { auditLog, makeAuditEntry } from "./audit";
+import { makeAuditEntry } from "./audit";
 import { closeRealtimeSocketsNow } from "./realtime-close";
 import { deleteUserExportObjects } from "./apkg/builder";
 import { callAiWorker } from "./ai";

@@ -184,8 +184,7 @@ function readExpression(text, start) {
  * a module from the app (`@/…`, `src/…`) and CALLS it is not reading text any
  * more - it is running the thing - so its claim has to be `runs:`, whatever the
  * author wrote. test-admin-cohort-control is the case that made this rule: it
- * imports cohortAnswerFor and runs eight cases through it, one of them the exact
- * defect, and said `source:`.
+ * executed the app's cohort rules over its cases and said `source:`.
  *
  * Scoped to the app's modules on purpose. `scripts/lib/*` helpers are the
  * harness's own plumbing (a claim parser, a source reader); calling one of those
