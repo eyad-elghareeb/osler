@@ -578,11 +578,20 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
             }
             // exponent marker ×10^ is generated as E (not after a period)
             let mut exp: i32 = 0;
-            if period.is_none() && i < chars.len() && chars[i] == 'E' {
+            // `9E2` is scientific notation, but `9E+2` / `9E-2`
+            // are 9\u{d7}E\u{b1}2 with E the variable (black-box);
+            // a signed exponent only follows a decimal point,
+            // as in the generated `1.000\u{2026}E-99` form.
+            if period.is_none() && i < chars.len() && chars[i] == 'E'
+                && (chars.get(i + 1).map_or(false, |c| c.is_ascii_digit())
+                    || (!frac_part.is_empty()
+                        && chars.get(i + 1) == Some(&'-')
+                        && chars.get(i + 2).map_or(false, |c| c.is_ascii_digit())))
+            {
                 i += 1;
                 let mut sign = 1i32;
-                if i < chars.len() && (chars[i] == '-' || chars[i] == '+') {
-                    if chars[i] == '-' { sign = -1; }
+                if i < chars.len() && chars[i] == '-' {
+                    sign = -1;
                     i += 1;
                 }
                 let estart = i;
@@ -710,6 +719,27 @@ impl<'a> P<'a> {
         loop {
             if self.eat_sym('×') || self.eat_sym('*') { v = v.mul(self.polar()?)?; }
             else if self.eat_sym('÷') || self.eat_sym('/') { v = v.div(self.polar()?)?; }
+            else if self.eat_sym('\u{E040}') {
+                // \u{f7}R remainder division: quotient in an
+                // expression, Q=/R= standalone (state layer);
+                // a negative operand is ordinary division
+                // (-5\u{f7}R2 is -5/2, black-box).
+                let b = self.polar()?;
+                let (a, b) = (v.scalar()?, b.scalar()?);
+                if a.im != 0.0 || b.im != 0.0 || b.re == 0.0 {
+                    return Err("Math ERROR".into());
+                }
+                v = if a.re < 0.0 || b.re < 0.0 {
+                    Value::Scalar(a.try_div(b)?)
+                } else {
+                    let q = match (a.decimal(), b.decimal()) {
+                        (Some(x), Some(y)) => x.div(y).map(|d| d.trunc_int().to_f64())
+                            .unwrap_or_else(|_| (a.re / b.re).trunc()),
+                        _ => (a.re / b.re).trunc(),
+                    };
+                    Value::Scalar(Cx::r(q))
+                };
+            }
             else { break; }
         }
         Ok(v)
@@ -2130,6 +2160,20 @@ impl EP {
         loop {
             if self.eat('×') || self.eat('*') { v = v.mul(self.polar()?)?; }
             else if self.eat('÷') || self.eat('/') { v = v.div(self.polar()?)?; }
+            else if self.eat('\u{E040}') {
+                let b = self.polar()?;
+                let (a, b) = (real_exact_part(v)?, real_exact_part(b)?);
+                v = ExactCx::real(match (a.as_rat(), b.as_rat()) {
+                    (Some(x), Some(y)) if x.n >= 0 && y.n > 0 => {
+                        // floor(x/y) for positive rationals
+                        let num = x.n.checked_mul(y.d).ok_or(()) .unwrap_or(0);
+                        let den = x.d.checked_mul(y.n).ok_or(()).unwrap_or(1);
+                        if den == 0 { return None; }
+                        Exact::rat(Rat { n: num / den, d: 1 })
+                    }
+                    _ => a.div(b)?,
+                });
+            }
             else { break; }
         }
         Some(v)
@@ -2268,6 +2312,19 @@ impl EP {
                 self.pos += 1;
                 self.arg_expr()?.sqrt_exact()
             }
+            Tok::Sym('∛') => {
+                self.pos += 1;
+                // \u{221b}(8/27) is exactly 2/3 (black-box lane C).
+                let arg = real_exact_part(self.arg_expr()?)?.as_rat()?;
+                let cube_root = |n: i128| {
+                    let r = (n.unsigned_abs() as f64).cbrt().round() as i128;
+                    [r - 1, r, r + 1].into_iter()
+                        .find(|c| c.checked_pow(3) == Some(n.unsigned_abs() as i128))
+                        .map(|c| if n < 0 { -c } else { c })
+                };
+                Some(ExactCx::real(Exact::rat(Rat::new(
+                    cube_root(arg.n)?, cube_root(arg.d)?)?)))
+            }
             Tok::Ident(name) => {
                 self.pos += 1;
                 match name.as_str() {
@@ -2311,6 +2368,40 @@ impl EP {
                             arg.n / arg.d - 1
                         };
                         Some(ExactCx::real(Exact::rat(Rat { n: value, d: 1 })))
+                    }
+                    "Rnd" => {
+                        // Rnd rounds to the display places (10 by
+                        // default): Rnd(1.234) is exactly 617/500
+                        // and shows as a fraction, Rnd(1/3) is
+                        // 3333333333/10^10 and stays decimal.
+                        let arg = real_exact_part(self.arg_expr()?)?;
+                        let approx = arg.approx();
+                        if !approx.is_finite() || approx.abs() >= 1e10 { return None; }
+                        let text = format!("{approx:.10}");
+                        let (neg, text) = match text.strip_prefix('-') {
+                            Some(t) => (true, t.to_string()),
+                            None => (false, text),
+                        };
+                        let (int, frac) = text.split_once('.')?;
+                        let digits = format!("{int}{frac}");
+                        let n: i128 = digits.parse().ok()?;
+                        let n = if neg { -n } else { n };
+                        Some(ExactCx::real(Exact::rat(Rat::new(n, 10_000_000_000)?)))
+                    }
+                    "Rec" | "Pol" => {
+                        // Rec(r,\u{3b8}) answers x = r\u{b7}cos\u{3b8}
+                        // exactly for special angles; Pol(x,y)
+                        // answers r = \u{221a}(x\u{b2}+y\u{b2}).
+                        if !self.eat('(') { return None; }
+                        let a = real_exact_part(self.expr()?)?;
+                        if !self.eat(',') { return None; }
+                        let b = real_exact_part(self.expr()?)?;
+                        self.eat(')');
+                        if name == "Rec" {
+                            Some(ExactCx::real(polar_exact(a, b, self.angle)?.re))
+                        } else {
+                            Some(ExactCx::real(ExactCx { re: a, im: b }.abs_exact()?))
+                        }
                     }
                     "Conjg" => Some(self.arg_expr()?.conj()),
                     "Abs" => Some(ExactCx::real(self.arg_expr()?.abs_exact()?)),
@@ -2416,6 +2507,9 @@ fn exact_log(base: Rat, arg: &Exact) -> Option<Rat> {
 
 fn sqrt_rat(q: Rat) -> Option<Exact> {
     if q.n < 0 { return None; }
+    if q.n == 0 {
+        return Some(Exact { terms: BTreeMap::new(), pi: None });
+    }
     // sqrt(n/d) = sqrt(n*d)/d
     let (sq, rad) = squarefree_part(q.n.checked_mul(q.d)?);
     let coeff = Rat::new(sq, q.d)?;
@@ -2725,7 +2819,7 @@ mod tests {
         assert_eq!(dec("999999999999999+1"), "1000000000000000");
         assert_eq!(dec("999999999999999×9"), "8999999999999990");
         assert_eq!(dec("1E99×9"), "9" .to_string() + &"0".repeat(99));
-        assert_eq!(dec("1E-99÷10"), "0");
+        assert_eq!(dec("1.0E-99÷10"), "0");
         assert_eq!(dec("√(2)"), "1.4142135623731");
         assert_eq!(dec("20!"), "2432902008176640000");
         assert!(eval_cx("1E99×10").is_err());

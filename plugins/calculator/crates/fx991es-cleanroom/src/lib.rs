@@ -47,7 +47,7 @@ pub extern "C" fn fx_init() -> u32 {
     3
 }
 #[no_mangle]
-pub extern "C" fn fx_reset() { with_calc(|c| { c.reset(); publish(c); }); }
+pub extern "C" fn fx_reset() { with_calc(|c| { c.press(255); publish(c); }); } // ON button: RAM kept, like the ROM core
 #[no_mangle]
 pub extern "C" fn fx_press_code(code: u32) { with_calc(|c| { c.press(code); publish(c); }); }
 #[no_mangle]
@@ -119,7 +119,7 @@ mod parity_tests {
         assert_eq!(c.eval_text("123456789012345+1").unwrap(), "1.23456789×10^14");
         assert_eq!(c.eval_text("999999999999999+1").unwrap(), "1×10^15");
         assert_eq!(c.eval_text("1E99×10").unwrap_err(), "Math ERROR");
-        assert_eq!(c.eval_text("1E-99÷10").unwrap(), "0");
+        assert_eq!(c.eval_text("1.0E-99÷10").unwrap(), "0");
     }
     #[test] fn exact_forms() {
         let mut c = Calc::new();
@@ -681,10 +681,12 @@ mod stat_key_tests {
         assert!(c.result_text().contains("-5"));
         c.press(66);
         assert_eq!(stat_token(&mut c, &[4, 1]), "2"); // n unchanged
-        // Empty = moves down a column without creating a line, and
-        // an arrow commits a typed value before moving.
+        // Empty = moves down a column without creating a line,
+        // but = on the last data row stays there (black-box
+        // lane B); an arrow commits a typed value before moving.
         press(&mut c, &[66, 7, d(1), d(2), UP, UP, 96, 96]);
-        assert!(c.result_text().lines().nth(3).unwrap().starts_with("3 >"));
+        assert!(c.result_text().lines().nth(2).unwrap().starts_with("2 >"));
+        c.press(DOWN);
         press(&mut c, &[d(9), UP]); // type 9, arrow commits it
         c.press(66);
         assert_eq!(stat_token(&mut c, &[4, 1]), "3");

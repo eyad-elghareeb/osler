@@ -2064,3 +2064,40 @@ in frame while values agree. AC-Break sequences pin no settled
 frame. Still not whole-device 100% parity. WASM rebuilt under
 its content-hashed name (sha256 cf00560f8ea2...), plugin
 version 1.3.4.
+
+## Button/combo round 6 (2027-01-02)
+
+Black-box button/combination probes (2795 sequences across three
+lanes) found 168 settled diffs. Fixes landed by class: ON/OFF
+retention (Ans, EQN/INEQ/DIST/TABLE editors, mode wake faces),
+ALPHA fallthrough inert, empty-base postfix templates, initial
+ENG/SHIFT+SD inert, SOLVE-on-blank inert, CALC re-prompt, CLR
+Complete blanking, FACT blank/SD, remainder division (÷R with
+`2,R=2` standalone display), variable E vs scientific notation,
+exact Ans/variable retention (Rec/Pol/Rnd/STO-RCL), template-box
+DEL for 10^/e^/×10^, DMS-plus exact form, SHIFT+= keeping
+fraction-template results exact, DIST List/Var and matrix/vector
+dimension-menu ◀, TABLE f(X)= SHIFT+7/9 menus, CMPLX/VERIFY
+integral key eaten, Abs(0)=0, STAT editor `=` on the last data
+row, BASE-N d/b prefixes in HEX, RCL+variable in editors/prompts
+and after a result, arg(/Conjg( without Ans wrap, Rnd( wrapping
+Ans, and editor ×10^ rendering.
+
+32 representative fixed sequences entered the denominator as
+round 6 (all 32 exact): 561 total, 434 exact, 32 blink-only,
+95 AC Break, **0 settled diffs** in the denominator (settled
+denominator 466; rounds 1-5 counts carried from the round-5
+measurement, frame corpus re-verified exact). Frame corpus grew
+to 1115 recorded exact final frames.
+
+Residuals from the probe lanes, documented not hidden: of the
+168 settled probe diffs, subset re-runs plus spot verification
+leave roughly 87 settled (editor/prompt ENG engineering-display
+faces, TABLE/DIST template prompt faces, BASE-N CALC/SOLVE and
+invalid-digit faces, CMPLX S⇔D/Fix/polar faces, matrix menu
+scroll/retention faces, nested-template exact forms and
+navigation, lone-`)`/factorial/sign-spacing glyph faces, and
+Ran#/RanInt# sequence values). AC-Break sequences pin no settled
+frame. Still not whole-device 100% parity. WASM rebuilt under
+its content-hashed name (sha256 0dd7c802af65...), plugin
+version 1.3.6.

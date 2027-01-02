@@ -21,6 +21,8 @@ const REQUIRED_TOPICS: &[&str] = &[
     "settled",
     // Round 5 heavy torture tests.
     "heavy",
+    // Round 6 button/combo probe fixes.
+    "button-combos",
 ];
 
 fn ratchet_number(key: &str) -> usize {
@@ -45,14 +47,14 @@ fn parity_denominator_is_intact() {
         let fields: Vec<&str> = line.split('\t').collect();
         assert_eq!(fields.len(), 5, "malformed sequence line: {line}");
         let (round, topic, id, keys) = (fields[0], fields[1], fields[2], fields[3]);
-        assert!(matches!(round, "1" | "2" | "3" | "4" | "5"), "bad round in {line}");
+        assert!(matches!(round, "1" | "2" | "3" | "4" | "5" | "6"), "bad round in {line}");
         assert!(!keys.trim().is_empty(), "empty keys in {line}");
         assert!(ids.insert(id.to_string()), "duplicate sequence id {id}");
         rounds.insert(round.to_string());
         topics.insert(topic.to_string());
         total += 1;
     }
-    assert_eq!(rounds.len(), 5, "rounds 1-5 must all be present");
+    assert_eq!(rounds.len(), 6, "rounds 1-6 must all be present");
     for topic in REQUIRED_TOPICS {
         assert!(topics.contains(*topic), "topic {topic} lost from the denominator");
     }

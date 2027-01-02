@@ -63,10 +63,16 @@ pub fn parse_literal(text: &str, base: Base) -> Result<u32, String> {
         // b/d that could be a hex digit is one ("dead", "babe"), so d/b
         // prefixes are recognised only outside HEX mode. On the keypad
         // the prefix is its own token, so this ambiguity is text-only.
+        // A lowercase prefix is the BASE-menu token and always
+        // counts, even in HEX mode (d99 is decimal 99, b101 is
+        // binary 5, black-box lane B); uppercase D/B are hex
+        // digits there.
         Some(prefixed) if text.len() > 1
-            && !(base == Base::Hex
-                && matches!(prefixed, Base::Dec | Base::Bin)
-                && text[1..].chars().all(|c| c.is_ascii_hexdigit())) =>
+            && (text.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                    && text[1..].chars().all(|c| c.is_ascii_digit())
+                || !(base == Base::Hex
+                    && matches!(prefixed, Base::Dec | Base::Bin)
+                    && text[1..].chars().all(|c| c.is_ascii_hexdigit()))) =>
         { (prefixed, &text[1..]) }
         _ => (base, text),
     };

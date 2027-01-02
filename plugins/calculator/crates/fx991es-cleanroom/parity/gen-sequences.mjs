@@ -545,5 +545,41 @@ for (const [id, keys, note] of [
   ["stat-reg-offset-a-fix", "MODE 3 2 1 0 0 0 0 0 0 0 1 = 1 0 0 0 0 0 0 0 2 = 1 0 0 0 0 0 0 0 3 = 1 0 0 0 0 0 0 0 4 = 1 0 0 0 0 0 0 0 5 = right up up up up up 3 = 5 = 7 = 9 = 1 1 = AC S:1 5 1 =", "reg A offset"],
 ]) add(5, "heavy", id, keys, note);
 
+// Round 6: button/combo probe fixes (lanes A/B/C, 2027-01-02).
+for (const [id, keys, note] of [
+  ["on-ans-retained", "2 + 3 = ON Ans + 1 =", "Ans survives ON"],
+  ["alpha-xinv-inert", "A:xinv 2 + 3 =", "ALPHA fallthrough inert"],
+  ["alpha-log-inert", "A:log 2 + 3 =", "ALPHA fallthrough inert"],
+  ["empty-sq-fill", "sq 2 =", "empty-base postfix template"],
+  ["empty-sq-plus", "sq + 1 =", "empty-base postfix template"],
+  ["empty-xinv-plus", "xinv + 1 =", "empty-base postfix template"],
+  ["eng-initial-inert", "ENG 1 2 3 4 5 = ENG ENG S:ENG", "initial ENG inert"],
+  ["sd-initial-inert", "S:SD frac 7 down 3 right = S:SD S:SD", "initial mixed toggle inert"],
+  ["solve-empty-inert", "S:CALC 0 =", "SOLVE on blank inert"],
+  ["clr-complete-eq", "S:9 1 = 2 + 3 =", "CLR Complete then blank"],
+  ["fact-sd-inert", "1 0 0 = S:deg SD", "SD inert on FACT"],
+  ["divr-standalone", "1 2 A:frac 5 =", "remainder division Q/R"],
+  ["divr-expression", "5 A:frac 2 + 1 =", "remainder division quotient"],
+  ["divr-negative", "NEG 5 A:frac 2 =", "negative remainder division"],
+  ["var-e-plus", "A:cos left 9 right + 2 =", "9E+2 is variable E"],
+  ["rec-exact-ans", "S:- 2 S:) 3 0 ) = + 1 =", "Rec exact Ans retention"],
+  ["pol-exact-ans", "S:+ 2 S:) 3 ) = + 1 =", "Pol exact Ans retention"],
+  ["rnd-exact", "S:0 1 . 2 3 4 ) =", "Rnd exact fraction"],
+  ["sto-exact-recall", "frac 3 down 4 right = S:RCL B AC 2 * A:B =", "stored exact recall"],
+  ["template-del-10pow", "S:log 3 left DEL 2 right =", "DEL deletes 10^ prefix"],
+  ["dms-plus-exact", "1 deg 3 0 deg + 1 =", "DMS plus exact result"],
+  ["approx-frac-exact", "frac 1 down 3 right S:=", "approx keeps fraction exact"],
+  ["dist-listvar-left", "MODE down 3 4 left", "DIST List/Var left"],
+  ["matrix-dim-left", "MODE 6 1 left", "matrix dim menu left"],
+  ["vector-dim-left", "MODE 8 1 left", "vector dim menu left"],
+  ["table-fprompt-clr", "MODE 7 S:9", "TABLE f prompt CLR"],
+  ["table-fprompt-const", "MODE 7 S:7", "TABLE f prompt CONST"],
+  ["cmplx-int-inert", "MODE 2 3 + 4 ENG int", "integral key eaten in CMPLX"],
+  ["cmplx-abs-zero", "MODE 2 S:hyp 0 =", "Abs(0) is 0"],
+  ["stat-editor-eq-stay", "MODE 3 1 1 0 = 2 0 = 3 0 = up =", "STAT editor = stays"],
+  ["basen-prefix-d-hex", "MODE 4 pow S:3 down 1 9 9 + 1 =", "d prefix in HEX"],
+  ["basen-prefix-b-hex", "MODE 4 pow S:3 down 3 1 0 1 + 1 =", "b prefix in HEX"],
+]) add(6, "button-combos", id, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));
