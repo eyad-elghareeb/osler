@@ -92,6 +92,9 @@ export function renderCloze(
   // then render markdown on the surrounding (non-cloze) text too. Cloze
   // braces MUST survive untouched — they are not markdown.
   const clozeTokens: string[] = [];
+  // A forged `\u0000CLZ0\u0000` in the card text would duplicate the
+  // rendered deletion at restore time; strip token-shaped source first.
+  text = text.replace(/\u0000CLZ\d+\u0000/g, "");
   const withoutCloze = text.replace(
     /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g,
     (_full, idxStr: string, answer: string, hint?: string) => {

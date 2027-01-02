@@ -177,6 +177,10 @@ eq(cloud.resolveContentAsset("https://cdn.test/a.png", CAT, PACK), "https://cdn.
 eq(cloud.renderRichText("![](ecg.png)", CAT, PACK), img(workerUrl("images/ecg.png")), "cloud instance: a rendered image uses the Worker url");
 eq(cloud.renderRichText("![](ecg.png)", CAT, PACK, { resolveAsset: () => "https://cdn.test/x.png" }),
    img("https://cdn.test/x.png"), "cloud instance: an injected resolver still wins");
+// A forged token sentinel in authored text must not duplicate the
+// rendered image (IMG) or fenced block (FENCE, plain-fallback path).
+eq((renderRichText("![](ecg.png) \u0000IMG0\u0000", CAT, PACK).match(/<img /g) ?? []).length, 1, "forged IMG token does not duplicate the image");
+eq((renderRichText("```\nxyzzy\n```\n\u0000FENCE0\u0000", CAT, PACK, { plainFallback: true }).match(/xyzzy/g) ?? []).length, 1, "forged FENCE token does not duplicate the fence");
 if (ambientCloudUrl === undefined) delete process.env.NEXT_PUBLIC_CLOUD_API_URL;
 else process.env.NEXT_PUBLIC_CLOUD_API_URL = ambientCloudUrl;
 

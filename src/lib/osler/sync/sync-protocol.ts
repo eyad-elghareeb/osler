@@ -24,6 +24,26 @@ export const P2P_CHUNK_SIZE = 16_384;
  *  backups and P2P transfers pass through unchanged. */
 export const SYNC_WIRE_MAX_BYTES = 25 * 1024 * 1024;
 
+/** Hard cap on the DECODED JSON, in UTF-16 code units. The wire cap alone
+ *  does not bound memory: LZ77 phrases lengthen as the dictionary grows, so
+ *  a small crafted wire (a backup file someone hands you, a P2P peer's
+ *  offer) expands quadratically — a few kilobytes of repeated-phrase codes
+ *  decode to hundreds of megabytes and freeze or OOM the tab before any
+ *  post-decompression length check could run. 128M code units is past the
+ *  ~100 MB of JSON a full 25 MB wire legitimately carries, so no real
+ *  backup is refused; the decompressor below stops AT the cap instead of
+ *  materialising the expansion first. */
+export const SYNC_DECODED_MAX_CHARS = 128 * 1024 * 1024;
+
+/** Dictionary-node ceiling for the bounded decompressor. Every code adds
+ *  at most two nodes, and a node's phrase length is stored, never copied,
+ *  so node count — not phrase length — is the memory term left to bound.
+ *  A code is `numBits` wide and numBits tracks log2(dictionary size), so
+ *  even a full 25 MB wire carries under ~7M codes; eight million nodes
+ *  (~96 MB of typed arrays, transient) covers every legitimate wire while
+ *  still refusing a dictionary built to exhaust memory. */
+const SYNC_DICTIONARY_MAX_NODES = 8 * 1024 * 1024;
+
 /* ── CRC32 ──────────────────────────────────────────────────────────── */
 
 let crcTable: Uint32Array | null = null;
@@ -47,6 +67,171 @@ export function crc32(str: string): string {
     crc = crcTable![(crc ^ str.charCodeAt(i)) & 0xff] ^ (crc >>> 8);
   }
   return ((crc ^ 0xffffffff) >>> 0).toString(16).toUpperCase().padStart(8, "0");
+}
+
+/* ── Bounded decompression ──────────────────────────────────────────── */
+
+/**
+ * `LZString.decompressFromBase64` with an output ceiling, for wires that
+ * arrive from a file or a peer. The library version builds each dictionary
+ * phrase as a copied string and joins the whole expansion before returning,
+ * so its memory use is the expansion itself — exactly what a crafted wire
+ * inflates. This decoder walks the same format (lz-string 1.5, base64
+ * alphabet, LSB-first codes) but stores the dictionary as a trie —
+ * (prefix node, final code unit, phrase length, first code unit) in typed
+ * arrays — and refuses the moment the output would pass `maxChars`, before
+ * expanding the phrase that crosses it. Returns null on a malformed wire,
+ * like the library; throws only on the caps, so callers can tell "too
+ * large" from "damaged".
+ */
+export function decompressLzBase64Capped(input: string, maxChars: number): string | null {
+  if (!input) return null;
+  const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
+  const valueOf = (index: number): number => {
+    if (index >= input.length) return 0;
+    const v = ALPHABET.indexOf(input.charAt(index));
+    return v < 0 ? 0 : v;
+  };
+
+  // Bit reader: 6-bit values, most-significant bit first (position 32 → 1),
+  // codes assembled least-significant bit first — the library's framing.
+  let dataVal = valueOf(0);
+  let dataPosition = 32;
+  let dataIndex = 1;
+  const readBits = (count: number): number => {
+    let bits = 0;
+    let power = 1;
+    const maxPower = 2 ** count;
+    while (power !== maxPower) {
+      const resb = dataVal & dataPosition;
+      dataPosition >>= 1;
+      if (dataPosition === 0) {
+        dataPosition = 32;
+        dataVal = valueOf(dataIndex++);
+      }
+      if (resb > 0) bits |= power;
+      power <<= 1;
+    }
+    return bits;
+  };
+
+  // Trie dictionary. Node 0..2 are the format's reserved markers; a literal
+  // node has prefix -1. Arrays double up to the node ceiling.
+  let capacity = 1024;
+  let prefix = new Int32Array(capacity).fill(-1);
+  let finalChar = new Uint16Array(capacity);
+  let firstChar = new Uint16Array(capacity);
+  let phraseLen = new Int32Array(capacity);
+  const addNode = (nodePrefix: number, ch: number, len: number, first: number): number => {
+    if (dictSize >= SYNC_DICTIONARY_MAX_NODES) {
+      throw new Error("Sync payload expands past the dictionary limit");
+    }
+    if (dictSize >= capacity) {
+      capacity *= 2;
+      const grownPrefix = new Int32Array(capacity).fill(-1);
+      grownPrefix.set(prefix); prefix = grownPrefix;
+      const grownFinal = new Uint16Array(capacity);
+      grownFinal.set(finalChar); finalChar = grownFinal;
+      const grownFirst = new Uint16Array(capacity);
+      grownFirst.set(firstChar); firstChar = grownFirst;
+      const grownLen = new Int32Array(capacity);
+      grownLen.set(phraseLen); phraseLen = grownLen;
+    }
+    const index = dictSize++;
+    prefix[index] = nodePrefix;
+    finalChar[index] = ch;
+    phraseLen[index] = len;
+    firstChar[index] = first;
+    return index;
+  };
+
+  let dictSize = 3;
+  let enlargeIn = 4;
+  let numBits = 3;
+
+  const firstCode = readBits(2);
+  let first: number;
+  if (firstCode === 0) first = readBits(8);
+  else if (firstCode === 1) first = readBits(16);
+  else if (firstCode === 2) return "";
+  else return null;
+
+  // dictionary[3] is the first character; w starts there.
+  let w = addNode(-1, first, 1, first);
+  const out: string[] = [String.fromCharCode(first)];
+  let outLen = 1;
+  if (outLen > maxChars) throw new Error("Sync payload expands past the decoded size limit");
+
+  const expand = (node: number): string => {
+    // Walk the prefix chain collecting code units back to front. The
+    // caller has already checked phraseLen against the remaining cap, so
+    // this allocation is bounded by maxChars in total across the decode.
+    const chars = new Array<number>(phraseLen[node]);
+    let at = phraseLen[node];
+    let current = node;
+    while (current >= 0) {
+      chars[--at] = finalChar[current];
+      current = prefix[current];
+    }
+    let text = "";
+    for (let i = 0; i < chars.length; i += 8192) {
+      text += String.fromCharCode(...chars.slice(i, i + 8192));
+    }
+    return text;
+  };
+
+  for (;;) {
+    if (dataIndex > input.length) return "";
+    let code = readBits(numBits);
+    if (code === 0 || code === 1) {
+      const ch = readBits(code === 0 ? 8 : 16);
+      code = addNode(-1, ch, 1, ch);
+      enlargeIn--;
+    } else if (code === 2) {
+      return out.join("");
+    }
+    if (enlargeIn === 0) {
+      enlargeIn = 2 ** numBits;
+      numBits++;
+    }
+
+    let entry: number;
+    let entryIsNewPhrase = false;
+    if (code < dictSize && phraseLen[code] > 0) {
+      entry = code;
+    } else if (code === dictSize) {
+      // The KwKwK case: entry = w + first(w). It is not in the dictionary
+      // yet; the node built for it below becomes dictionary[dictSize],
+      // which is exactly the phrase the format adds after outputting it.
+      entry = -1;
+      entryIsNewPhrase = true;
+    } else {
+      return null;
+    }
+
+    const entryLen = entryIsNewPhrase ? phraseLen[w] + 1 : phraseLen[entry];
+    if (outLen + entryLen > maxChars) {
+      throw new Error("Sync payload expands past the decoded size limit");
+    }
+    const entryFirst = entryIsNewPhrase ? firstChar[w] : firstChar[entry];
+
+    if (entryIsNewPhrase) {
+      entry = addNode(w, entryFirst, entryLen, firstChar[w]);
+      out.push(expand(entry));
+      outLen += entryLen;
+      // The added phrase IS the entry, so no second node is appended.
+    } else {
+      out.push(expand(entry));
+      outLen += entryLen;
+      addNode(w, entryFirst, phraseLen[w] + 1, firstChar[w]);
+    }
+    enlargeIn--;
+    w = entry;
+    if (enlargeIn === 0) {
+      enlargeIn = 2 ** numBits;
+      numBits++;
+    }
+  }
 }
 
 /* ── Sanitize ───────────────────────────────────────────────────────── */
@@ -97,6 +282,30 @@ export function encode(payload: SyncPayload): string {
   return `${SYNC_PROTOCOL_VERSION}!${lenStr}!${checksum}!${compressed}`;
 }
 
+/**
+ * The one payload shape every envelope must carry. `typeof null` is
+ * "object" and an array is an object too, so the old `typeof payload.data
+ * !== "object"` test waved both through to the merge, which then read keys
+ * off null (or merged array indices as storage keys). The legacy and raw
+ * paths checked nothing at all. All three refuse here, once.
+ */
+function parsePayload(json: string): SyncPayload {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(json);
+  } catch (e) {
+    throw new Error("JSON parse error: " + (e as Error).message);
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Decompressed data is not a JSON object");
+  }
+  const data = (payload as SyncPayload).data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("Missing payload.data");
+  }
+  return payload as SyncPayload;
+}
+
 export function decode(wire: string): SyncPayload {
   if (!wire || typeof wire !== "string") throw new Error("Empty or non-string sync data");
   if (wire.length > SYNC_WIRE_MAX_BYTES) {
@@ -119,18 +328,11 @@ export function decode(wire: string): SyncPayload {
       const actualCrc = crc32(base64);
       if (actualCrc !== expectedCrc) throw new Error(`CRC mismatch: expected ${expectedCrc}, got ${actualCrc}`);
       if (!/^[A-Za-z0-9+/=]+$/.test(base64)) throw new Error("Invalid base64 characters");
-      const jsonStr = LZString.decompressFromBase64(base64);
+      const jsonStr = decompressLzBase64Capped(base64, SYNC_DECODED_MAX_CHARS);
       if (!jsonStr) throw new Error("Decompression failed");
       const trimmedJson = jsonStr.trim();
       if (!trimmedJson.startsWith("{") || !trimmedJson.endsWith("}")) throw new Error("Decompressed data is not a JSON object");
-      let payload: SyncPayload;
-      try {
-        payload = JSON.parse(trimmedJson);
-      } catch (e) {
-        throw new Error("JSON parse error: " + (e as Error).message);
-      }
-      if (!payload || typeof payload.data !== "object") throw new Error("Missing payload.data");
-      return payload;
+      return parsePayload(trimmedJson);
     }
   }
 
@@ -145,11 +347,15 @@ export function decode(wire: string): SyncPayload {
       const hex = sum.toString(16).toUpperCase().padStart(4, "0");
       if (hex === legacyChecksum && legacyBase64.length === parseInt(legacyLen, 10)) {
         if (/^[A-Za-z0-9+/=]+$/.test(legacyBase64)) {
-          try {
-            const json = LZString.decompressFromBase64(legacyBase64);
-            if (json) return JSON.parse(json.trim());
-          } catch {
-            /* fall through */
+          // Outside the try: the expansion cap is a refusal with its own
+          // message, not corruption to fall through from.
+          const json = decompressLzBase64Capped(legacyBase64, SYNC_DECODED_MAX_CHARS);
+          if (json) {
+            try {
+              return parsePayload(json.trim());
+            } catch {
+              /* fall through */
+            }
           }
         }
       }
@@ -159,16 +365,16 @@ export function decode(wire: string): SyncPayload {
 
   /* Raw base64 fallback */
   if (/^[A-Za-z0-9+/=]+$/.test(trimmed)) {
-    const rawJson = LZString.decompressFromBase64(trimmed);
+    const rawJson = decompressLzBase64Capped(trimmed, SYNC_DECODED_MAX_CHARS);
     if (rawJson) {
       const rawTrimmed = rawJson.trim();
       try {
-        return JSON.parse(rawTrimmed);
+        return parsePayload(rawTrimmed);
       } catch {
         const lastBrace = rawTrimmed.lastIndexOf("}");
         if (lastBrace > 0) {
           try {
-            return JSON.parse(rawTrimmed.substring(0, lastBrace + 1));
+            return parsePayload(rawTrimmed.substring(0, lastBrace + 1));
           } catch {
             /* fall through */
           }
