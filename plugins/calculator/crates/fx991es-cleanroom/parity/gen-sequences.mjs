@@ -595,5 +595,26 @@ for (const [id, keys, note] of [
   ["eng-calc-prompt", "A:X + 1 CALC ENG", "ENG at CALC prompt"],
 ]) add(7, "round7", id, keys, note);
 
+// Round 8 lane A: TABLE template geometry, nested-template
+// vertical layout, lone-`)`/factorial cursor (2027-01-02).
+for (const [id, keys, note] of [
+  ["table-frac-template", "MODE 7 frac 1 down 2", "TABLE fraction template"],
+  ["table-frac-x", "MODE 7 frac A:X down 2", "TABLE fraction with X"],
+  ["table-sqrt-frac", "MODE 7 sqrt frac 1 down 2", "TABLE radicand fraction"],
+  ["table-pow-frac", "MODE 7 A:X pow frac 1 down 2", "TABLE exponent fraction"],
+  ["table-abs-bars", "MODE 7 S:hyp A:X", "TABLE Abs bars"],
+  ["table-sin-frac", "MODE 7 sin frac A:X down 2", "TABLE sin of fraction"],
+  ["table-int-eaten", "MODE 7 int A:X right 0 right 1", "integral key eaten in TABLE"],
+  ["table-frac-exit", "MODE 7 frac 1 down 2 right + 3", "TABLE fraction exit then operator"],
+  ["nest-frac-sin", "frac sin 1 right down 2", "function in numerator, no close bracket"],
+  ["nest-frac-tenpow", "frac S:log 2 right down 3", "10^ in numerator small base"],
+  ["nest-tenpow-frac", "S:log frac 1 down 2", "10^ tall fraction exponent"],
+  ["nest-frac-logbase", "frac logbase 2 right 3 right down 4", "log-base in numerator"],
+  ["lone-rparen", ")", "lone close paren full-size"],
+  ["lone-rparen-digit", ") 5", "lone close paren then digit"],
+  ["lone-factorial", "S:xinv", "lone factorial full-size"],
+  ["lone-factorial-digit", "S:xinv 5", "lone factorial then digit"],
+]) add(8, "round8-laneA", id, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

@@ -1616,11 +1616,17 @@ impl Calc {
             let root = matches!(text, "√(" | "∛(");
             let function = text.ends_with('(')
                 && text.chars().next().is_some_and(|c| c.is_alphabetic());
-            if (in_frac_slot && (root || function || text == "("))
+            if (in_frac_slot && (root || function || text == "(" || text == "log_["))
                 || (slot_start && text == "^")
             {
                 self.pending_stmts.clear();
-                let inserted = if root || function || text == "(" {
+                let inserted = if text == "log_[" {
+                    // Log-base template in a fraction slot is
+                    // closed up front (`log_[]()/`), or the
+                    // outer slash is captured as a fraction in
+                    // the base (black-box `(log_2(3))/4`).
+                    format!("{text}]()")
+                } else if root || function || text == "(" {
                     format!("{text})")
                 } else {
                     text.to_string()
@@ -2654,6 +2660,29 @@ impl Calc {
                         }
                         return;
                     }
+                    // A function argument filling a fraction
+                    // numerator: ▶ drops to the outer
+                    // denominator (`sin(1)/` ▶, black-box),
+                    // unlike a radicand, which ▶ leaves inside
+                    // the numerator (`√(2)3/`).
+                    SlotKind::Arg if self.cursor == slot.end
+                        && template_slots(&self.expr).into_iter().any(|n| {
+                            n.kind == SlotKind::FracNum
+                                && n.start <= slot.outer_start
+                                && slot.outer_end <= n.end
+                        }) =>
+                    {
+                        if let Some(num) = template_slots(&self.expr).into_iter().find(|n| {
+                            n.kind == SlotKind::FracNum
+                                && n.start <= slot.outer_start
+                                && slot.outer_end <= n.end
+                        }) {
+                            if let Some(den) = self.slot_pair(&num, SlotKind::FracDen) {
+                                self.cursor = den.start;
+                                return;
+                            }
+                        }
+                    }
                     SlotKind::FracNum if self.cursor == slot.end => {
                         if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
                             self.cursor = den.start;
@@ -3083,6 +3112,20 @@ impl Calc {
                         return;
                     }
                     SlotKind::Exponent => {
+                        // An exponent filling a fraction
+                        // numerator: ▼ drops to the outer
+                        // denominator (`2^3/` ▼, black-box).
+                        if let Some(num) = self.slots_at_cursor().into_iter().find(|n| {
+                            n.kind == SlotKind::FracNum
+                                && n.start <= slot.outer_start
+                                && slot.outer_end <= n.end
+                        }) {
+                            if let Some(den) = self.slot_pair(&num, SlotKind::FracDen) {
+                                self.cursor = den.start;
+                                self.exited.clear();
+                                return;
+                            }
+                        }
                         if self.cursor == slot.end && !self.exited.contains(&slot) {
                             self.exited.push(slot);
                         } else {
@@ -3094,6 +3137,24 @@ impl Calc {
                         return;
                     }
                     SlotKind::Arg | SlotKind::RootBody => {
+                        // A function argument filling a fraction
+                        // numerator: ▼ drops straight to the
+                        // outer denominator (`sin(1)/` ▼, then a
+                        // digit fills the denominator), it does
+                        // not exit past the fraction.
+                        if slot.kind == SlotKind::Arg {
+                            if let Some(num) = self.slots_at_cursor().into_iter().find(|s| {
+                                s.kind == SlotKind::FracNum
+                                    && s.start <= slot.outer_start
+                                    && slot.outer_end <= s.end
+                            }) {
+                                if let Some(den) = self.slot_pair(&num, SlotKind::FracDen) {
+                                    self.cursor = den.start;
+                                    self.exited.clear();
+                                    return;
+                                }
+                            }
+                        }
                         self.cursor = slot.end;
                         self.exit_delimited_box(&slot);
                         self.exited.clear();
@@ -6284,6 +6345,169 @@ impl Calc {
             }
         }
     }
+
+    /// TABLE f(X)=/g(X)= template editing (black-box round 8):
+    /// the prompt is a template editor like COMP, not flat text.
+    /// The fraction key opens a numerator box (`/` with the
+    /// cursor before it), ▼/▶ drop to the denominator, ▲ rises
+    /// back to the numerator end, ▶ leaves a log base for its
+    /// argument and steps through calculus slots. The input
+    /// string keeps the COMP spelling (`1/2`, `log_[2](X`,
+    /// `∫(X,0,1`, `Abs(X`) so rendering and evaluation share
+    /// the COMP paths.
+    fn table_template_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) -> bool {
+        if !matches!(kind, PromptKind::TableFunc(_)) || self.shift || self.alpha {
+            return false;
+        }
+        let cur = self.prompt_cursor.min(input.len());
+        // Fraction key.
+        if code == 5 {
+            let prev = input[..cur].chars().last();
+            if prev == Some('^') {
+                // Exponent fraction is group-scoped, as in COMP
+                // (`2^{1/2}`, `10^{1/2}`).
+                input.insert_str(cur, &format!("{GROUP_OPEN}/{GROUP_CLOSE}"));
+                self.prompt_cursor = cur + GROUP_OPEN.len_utf8();
+            } else if prev.is_some_and(|c| c.is_alphanumeric() || matches!(c, ')' | '²' | '³' | '!' | 'π' | '°')) {
+                input.insert(cur, '/');
+                self.prompt_cursor = cur + 1;
+            } else if input[..cur].matches('(').count() > input[..cur].matches(')').count()
+            {
+                // Fraction inside a template argument / radicand
+                // / log base is group-scoped (`sin({X/2})`,
+                // `√({1/2})`, `log_[{1/2}]`), so ▼ stays inside
+                // the template instead of closing it.
+                input.insert_str(cur, &format!("{GROUP_OPEN}/{GROUP_CLOSE}"));
+                self.prompt_cursor = cur + GROUP_OPEN.len_utf8();
+            } else {
+                input.insert(cur, '/');
+                self.prompt_cursor = cur;
+            }
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        if code == 54 || code == 39 {
+            // Log base: ▼ enters the argument, as in COMP.
+            if code == 54 && Self::table_log_base_open(&input, cur) {
+                input.insert_str(cur, "](");
+                self.prompt_cursor = cur + 2;
+                self.screen = Screen::Prompt { label, input, kind };
+                return true;
+            }
+            if code == 54 {
+                // Numerator -> denominator: the next slash with
+                // no operator between cursor and it. Close any
+                // unclosed template in the numerator first
+                // (`sin(1/` ▼ is `sin(1)/` in the denominator).
+                if let Some(slash) = input[cur..].find('/').map(|i| cur + i) {
+                    let between = &input[cur..slash];
+                    if !between.contains(['+', '-', '×', '÷', ',', '=']) {
+                        let opens = input[..slash].matches('(').count();
+                        let closes = input[..slash].matches(')').count();
+                        // A group-scoped slash is inside its
+                        // template: ▼ only moves to its
+                        // denominator, closing nothing.
+                        if input[..slash].contains(GROUP_OPEN)
+                            && !input[..slash].contains(GROUP_CLOSE)
+                        {
+                            self.prompt_cursor = slash + 1;
+                            self.screen = Screen::Prompt { label, input, kind };
+                            return true;
+                        }
+                        let mut at = slash;
+                        for _ in closes..opens {
+                            // Only close templates opened in this
+                            // numerator: a slash inside a radicand
+                            // (`√(1/2`) is the inner fraction's.
+                            if input[..slash].rfind('(').is_some_and(|o| {
+                                input[o..slash].contains("√(") || input[o..slash].contains("∛(")
+                            }) && opens - closes == 1 {
+                                break;
+                            }
+                            input.insert(at, ')');
+                            at += 1;
+                        }
+                        self.prompt_cursor = at + 1;
+                        self.screen = Screen::Prompt { label, input, kind };
+                        return true;
+                    }
+                }
+                // ▼ in a denominator / elsewhere stays put.
+                self.screen = Screen::Prompt { label, input, kind };
+                return true;
+            }
+            // ▲: denominator -> numerator end.
+            if let Some(slash) = input[..cur].rfind('/') {
+                let between = &input[slash + 1..cur];
+                if !between.contains(['+', '-', '×', '÷', ',', '=']) {
+                    self.prompt_cursor = slash;
+                    self.screen = Screen::Prompt { label, input, kind };
+                    return true;
+                }
+            }
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        false
+    }
+
+    /// Cursor is in an unclosed log-base box (`log_[2`).
+    fn table_log_base_open(input: &str, cur: usize) -> bool {
+        match input[..cur].rfind("log_[") {
+            Some(at) => !input[at..cur].contains("](") && !input[cur..].starts_with("]("),
+            None => false,
+        }
+    }
+
+    /// ▶ in the TABLE function prompt, template-aware: returns
+    /// true when it handled the key (log base, calculus slot,
+    /// fraction numerator, unclosed template at the end).
+    fn table_right(&mut self, label: String, mut input: String, kind: PromptKind) -> bool {
+        let cur = self.prompt_cursor.min(input.len());
+        if Self::table_log_base_open(&input, cur) {
+            input.insert_str(cur, "](");
+            self.prompt_cursor = cur + 2;
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        // Calculus slots: ▶ at a slot end inserts the separator
+        // (or the closing paren after the last slot).
+        for (tok, slots) in [("∫(", 3usize), ("Σ(", 3), ("∏(", 3), ("d/dx(", 2)] {
+            if let Some(at) = input[..cur].rfind(tok) {
+                let rest = &input[at + tok.len()..cur];
+                if !rest.contains(')') && cur >= input.len() {
+                    let commas = rest.matches(',').count();
+                    if commas + 1 < slots {
+                        input.insert(cur, ',');
+                    } else {
+                        input.insert(cur, ')');
+                    }
+                    self.prompt_cursor = cur + 1;
+                    self.screen = Screen::Prompt { label, input, kind };
+                    return true;
+                }
+            }
+        }
+        // Fraction numerator end: ▶ drops to the denominator.
+        if input[cur..].starts_with('/') {
+            self.prompt_cursor = cur + 1;
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        // ▶ at the end of an unclosed template stays (it leaves
+        // the box); the recorded wrap-to-start is for a plain
+        // finished function.
+        if cur >= input.len()
+            && (input.matches('(').count() > input.matches(')').count()
+                || ((input.contains('/') || input.contains('^'))
+                    && !input.ends_with(['/', '^'])))
+        {
+            self.screen = Screen::Prompt { label, input, kind };
+            return true;
+        }
+        false
+    }
+
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
         if code == 66 && self.shift && matches!(kind, PromptKind::DistParam) {
             self.shift = false; self.alpha = false;
@@ -6324,9 +6548,19 @@ impl Calc {
             }
             return;
         }
+        // TABLE template keys (fraction, ▲/▼ slot moves).
+        if self.table_template_press(label.clone(), input.clone(), kind.clone(), code) {
+            return;
+        }
         // TABLE function prompt cursor: ◀ moves left a token, ▶
         // moves right and wraps from the end to the start
         // (recorded); typing inserts at the cursor.
+        if matches!(kind, PromptKind::TableFunc(_)) && code == 55
+            && self.table_right(label.clone(), input.clone(), kind.clone())
+        {
+            self.shift = false; self.alpha = false;
+            return;
+        }
         if matches!(kind, PromptKind::TableFunc(_)) && matches!(code, 38 | 55) {
             self.shift = false; self.alpha = false;
             let cur = self.prompt_cursor.min(input.len());
@@ -6490,6 +6724,12 @@ impl Calc {
             let alpha = self.alpha;
             self.shift = false; self.alpha = false;
             let text = self.prompt_key_text(code, shift, alpha);
+            // ∫ / d/dx / Σ templates do not exist in the TABLE
+            // function prompt: the keys are eaten (black-box
+            // `f(X)=∫` stays `f(X)=`, `∫X` is just `X`).
+            let text = if matches!(kind, PromptKind::TableFunc(_))
+                && (code == 22 || (shift && code == 86))
+            { "" } else { text };
             // SHIFT+digit eaten in DIST prompt (SHIFT+0 Rnd excepted)
             let text = if matches!(kind, PromptKind::DistParam) && shift
                 && matches!(code, 0|16|32|1|17|33|2|18|34) { "" } else { text };
@@ -8325,8 +8565,10 @@ impl Calc {
                     let text = format!("{label}{input}");
                     let cur = self.prompt_cursor.min(input.len());
                     let cursor = label.len() + cur;
-                    let ok = crate::mathio::try_render_flat_abs(
-                        &mut screen, &text, Some(cursor),
+                    // Abs( draws its bars in the TABLE prompt
+                    // too (black-box `f(X)=|X|`), like COMP.
+                    let ok = crate::mathio::try_render(
+                        &mut screen, &text, Some(cursor), &[], None,
                     );
                     // Recorded cursor faces the generic inverted
                     // cell misses: at the start of the function

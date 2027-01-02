@@ -714,6 +714,10 @@ const CASES: &[(&str, &str, &str)] = &[
     ("table reciprocal err row", "MODE 7 1 / A:X = = NEG 1 = 1 = 1 =", "-1  -1\n0  ERROR\n1  1"),
     ("table start gt end", "MODE 7 A:X = = 3 = 1 = 1 =", "Math ERROR"),
     ("table cap mem", "MODE 7 A:X = = 1 = 1 0 0 = 1 =", "Insufficient MEM"),
+    // Round 8 lane A: TABLE template editor + lone glyphs.
+    ("table frac template", "MODE 7 frac A:X down 2 = = 1 = 3 = 1 =", "1  0.5\n2  1\n3  1.5"),
+    ("lone rparen syntax", ") =", "Syntax ERROR"),
+    ("lone factorial syntax", "S:xinv =", "Syntax ERROR"),
     // VERIFY
     ("verify sqrt", "MODE down 2 4 sqrt 9 right A:CALC 1 2 =", "TRUE"),
     ("verify gt", "MODE down 2 3 S:6 3 2 =", "TRUE"),

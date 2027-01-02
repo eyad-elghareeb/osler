@@ -2131,3 +2131,34 @@ as round 7 (all exact): 571 total. Frame corpus re-verified
 not whole-device 100% parity. WASM rebuilt under its
 content-hashed name (sha256 73e1339aeee0...), plugin version
 1.3.7.
+
+## Remaining-diffs round 8, lane A (2027-01-02)
+
+Lane A categories: TABLE f(x) template geometry,
+nested-template vertical layout, lone-`)`/factorial cursor.
+103 constructed probe sequences found 47 settled diffs against
+the round-7 build; after the fixes 100 are exact/blink-only and
+3 settled diffs remain (TABLE log-base fraction argument face,
+integral bounds spacing with a fraction integrand, TABLE
+log-argument ▶ cursor face). Fixes by class:
+the TABLE f(X)=/g(X)= prompt is a template editor (fraction
+key opens a numerator box, ▼/▲/▶ slot moves, log-base ▶ enters
+the argument, calculus slots step, Abs draws bars, ∫/d/dx/Σ
+keys are eaten); lone `)` and leading `!` are full-size glyphs
+with the ordinary cursor, not the flat fallback; `10^`/`e^`
+base sits five rows below the exponent's bottom however tall
+the exponent is, with the 5-row small base in a fraction
+numerator; a function argument in a small slot draws no
+closing bracket; small-slot parens are full cells; subscript
+drop is two rows higher in a small slot; function/exponent
+boxes filling a fraction numerator drop ▼/▶ to the outer
+denominator; log-base templates inserted in a fraction slot
+are closed up front so the outer slash is not captured.
+
+16 representative fixed sequences entered the denominator as
+round 8 lane A (13 exact, 3 blink-only): 587 total, 456 exact,
+36 blink-only, 95 AC Break, **0 settled diffs** in the
+denominator (settled denominator 492). AC-Break sequences pin
+no settled frame. Still not whole-device 100% parity. WASM
+rebuilt under its content-hashed name (sha256
+f7f13ffe3507...), plugin version 1.3.8.
