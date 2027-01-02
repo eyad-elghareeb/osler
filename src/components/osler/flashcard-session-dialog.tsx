@@ -225,12 +225,21 @@ export function FlashcardSessionDialog({
    *  behaviour being replaced. */
   const deckStudyCount = React.useMemo(() => collapseToCards(reviewIds, 0).length, [reviewIds]);
 
-  // A group that has just been emptied (the session you were in scheduled it
-  // away) must not leave the dialog showing zero cards with no way back except
-  // picking another pill. Fall back to the whole deck.
+  // A group that no longer holds any cards (the deck changed under the
+  // dialog, or its bucket vanished) must not leave the dialog showing zero
+  // cards with no way back except picking another pill. Fall back to the
+  // whole deck.
+  //
+  // Keyed on the group's own emptiness, NOT on the picked count: a group
+  // whose cards are all scheduled into the future picks zero under the
+  // "due" scope, and resetting on that zero bounced the student's pill tap
+  // straight back to the whole deck in the same commit where the scope
+  // fallback below would have moved "due" -> "all" and made the group
+  // startable. While the deck is still loading every count reads zero, so
+  // the fallback also waits for the cards to arrive.
   React.useEffect(() => {
-    if (group !== UNFILED && count === 0) setGroup(UNFILED);
-  }, [group, count]);
+    if (group !== UNFILED && !loading && counts.all === 0) setGroup(UNFILED);
+  }, [group, loading, counts.all]);
 
   // Same rule for the scope: finishing the due queue and pressing "New
   // session" used to reopen the sheet on an empty "Due" scope with Start

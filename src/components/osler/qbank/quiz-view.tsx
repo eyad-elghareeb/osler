@@ -366,7 +366,8 @@ export function QuizView({
     [articleTree, isExamMode, q, activeItemProp],
   );
   const [toolsOpen, setToolsOpen] = React.useState(false);
-  const [ankiExportOpen, setAnkiExportOpen] = React.useState(false);
+  const [exportDialogOpen, setExportDialogOpen] = React.useState(false);
+  const [pluginActionsOpen, setPluginActionsOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
   // Tracks settings panels the SESSION TOUR auto-opened, so the panel is
@@ -1328,7 +1329,7 @@ export function QuizView({
       // so this cannot strand keyboard resume). Paused outranks panel
       // toggles below: with a panel open the surface gate used to reject
       // the pause shortcut and the paused branch swallowed the toggle.
-      if ((toolsOpen || reportOpen || articlePickerOpen || walkthroughOpen)) return;
+      if ((toolsOpen || reportOpen || articlePickerOpen || walkthroughOpen || exportDialogOpen || pluginActionsOpen)) return;
       if (showShortcuts) {
         if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts(false); }
         return;
@@ -1344,7 +1345,7 @@ export function QuizView({
       // Open surfaces own the keyboard: calculator/lab/settings/nav/AI/notes
       // keystrokes must not also act on the session behind them. Only the
       // toggle that closes the open surface answers. Modal surfaces
-      // (tools/report/article/walkthrough) outrank panel toggles: a report
+      // (tools/report/article/walkthrough/anki-export) outrank panel toggles: a report
       // dialog over an open notes panel must not let the notes toggle act
       // behind the modal.
       const surfaceToggle = calculatorOpen ? "qbank.calculator"
@@ -1446,7 +1447,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough, calculatorOpen, labValuesOpen, quizSettingsOpen, aiAssistantOpen, notesOpen, navOpenMobile, showShortcuts, toolsOpen, reportOpen, articlePickerOpen, walkthroughOpen, parentDialogOpen]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough, calculatorOpen, labValuesOpen, quizSettingsOpen, aiAssistantOpen, notesOpen, navOpenMobile, showShortcuts, toolsOpen, reportOpen, articlePickerOpen, walkthroughOpen, exportDialogOpen, pluginActionsOpen, parentDialogOpen]);
 
   React.useEffect(() => {
     if (!showShortcuts) return;
@@ -2293,7 +2294,7 @@ export function QuizView({
                     // tools row does not grow and shift when the answer
                     // lands; the dialog itself stays gated on submitted.
                     <ToolButton
-                      onClick={() => { haptic("light"); setAnkiExportOpen(true); }}
+                      onClick={() => { haptic("light"); setExportDialogOpen(true); }}
                       icon={Download}
                       title={t("anki.export")}
                       disabled={!submitted}
@@ -2309,6 +2310,7 @@ export function QuizView({
             {questionActionsAllowed && (
               <PluginActionMenu
                 surface="question"
+                onOpenChange={setPluginActionsOpen}
                 placement="top"
                 disabled={!submitted}
                 disabledTitle={t("plugins.actionsAfterReveal")}
@@ -2456,6 +2458,7 @@ export function QuizView({
             {questionActionsAllowed && (
               <PluginActionMenu
                 surface="question"
+                onOpenChange={setPluginActionsOpen}
                 placement="top"
                 disabled={!submitted}
                 disabledTitle={t("plugins.actionsAfterReveal")}
@@ -2536,7 +2539,7 @@ export function QuizView({
                         <SessionToolRow
                           icon={Download}
                           label={t("anki.export")}
-                          onClick={() => { haptic("light"); setToolsOpen(false); setAnkiExportOpen(true); }}
+                          onClick={() => { haptic("light"); setToolsOpen(false); setExportDialogOpen(true); }}
                         />
                       )}
                       {!isExamMode && (
@@ -2747,8 +2750,8 @@ export function QuizView({
       </AnimatePresence>
 
       <AnkiExportDialog
-        open={ankiExportOpen && !isExamMode && submitted}
-        onOpenChange={setAnkiExportOpen}
+        open={exportDialogOpen && !isExamMode && submitted}
+        onOpenChange={setExportDialogOpen}
         refs={q ? [q.d1BankId
           ? ({ kind: "bank-question", bankId: q.d1BankId, id: q.id } as AnkiRef)
           : ({ kind: "question", uid: q.sourceUid ?? activeItem.uid, path: q.sourcePath, id: q.id } as AnkiRef)] : []}

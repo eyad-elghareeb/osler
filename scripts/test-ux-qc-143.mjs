@@ -1,87 +1,87 @@
 #!/usr/bin/env node
 /**
- * QC round (student surfaces) guard: every disclosure names its region.
+ * QC hardening round (2027-01-02) guard.
  *
- * Measured before: student disclosures across the dashboard, QBank,
- * Library, exam player and onboarding announced aria-expanded with no
- * aria-controls naming what they expand — the same defect UX round 5
- * fixed for admin/cohort/settings (test-ux-qc-142), left standing on
- * the student side. A screen-reader student heard "expanded" with no
- * way to jump to the region that appeared.
+ * Measured in source against the session surfaces, because both defects are
+ * state-machine wiring that a screenshot cannot show:
  *
- * The pattern follows the codebase's own precedents: combobox and the
- * settings AI section point aria-controls at the region only while it
- * is mounted; the onboarding goal step keeps its region in the DOM so
- * the reference never dangles. Each pair below pins both halves — the
- * control's aria-controls and the region's id — so removing either
- * side fails here instead of silently un-wiring the disclosure.
+ * 1. Flashcard session dialog: picking a subdeck/tag group whose cards are
+ *    all scheduled into the future (scope "due" picks zero) bounced the
+ *    selection straight back to the whole deck. The group fallback keyed on
+ *    the picked count, so it fired in the same commit as the scope fallback
+ *    that would have moved "due" -> "all" and made the group startable.
+ *    The group may only fall back when the group itself has no cards.
+ *
+ * 2. Anki export dialog keyboard leak: both study surfaces enumerate the
+ *    overlays that own the keyboard, and the Anki export dialog - added
+ *    later, openable from inside a flashcard session and from a submitted
+ *    QBank question - was in neither list. Digits/Space/arrows rated,
+ *    flipped and navigated the session hidden behind the modal. The
+ *    contextual plugin-actions menu (#1183) had the same shape: its open
+ *    state was internal, so no host could gate on it at all.
  */
 import { readFileSync } from "node:fs";
 
-const CLAIM = "source: the student component text named below, read from the working tree";
+const CLAIM = "source: the flashcard/qbank session component text named below, read from the working tree";
 void CLAIM;
 
 const failures = [];
 const read = (f) => readFileSync(f, "utf8");
 const check = (name, ok) => { if (!ok) failures.push(name); };
 
-// [file, aria-controls wiring, region id]
-const pairs = [
-  // Dashboard daily-goal custom target (mirrors onboarding goal-step).
-  ["src/components/osler/daily-goal-dialog.tsx", 'aria-controls="daily-goal-custom"', 'id="daily-goal-custom"'],
-  // Library mobile folder card.
-  ["src/components/osler/library.tsx", "aria-controls={!isCollapsed ? regionId : undefined}", "id={regionId}"],
-  // Folder tree shared by Library/Notes: chevron and row both expand.
-  ["src/components/osler/folder-tree-nav.tsx", "aria-controls={expanded ? regionId : undefined}", "id={regionId}"],
-  ["src/components/osler/folder-tree-nav.tsx", "aria-controls={isBranch && expanded ? regionId : undefined}", "id={regionId}"],
-  // QBank results mastery bucket.
-  ["src/components/osler/qbank/results-view.tsx", "aria-controls={open ? regionId : undefined}", "id={regionId}"],
-  // QBank review: per-row explanation and per-group collapse.
-  ["src/components/osler/qbank/review-tab.tsx", "aria-controls={whyId}", "id={whyId}"],
-  ["src/components/osler/qbank/review-tab.tsx", "aria-controls={!isCollapsed ? `review-group-${groupIndex}` : undefined}", "id={`review-group-${groupIndex}`}"],
-  // QBank tracker behaviour card.
-  ["src/components/osler/qbank/tracker-tab.tsx", 'aria-controls={behaviourOpen ? "tracker-behaviour" : undefined}', 'id="tracker-behaviour"'],
-  // D1 bank subtopics (index ids: topic names carry spaces/Arabic,
-  // which would split the IDREF list).
-  ["src/components/osler/qbank/d1-custom-builder.tsx", "aria-controls={expanded ? `d1-subtopics-${bankPos}-${topicIndex}` : undefined}", "id={`d1-subtopics-${bankPos}-${topicIndex}`}"],
-  // Session-start chapters (both auto-preview and manual-grid branches
-  // carry the id; only one mounts at a time).
-  ["src/components/osler/session-start-dialog.tsx", 'aria-controls={chaptersOpen ? "launch-chapters-region" : undefined}', 'id="launch-chapters-region"'],
-  // AI assistant settings panel.
-  ["src/components/osler/ai-assistant.tsx", 'aria-controls={showSettings ? "ai-assistant-settings" : undefined}', 'id="ai-assistant-settings"'],
-  // Cohort switcher semester list.
-  ["src/components/osler/cohort-switcher.tsx", "aria-controls={isExpanded ? `cohort-semesters-${cohort.cohortId}` : undefined}", "id={`cohort-semesters-${cohort.cohortId}`}"],
-  // Exam/quiz proximity sidebar: rail toggle and footer toggle.
-  ["src/components/osler/qbank/quiz-view.tsx", 'aria-controls="qbank-proximity-panel"', 'id="qbank-proximity-panel"'],
-  // Shared AnimatedDisclosure primitive (session-start filters, settings).
-  ["src/components/osler/ui-primitives/overlays.tsx", "aria-controls={open ? regionId : undefined}", "id={regionId}"],
-  // PDF reader annotation bar menu + colour palette popups.
-  ["src/components/osler/pdf-reader/annotations-bar.tsx", 'aria-controls={menu ? "pdf-annotations-menu" : undefined}', 'id="pdf-annotations-menu"'],
-  ["src/components/osler/pdf-reader/annotations-bar.tsx", 'aria-controls={palette ? "pdf-annotations-palette" : undefined}', 'id="pdf-annotations-palette"'],
-  // Onboarding theme families.
-  ["src/components/osler/onboarding/theme-step.tsx", 'aria-controls="onboarding-theme-families"', 'id="onboarding-theme-families"'],
-];
-for (const [file, controls, id] of pairs) {
-  const src = read(file);
-  check(`${file} wires ${controls}`, src.includes(controls));
-  check(`${file} renders ${id}`, src.includes(id));
-}
+// 1. Group fallback keys on the group's own emptiness, not the picked count,
+//    and never fires while the deck is still loading (counts read as zero).
+const dialog = read("src/components/osler/flashcard-session-dialog.tsx");
+check(
+  "flashcard dialog does not reset the group on a zero pick",
+  !dialog.includes("group !== UNFILED && count === 0"),
+);
+check(
+  "flashcard dialog resets the group only when the group has no cards",
+  dialog.includes("group !== UNFILED && !loading && counts.all === 0"),
+);
 
-// The proximity panel has two toggles; both must name the region.
+// 2. The Anki export dialog owns the keyboard on both study surfaces.
+const flash = read("src/components/osler/flashcard-studio/index.tsx");
+check(
+  "flashcard keyboard guard includes the Anki export dialog",
+  flash.includes("resetConfirmOpen || pluginExportOpen || pluginActionsOpen) return;"),
+);
+check(
+  "flashcard keyboard effect depends on the Anki dialog state",
+  flash.includes("resetConfirmOpen, pluginExportOpen, pluginActionsOpen]"),
+);
+check(
+  "flashcard menu reports its open state to the host",
+  flash.includes("onOpenChange={setPluginActionsOpen}"),
+);
+
 const quiz = read("src/components/osler/qbank/quiz-view.tsx");
 check(
-  "both proximity toggles name the panel",
-  (quiz.match(/aria-controls="qbank-proximity-panel"/g) ?? []).length === 2,
+  "qbank keyboard guard includes the Anki export dialog",
+  quiz.includes("walkthroughOpen || exportDialogOpen || pluginActionsOpen)) return;"),
 );
-// The chapters region id appears on both AnimatePresence branches.
-const launch = read("src/components/osler/session-start-dialog.tsx");
 check(
-  "both chapters branches carry the region id",
-  (launch.match(/id="launch-chapters-region"/g) ?? []).length === 2,
+  "qbank keyboard effect depends on the Anki dialog state",
+  quiz.includes("walkthroughOpen, exportDialogOpen, pluginActionsOpen, parentDialogOpen]"),
+);
+check(
+  "both qbank menus report their open state to the host",
+  (quiz.match(/onOpenChange=\{setPluginActionsOpen\}/g) ?? []).length === 2,
+);
+
+const menu = read("plugins/_host/action-menu.tsx");
+check(
+  "plugin action menu exposes onOpenChange",
+  menu.includes("onOpenChange?: (open: boolean) => void"),
+);
+check(
+  "plugin action menu clears the host gate on unmount",
+  menu.includes("useEffect(() => () => onOpenChangeRef.current?.(false), [])"),
 );
 
 if (failures.length) {
   for (const f of failures) console.error(`FAIL ${f}`);
   process.exit(1);
 }
-console.log("ok: student disclosures name their region (dashboard, library, qbank, exam player, onboarding)");
+console.log("ok: flashcard group survives an empty scope; Anki export dialog owns the keyboard in flashcard and qbank sessions");
