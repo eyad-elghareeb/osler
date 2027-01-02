@@ -41,6 +41,11 @@ const ALLOWED_LANDINGS = {
   // Health is a Dashboard section now; the route survives as a redirect to
   // its anchor so old bookmarks still resolve.
   "/admin/health": ["/admin/analytics"],
+  // Billing is sold from Content now; the route survives as a redirect door
+  // for old bookmarks. It never actually landed until the cohort-param fix
+  // (the workspace normalisation replace cancelled its redirect), which is
+  // why this entry was missing while health's was present.
+  "/admin/billing": ["/admin/content"],
   // Cram is the Review tab inside Q-Bank now; the route survives as a redirect
   // so old bookmarks and an installed app's history still resolve.
   "/cram": ["/qbank"],
