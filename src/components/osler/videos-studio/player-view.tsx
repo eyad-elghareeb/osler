@@ -926,7 +926,7 @@ export function VideoPlayerView({
             {!prefsReady ? null : invidiousMode && videoId ? (
               /* frame-sandbox-exempt: third-party video player (Invidious host), not authored content; needs its own origin to play */
               <iframe
-                src={`https://${INVIDIOUS_HOST}/embed/${videoId}?autoplay=1${invidiousStart != null ? `&start=${invidiousStart}` : ""}${effectiveRate !== DEFAULT_SPEED ? `&speed=${effectiveRate}` : ""}`}
+                src={`https://${INVIDIOUS_HOST}/embed/${encodeURIComponent(videoId)}?autoplay=1${invidiousStart != null ? `&start=${invidiousStart}` : ""}${effectiveRate !== DEFAULT_SPEED ? `&speed=${effectiveRate}` : ""}`}
                 title={video.title}
                 className="absolute inset-0 w-full h-full"
                 style={{ border: "none" }}

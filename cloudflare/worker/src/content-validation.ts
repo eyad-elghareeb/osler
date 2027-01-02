@@ -307,9 +307,21 @@ export function validateContent(contentType: string, parsed: any): string[] {
       if (typeof v.title !== "string" || !v.title.trim()) errors.push(`${p}: title required`);
       if (!v.source || typeof v.source !== "object") errors.push(`${p}: source object required`);
       if (v.source.type === "youtube") {
-        if (typeof v.source.id !== "string" || v.source.id.length < 8 || v.source.id.length > 32) errors.push(`${p}: youtube source.id (8-32 chars) required`);
+        // The id alphabet only: the id is interpolated into thumbnail and
+        // embed URLs, so a slash/question/hash in it would reshape a
+        // third-party URL instead of naming a video.
+        if (typeof v.source.id !== "string" || !/^[A-Za-z0-9_-]{8,32}$/.test(v.source.id)) errors.push(`${p}: youtube source.id (8-32 chars) required`);
       } else if (v.source.type === "mp4" || v.source.type === "hls") {
-        if (typeof v.source.url !== "string" || !v.source.url.startsWith("http")) errors.push(`${p}: ${v.source.type}.url required`);
+        // Parse, do not prefix-match: `startsWith("http")` admits
+        // `http:…` / `httpx://…`, which are not stream addresses.
+        let streamOk = false;
+        if (typeof v.source.url === "string" && v.source.url === v.source.url.trim()) {
+          try {
+            const parsed = new URL(v.source.url);
+            streamOk = (parsed.protocol === "http:" || parsed.protocol === "https:") && !!parsed.hostname;
+          } catch { streamOk = false; }
+        }
+        if (!streamOk) errors.push(`${p}: ${v.source.type}.url required`);
       } else if (v.source.type === "r2") {
         // R2-hosted pack media: a path relative to the video's own pack
         // folder (e.g. `media/lecture.mp4`), resolved at runtime against

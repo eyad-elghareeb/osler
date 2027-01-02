@@ -112,7 +112,7 @@ import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { NextActionStrip } from "@/components/osler/next-action-strip";
 
-import { markdownToAnkiHtml, clozeToAnkiHtml, ankiField, appendImagesHtml, downloadTextFile } from "@plugins/anki/src/text-export";
+import { markdownToAnkiHtml, clozeToAnkiHtml, ankiField, ankiDeckName, appendImagesHtml, downloadTextFile } from "@plugins/anki/src/text-export";
 
 import {
   EMPTY_NODES,
@@ -1645,7 +1645,7 @@ function FlashcardStudioInner({
     }
     haptic("success");
     const title = node.title;
-    const deckName = title.replace(/::/g, "-").trim() || "Osler";
+    const deckName = ankiDeckName(title);
     // Strip characters that break downloads on Windows/macOS (`/` `:` `?`
     // …) plus trailing dots/spaces, which Windows silently mangles.
     const slug = title.replace(/\s+/g, "-").toLowerCase().replace(/[<>:"/\\|?*\u0000-\u001F]+/g, "").replace(/[. ]+$/g, "") || "deck";

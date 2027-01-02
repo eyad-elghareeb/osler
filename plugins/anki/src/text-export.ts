@@ -64,6 +64,22 @@ export function clozeToAnkiHtml(text: string, packPath: string): string {
   return h;
 }
 
+/** Deck name for the `#deck:` header directive. The title is authored
+ *  content and the directive is one line of a line-structured file: a
+ *  newline (or CR/tab/control) in the title would end the directive and
+ *  let the rest of the title pose as further directives or card rows in
+ *  Anki's importer. Collapse every whitespace/control run to one space,
+ *  keep `::` out (it is Anki's deck separator), and fall back when
+ *  nothing printable remains. */
+export function ankiDeckName(title: string): string {
+  const clean = String(title ?? "")
+    .replace(/::/g, "-")
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean || "Osler";
+}
+
 /** Escape a field for a tab-separated import (tabs and newlines are structural). */
 export function ankiField(html: string): string {
   return html.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
