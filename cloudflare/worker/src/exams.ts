@@ -3356,7 +3356,13 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const cohort = parseCohortId(body.cohortId === undefined ? (ctx.cohort ?? undefined) : body.cohortId);
     if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     if (!examInScope(ctx, { cohort_id: cohort.value, semester_id: obj.semester_id ?? null })) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
-    if (obj.cohort_id && !examInScope(ctx, { cohort_id: String(obj.cohort_id), semester_id: obj.semester_id ?? null })) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
+    // The pack's cohort is checked unconditionally, resolved the way the
+    // content layer resolves it: a legacy NULL/empty stamp is the default
+    // cohort's pack, not nobody's. Guarding on truthiness let a scoped
+    // admin of another batch schedule that pack — paper and key — for
+    // their own students.
+    const packCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : "default";
+    if (!examInScope(ctx, { cohort_id: packCohort, semester_id: obj.semester_id ?? null })) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
     if (body.folderId != null && examWholeBatches(ctx) !== null && !examWholeBatches(ctx)!.includes(cohort.value)) {
       // Folders are batch-wide: a semester admin schedules unfiled.
       return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
