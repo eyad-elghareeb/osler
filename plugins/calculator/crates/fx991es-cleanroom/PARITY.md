@@ -2261,3 +2261,56 @@ the tall-Abs/sqrt-fraction integrand vertical faces. Still not
 whole-device 100% parity. WASM rebuilt under its
 content-hashed name (sha256 b02aec70520c...), plugin version
 1.3.9.
+## Round 8 lane B render faces (2027-01-02)
+
+The three render residuals left by the lane B section above were
+re-probed black-box by class (72 constructed sequences: tall
+entry/result columns, fraction/mixed operands after `∠` and
+neighbouring operators, S⇔D under Fix/Sci/sci-magnitude/polar
+setup/conversion, real/imag-only, exact/decimal-only). Against
+the round-8 integration build: 47 exact, 2 blink-only, 14 diff,
+9 big. After the fixes: **70 exact, 2 blink-only, 0 diff, 0 big**
+(the 2 blink-only are pre-existing indicator-phase cases).
+
+Corrections to the earlier reading, established cell-by-cell:
+the S⇔D Fix2 face for `3+4i` is `3.00` / `+4.00i` — there is no
+`∠` overlay and no angle digits; the diagonal strokes are the
+ordinary `4` glyph. The earlier `+∠53.13i` description (and the
+clean-room code that drew it, ~100 dots off) was a misreading.
+Likewise `1/2∠1/3` is not a Syntax ERROR on the device: it
+renders both fractions at one level and computes (slowly — a
+single `=` can still show the entry during the settle scan).
+
+Fixes by class: when a tall exact result's column meets a tall
+entry's column with no blank row between, the entry shifts up
+one row (`41/152+263/41i` entry rows 1-15, result rows 17-31;
+beside-column results keep the usual top row); a fraction
+template opens after `∠`, `nCr`/`nPr`, VERIFY relations and the
+dot product, scoped so `2∠1/3` reads as 2∠(1/3), and a mixed
+template after an operator is scoped the same way (the unscoped
+mixed template after `∠` also panicked on a char boundary —
+fixed); S⇔D with no displayable exact form (plain exact
+suppressed under Fix/Sci, sci-notation magnitude, polar setup
+with no exact polar form) toggles the two-line decimal wrap in
+CMPLX instead of converting to polar — rectangular `3.00` /
+`+4.00i`, Sci components compressing `×10^` on both lines
+(`3.0×10^0` / `+4.0×10^0i`), polar setup `5` / `∠53.13010235` —
+while a ▶r∠θ conversion still only wraps, an exact-displayable
+form still cycles exact/decimal, a rectangular decimal with no
+exact form in Norm stays inert one-line, Fix/Sci real results
+stay decimal (`3` under Fix2 stays `3.00`), and imag-only
+Fix/Sci S⇔D stays one line (it previously crashed the WASM).
+
+16 representative fixed sequences entered the denominator as
+round 8 `round8-laneB-render` (all exact): full run **628 total,
+498 exact, 36 blink-only, 94 AC Break, 0 settled diffs**
+(settled denominator 534). Frame corpus 1135/1135 exact (11 new
+final frames recorded; slow computes whose final frame is still
+the entry pin nothing). Manual corpus 952 cases. WASM rebuilt
+under its content-hashed name (sha256 f1f6493fb699...), plugin
+version 1.3.9. Residuals, documented not hidden: `NEG 2∠30`
+still interrupted by AC Break and pins no settled frame; slow
+ROM computes (tall exact CMPLX, angle-fraction `=`) can leave
+the final frame pre-result even when the settle scan matches;
+unprobed combinations, timing, contrast and sound remain
+unmeasured. Still not whole-device 100% parity.

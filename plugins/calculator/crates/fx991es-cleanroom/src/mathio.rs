@@ -3423,6 +3423,24 @@ fn draw_bracket(screen: &mut [u8; 512], x: i32, y: i32, h: i32, left: bool) {
 
 /* ── Entry point ─────────────────────────────────────────────────────── */
 
+/// Draw one decimal result line right-aligned with its top at
+/// LCD row `y_top` (13 for the middle line of a two-line complex
+/// result), with the result-line scientific form (`3.0×10^0`
+/// compresses the ×10 mark and raises the exponent, black-box
+/// S⇔D Sci face). Returns false when the text does not parse as
+/// a one-line result or is wider than the LCD.
+pub fn draw_result_line(screen: &mut [u8; 512], text: &str, y_top: i32) -> bool {
+    let Some(ast) = parse_expr(text) else { return false };
+    let lay = layout(&ast, Size::Full, true);
+    if lay.h > 9 || lay.w > LCD_W - 1 {
+        return false;
+    }
+    let mut none = None;
+    draw(&lay, screen, LCD_W - lay.w, y_top - 1, None, &[], None,
+        &mut none, false, false);
+    true
+}
+
 /// Paint the expression (and result, when present) as MathIO templates.
 /// Returns `false` without touching `screen` when the caller should use
 /// the flat rendering instead: unparseable input, or a stacked height
@@ -3527,7 +3545,12 @@ fn try_render_inner(
             // editing (black-box triple nesting + result).
             let expr_y = if beside && expr_lay.h > LCD_H {
                 LCD_H - expr_lay.h
-            } else if 1 + expr_lay.h <= result_y || beside {
+            } else if 1 + expr_lay.h < result_y || beside {
+                // A tall entry over a tall result shifts up one
+                // row, leaving a blank row between them, when
+                // their columns meet (41/152+263/41i exact result
+                // under the same tall entry, black-box); beside
+                // results keep the usual top row.
                 1
             } else {
                 0

@@ -150,16 +150,15 @@ pub struct Calc {
     /// Standalone Pol/Rec result display (`r=5,θ=53.13010235` /
     /// `X=1,Y=1.732050808`), measured; Ans itself holds r/x.
     pol_text: Option<String>,
-    /// The current decimal complex result came from S\u{21d4}D,
-    /// which wraps it over two lines (an initially-decimal or
-    /// approximate result stays on one line and scrolls).
+    /// The current decimal complex result is in the S\u{21d4}D
+    /// two-line form: real part (or modulus) on the middle line,
+    /// signed imaginary part (or `∠θ`) on the result line. An
+    /// initially-decimal result stays on one line and scrolls.
+    /// Under Fix/Sci (or sci-notation magnitude) there is no
+    /// exact form to cycle to, so S⇔D toggles this wrap instead:
+    /// Fix2 `3+4i` is `3.00` / `+4.00i` (black-box; the `4`
+    /// glyph's diagonal is not a `∠`).
     sd_wrap: bool,
-    /// S⇔D converted a Fix/Sci/sci-magnitude rectangular result
-    /// to polar: the device keeps the real part on the middle
-    /// line and shows `+∠θi` below it (black-box device face,
-    /// e.g. Fix2 `3.00` / `∠53.13i`), unlike S⇔D after a
-    /// ▶r∠θ conversion, which wraps `r` / `∠θ`.
-    sd_polar_re: bool,
     /// FACT on an empty expression: blank display, no cursor.
     fact_blank: bool,
     const_conv_first: Option<i32>,
@@ -348,7 +347,7 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: None, before_fraction_den: false,
-            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, ans_rat: None, pre_ans_rat: None, ans_exact: None, pre_ans_exact: None, var_exact: [None, None, None, None, None, None, None, None, None], result_exact_value: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, sd_polar_re: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, ans_rat: None, pre_ans_rat: None, ans_exact: None, pre_ans_exact: None, var_exact: [None, None, None, None, None, None, None, None, None], result_exact_value: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true, line_output: false, superscript_entered: false,
             eng: None, ans_bottom: false, solve_reprompt: false, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
@@ -489,7 +488,6 @@ impl Calc {
         self.fact_text = None;
         self.pol_text = None;
         self.sd_wrap = false;
-        self.sd_polar_re = false;
         self.fact_blank = false;
         self.decimal_only = false;
         self.result_grid_exact = None;
@@ -1961,18 +1959,28 @@ impl Calc {
             }
         }
         let prev = self.expr[..self.cursor].chars().last();
+        // A fraction template also opens after the polar symbol,
+        // nCr/nPr, a VERIFY relation, and the dot product: the
+        // angle operand may itself be a fraction (`1/2∠1/3`,
+        // black-box entry and value).
+        let after_word_op = ["nCr", "nPr"].iter()
+            .any(|op| self.expr[..self.cursor].ends_with(op));
         let template_first = self.result.is_some()
             || prev.is_none()
-            || matches!(prev, Some('+' | '-' | '×' | '÷' | '(' | '[' | GROUP_OPEN | ',' | '=' | ':' | '^' | '⌊' | '/'));
+            || after_word_op
+            || matches!(prev, Some('+' | '-' | '×' | '÷' | '(' | '[' | GROUP_OPEN | ',' | '=' | ':' | '^' | '⌊' | '/' | '∠' | '<' | '>' | '≤' | '≥' | '≠' | '·'));
         if template_first {
             // An empty exponent box, and a template after ×/÷,
             // need the fraction scoped by a structural group
             // (`2^</>`, `(1/2)÷</>` — unscoped, the flat string
             // would capture the left operand as numerator);
             // elsewhere the placeholder numerator parses as the
-            // template.
+            // template. The same scoping keeps `2∠1/3` reading
+            // as 2∠(1/3), not (2∠1)/3, and likewise after
+            // nCr/nPr and a relation.
             let scoped = self.result.is_none()
-                && (matches!(prev, Some('×' | '÷' | '-' | '(' | '['))
+                && (after_word_op
+                    || matches!(prev, Some('×' | '÷' | '-' | '(' | '[' | '∠' | '<' | '>' | '≤' | '≥' | '≠' | '·'))
                     || self.slots_at_cursor().into_iter().next().is_some_and(|s| {
                         s.kind == SlotKind::Exponent
                             && !self.exponent_scoped(&s)
@@ -2040,15 +2048,32 @@ impl Calc {
         }
         let prev = self.expr[..self.cursor].chars().last();
         let whole_typed = self.result.is_none()
+            && !["nCr", "nPr"].iter()
+                .any(|op| self.expr[..self.cursor].ends_with(op))
             && prev.is_some_and(|c| {
                 c.is_ascii_digit()
                     || c.is_alphabetic()
                     || matches!(c, ')' | ']' | '%' | '!' | 'π' | '²' | '³' | '°' | '.')
             });
         let at = self.cursor;
-        self.insert("⌊/");
-        if let Some(pos) = self.expr[at.saturating_sub(2)..].find("⌊/") {
-            let pos = at.saturating_sub(2) + pos;
+        // After an operator the mixed template is scoped by a
+        // structural group, like a fraction template: unscoped,
+        // the flat string's whole part would capture the left
+        // operand (`2∠1⌊1/3` drawing `2∠1` small as the whole).
+        if !whole_typed && prev.is_some() {
+            self.insert(&format!("{GROUP_OPEN}⌊/{GROUP_CLOSE}"));
+        } else {
+            self.insert("⌊/");
+        }
+        // The search window may start inside a multi-byte operator
+        // before the cursor (`2∠` then SHIFT+fraction): back up to
+        // a char boundary instead of panicking on the slice.
+        let mut start = at.saturating_sub(2).min(self.expr.len());
+        while start > 0 && !self.expr.is_char_boundary(start) {
+            start -= 1;
+        }
+        if let Some(pos) = self.expr[start..].find("⌊/") {
+            let pos = start + pos;
             self.cursor = if whole_typed { pos + "⌊".len() } else { pos };
         }
     }
@@ -3549,7 +3574,6 @@ impl Calc {
                     self.pol_text = self.divr_text(&text);
                 }
                 self.sd_wrap = false;
-                self.sd_polar_re = false;
                 // SHIFT+= in CMPLX still answers the exact form
                 // when both components are fractions (1/2+1/2i,
                 // 3/5+4/5i measured); a surd or single-fraction
@@ -4488,36 +4512,66 @@ impl Calc {
                         if self.result_exact.is_some() { self.form = ResultForm::Exact; }
                     }
                 } else if matches!(self.result, Some(Value::Scalar(_))) {
-                    // CMPLX with no exact cycle to show (3+4i
-                    // under Fix2, or a sci-notation magnitude
-                    // 1×10^10+1×10^10i): S⇔D converts to polar
-                    // form instead (black-box); a second press
-                    // stays polar. A plain exact 3+4i cycles
-                    // exact/decimal and never converts.
-                    if self.mode == Mode::Cmplx
-                        && (self.fix.is_some() || self.sci.is_some()
-                            || self.result_display()
-                                .map_or(false, |t| t.contains("×10^")))
-                        && (self.form == ResultForm::Decimal
-                            || self.result_display()
-                                .map_or(false, |t| t.contains("×10^")))
-                        && self.result_polar != Some(true)
-                        && matches!(self.result, Some(Value::Scalar(c)) if c.im != 0.0)
-                    {
-                        self.result_polar = Some(true);
-                        // The S⇔D polar conversion lands in the
-                        // two-line form (r / ∠θ, black-box).
-                        self.sd_wrap = true;
-                        self.sd_polar_re = true;
-                        return;
-                    }
                     if self.result_exact.is_none() && self.result_rat.is_none() {
                         self.refresh_exact();
                     }
-                    let forms = self.available_forms();
-                    let pos = forms.iter().position(|f| *f == self.form).unwrap_or(forms.len() - 1);
-                    self.form = forms[(pos + 1) % forms.len()];
-                    self.sd_wrap = self.form == ResultForm::Decimal;
+                    // An exact form the device does not show for
+                    // this result cannot be cycled to either: a
+                    // plain integer/decimal exact under Fix/Sci
+                    // (Fix2 `3` stays `3.00`, Fix2 `3+4i` stays
+                    // decimal), or a sci-notation magnitude
+                    // (`1×10^20+1×10^20i`). S⇔D then toggles the
+                    // two-line decimal wrap in CMPLX instead of
+                    // converting to polar (black-box: Fix2 `3+4i`
+                    // wraps `3.00` / `+4.00i`, a second press
+                    // unwraps; likewise Sci and sci magnitude).
+                    // A polar-format result with no exact polar
+                    // form toggles the same wrap (`5` / `∠53.…`
+                    // under the r∠θ setup); after a ▶r∠θ
+                    // conversion S⇔D only wraps. A rectangular
+                    // decimal with no exact form at all
+                    // (log/trig components) is inert.
+                    let exact_plain_suppressed =
+                        self.result_exact.as_deref().is_some_and(|t| {
+                            (self.fix.is_some() || self.sci.is_some())
+                                && !t.contains('/') && !t.contains('√')
+                                && !t.contains('π')
+                        });
+                    let sci_display = self.result_display()
+                        .is_some_and(|d| d.contains("×10^"));
+                    let exact_displayable = self.result_exact.is_some()
+                        && !exact_plain_suppressed
+                        && !(self.mode == Mode::Cmplx && sci_display
+                            && self.form == ResultForm::Decimal);
+                    let polar = self.result_polar.is_some_and(|p| p)
+                        || (self.result_polar.is_none() && self.cmplx_polar
+                            && self.mode == Mode::Cmplx);
+                    if exact_displayable
+                        || self.recurring_text().is_some()
+                    {
+                        let forms = self.available_forms();
+                        let pos = forms.iter().position(|f| *f == self.form)
+                            .unwrap_or(forms.len() - 1);
+                        self.form = forms[(pos + 1) % forms.len()];
+                        self.sd_wrap = self.form == ResultForm::Decimal;
+                    } else if self.mode == Mode::Cmplx
+                        && self.form == ResultForm::Decimal
+                        && (self.fix.is_some() || self.sci.is_some()
+                            || sci_display || polar)
+                    {
+                        // A ▶r∠θ conversion command in the
+                        // expression distinguishes it from the
+                        // r∠θ setup format, which toggles.
+                        let conversion = split_conversion(&self.last_expr).1
+                            == Some(true);
+                        if conversion {
+                            self.sd_wrap = true;
+                        } else {
+                            self.sd_wrap = !self.sd_wrap;
+                        }
+                    }
+                    // Otherwise S⇔D is inert: the decimal result
+                    // stays on one line.
                 }
             }
             83 if alpha => self.insert("M"),
@@ -8525,44 +8579,29 @@ impl Calc {
             // imaginary part on the result line (0.5 / +0.5i
             // measured). An initially-decimal result stays on one
             // line and scrolls instead.
+            let polar_display = self.result_polar.is_some_and(|p| p)
+                || (self.result_polar.is_none() && self.cmplx_polar);
             let wrap_re = match (self.mode, self.form, &self.result) {
                 // Polar result wraps only once S⇔D has put it
                 // in the two-line form: r on the middle line,
-                // ∠θ on the result line (black-box S⇔D polar).
+                // ∠θ on the result line (black-box S⇔D polar,
+                // conversion command and r∠θ setup alike).
                 // A fresh ▶r∠θ conversion / polar-setup result
                 // stays on one line (and scrolls if wide).
                 (Mode::Cmplx, ResultForm::Decimal, Some(Value::Scalar(c)))
-                    if self.result_polar == Some(true)
+                    if polar_display
                         && self.sd_wrap
-                        && !self.cmplx_polar
                         && c.im != 0.0
                         && self.pol_text.is_none() =>
                 {
                     let text = self.format_cx(*c);
-                    text.split_once('∠').map(|(r, th)| {
-                        if self.sd_polar_re {
-                            // Device face: real part above,
-                            // `+∠θi` below (see sd_polar_re).
-                            let rect = self.format_cx_form(*c, false);
-                            let bytes = rect.as_bytes();
-                            let mut split = rect.len();
-                            for i in 1..bytes.len() {
-                                if (bytes[i] == b'+' || bytes[i] == b'-')
-                                    && bytes[i - 1] != b'^'
-                                {
-                                    split = i;
-                                }
-                            }
-                            (rect[..split].to_string(), format!("{}∠{th}i", &rect[split..split + 1]))
-                        } else {
-                            (r.to_string(), format!("∠{th}"))
-                        }
-                    })
+                    text.split_once('∠')
+                        .map(|(r, th)| (r.to_string(), format!("∠{th}")))
                 }
                 (Mode::Cmplx, ResultForm::Decimal, Some(Value::Scalar(c)))
                     if c.re != 0.0 && c.im != 0.0
-                        && self.result_exact.is_some() && self.sd_wrap
-                        && self.result_polar != Some(true)
+                        && self.sd_wrap
+                        && !polar_display
                         && self.pol_text.is_none() =>
                 {
                     let text = self.format_cx(*c);
@@ -8586,13 +8625,7 @@ impl Calc {
                 }
                 _ => None,
             };
-            // The S⇔D-polar device face (`3.00` / `+∠53.13i`)
-            // draws flat at the 6-dot pitch; the MathIO parser
-            // would space the ∠ operator out.
-            let flat_wrap = self.sd_polar_re && wrap_re.is_some();
-            let result = if flat_wrap {
-                None
-            } else if self.mode == Mode::BaseN && self.result.is_none() {
+            let result = if self.mode == Mode::BaseN && self.result.is_none() {
                 Some((basen::format_value(
                     self.ans.re as i32 as u32, self.base_kind()), false))
             } else {
@@ -8647,14 +8680,15 @@ impl Calc {
                 matches!(self.mode, Mode::Matrix | Mode::Vector),
                 (self.blink_ticks / 20_000) % 2 == 1,
             ) {
-                if let Some((re, im)) = &wrap_re {
+                if let Some((re, _)) = &wrap_re {
+                    // Middle line through the result-line layout
+                    // so a Sci component compresses its ×10^
+                    // (`3.0×10^0` / `+4.0×10^0i`, black-box).
                     let re = self.disp_text(re);
-                    let x0 = 97usize.saturating_sub(6 * re.chars().count()).max(1);
-                    draw_text9(&mut screen, x0, 13, &re);
-                    if flat_wrap {
-                        let im = self.disp_text(im);
-                        let x0 = 97usize.saturating_sub(6 * im.chars().count()).max(1);
-                        draw_text9(&mut screen, x0, 23, &im);
+                    if !crate::mathio::draw_result_line(&mut screen, &re, 13) {
+                        let x0 = 97usize
+                            .saturating_sub(6 * re.chars().count()).max(1);
+                        draw_text9(&mut screen, x0, 13, &re);
                     }
                 }
                 if self.mode == Mode::BaseN {
@@ -11864,6 +11898,23 @@ mod cmplx_key_tests {
         // (2+6i)÷(2i) =
         let c = cmplx(&[35, 16, 48, 33, 19, 51, 65, 35, 16, 19, 51, 96]);
         assert_eq!(c.result_text(), "3-i");
+    }
+
+    #[test]
+    fn angle_fraction_operand_and_sd_wrap() {
+        // 2∠1/3 (fraction template after ∠): entry, then value.
+        let mut c = cmplx(&[16, 7, 4, 5, 0, 54, 32, 55]);
+        let _ = c.render();
+        c.press(96);
+        assert!(c.result_text().starts_with("1.9999"), "{}", c.result_text());
+        // 1/2∠1/3
+        let mut c = cmplx(&[5, 0, 54, 16, 55, 7, 4, 5, 0, 54, 32, 55, 96]);
+        assert!(c.result_text().starts_with("0.4999"), "{}", c.result_text());
+        // Mixed template after ∠ must not panic.
+        let mut c = cmplx(&[16, 7, 4, 7, 5, 0, 55, 0, 54, 32, 55]);
+        let _ = c.render();
+        c.press(96);
+        assert!(!c.result_text().is_empty(), "{}", c.result_text());
     }
 
     #[test]

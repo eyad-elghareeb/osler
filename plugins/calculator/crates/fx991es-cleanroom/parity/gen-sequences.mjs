@@ -673,6 +673,27 @@ for (const [id, keys, note] of [
   ["int-logbase-frac-bounds", "int logbase 2 right frac 1 down 2 down 0 up 1", "log-base fraction integrand dx spacing"],
   ["sigma-frac-bounds", "S:logbase frac 1 down 2 right right 0 right 1", "sigma fraction argument tall brackets"],
 ]) add(9, "round9-laneA", id, keys, note);
+// Round 8 lane B render residuals: tall exact result under a
+// tall entry, fraction/mixed angle operand, S<=>D Fix/Sci/polar
+// two-line wrap (2027-01-02).
+for (const [id, keys, note] of [
+  ["tall-exact-cmplx", "MODE 2 frac 4 1 down 1 5 2 right + frac 2 6 3 down 4 1 right ENG =", "tall exact result shifts entry up"],
+  ["angle-frac-entry", "MODE 2 2 S:NEG frac 1 down 3 right", "fraction angle operand entry"],
+  ["angle-frac-frac-entry", "MODE 2 frac 1 down 2 right S:NEG frac 1 down 3 right", "fraction modulus and angle entry"],
+  ["angle-mixed-entry", "MODE 2 2 S:NEG S:frac 1 right 1 down 3 right", "mixed angle operand entry"],
+  ["ncr-frac-entry", "5 S:/ frac 1 down 3 right", "fraction after nCr"],
+  ["verify-frac-entry", "MODE down 2 1 S:6 4 frac 1 down 2 right", "fraction after VERIFY relation"],
+  ["sd-fix2-wrap", "S:MODE 6 2 MODE 2 3 + 4 ENG = SD", "S<=>D Fix2 wraps rect two lines"],
+  ["sd-fix2-unwrap", "S:MODE 6 2 MODE 2 3 + 4 ENG = SD SD", "second S<=>D unwraps"],
+  ["sd-sci2-wrap", "S:MODE 7 2 MODE 2 3 + 4 ENG = SD", "S<=>D Sci2 wraps with compressed x10"],
+  ["sd-sci-magnitude-wrap", "MODE 2 1 EXP 2 0 + 1 EXP 2 0 ENG = SD", "S<=>D sci magnitude wraps rect"],
+  ["sd-sci-small-wrap", "MODE 2 1 EXP NEG 2 0 + 2 EXP NEG 2 0 ENG = SD", "S<=>D tiny sci wraps rect"],
+  ["sd-polar-setup-wrap", "S:MODE down 3 2 MODE 2 3 + 4 ENG = SD", "S<=>D polar setup wraps r/angle"],
+  ["sd-polar-setup-exact", "S:MODE down 3 2 MODE 2 1 + ENG = SD", "S<=>D polar exact to decimal wrap"],
+  ["sd-fix2-real", "S:MODE 6 2 3 = SD", "S<=>D Fix2 real stays decimal"],
+  ["sd-fix2-imag", "S:MODE 6 2 MODE 2 4 ENG = SD", "S<=>D Fix2 imag-only stays one line"],
+  ["sd-fix2-log-wrap", "S:MODE 6 2 MODE 2 log 2 ) + log 3 ) ENG = SD", "S<=>D Fix2 decimal-only wraps"],
+]) add(8, "round8-laneB-render", id, keys, note);
 
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));
