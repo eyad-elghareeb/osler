@@ -44,7 +44,9 @@ const headings = [
   // is open so the article title stays the single h1 in the reader.
   ["src/components/osler/library.tsx", '{!activeFile && <h1 className="sr-only">{t("library.title")}</h1>}', 2],
   ["src/components/osler/settings/index.tsx", '<h1 className="sr-only">{t("settings.title")}</h1>', 1],
-  ["src/app/admin/settings/page.tsx", '<h1 className="sr-only">{t("admin.settings.title")}</h1>', 1],
+  // Admin Settings mobile home: visible h1 since the anti-slop round —
+  // phone admins get the page title sighted, not sr-only plus an eyebrow.
+  ["src/app/admin/settings/page.tsx", '<h1 className="px-1 pb-1 text-xl font-bold tracking-tight">{t("admin.settings.title")}</h1>', 1],
   // Content Studio: gate, R2-empty and loaded workspace.
   ["src/components/osler/admin/content-studio/content-studio.tsx", '<h1 className="sr-only">{t("admin.nav.content")}</h1>', 3],
 ];

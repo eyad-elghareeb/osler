@@ -61,6 +61,23 @@ describe("grading feedback refuses instead of clipping", () => {
     expect(invalid).toBe(1);
   });
 
+  it("CSV import counts a blank or non-decimal score invalid, never zero", () => {
+    const csv = [
+      "attemptId,questionId,score,feedback",
+      "a1,w1,,unfilled",
+      "a1,w2,0x10,hex",
+      "a1,w3,1e2,exponent",
+      "a1,w4, 87.5 ,decimal",
+      "a1,w5,0,an explicit zero still grades",
+    ].join("\n");
+    const { grades, invalid } = normalizeGradingCsv(csv);
+    expect(grades).toEqual([
+      { attemptId: "a1", questionId: "w4", score: 87.5, feedback: "decimal" },
+      { attemptId: "a1", questionId: "w5", score: 0, feedback: "an explicit zero still grades" },
+    ]);
+    expect(invalid).toBe(3);
+  });
+
   it("the manual queue refuses before grading, never clips", () => {
     expect(exams).toContain("feedback must be a string of at most 2000 characters");
     expect(exams).not.toContain("feedback: feedback.slice(0, 2000)");

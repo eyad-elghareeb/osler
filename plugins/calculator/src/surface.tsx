@@ -198,11 +198,16 @@ export function CalculatorSurface({
         if (!(b[byte] & mask)) return;
         const w = ctx.measureText(label).width;
         const x = 12 + i * slot + (slot - w) / 2;
-        ctx.fillText(label, x, 17);
         if (label === "D" || label === "R" || label === "G") {
-          ctx.strokeStyle = colors.ink;
-          ctx.lineWidth = 2;
-          ctx.strokeRect(x - 3, 3, w + 6, 28);
+          // Angle unit on the real display: white letter in a solid
+          // black square (inverted), not an outlined letter.
+          ctx.fillStyle = colors.ink;
+          ctx.fillRect(x - 5, 2, w + 10, 30);
+          ctx.fillStyle = colors.paper;
+          ctx.fillText(label, x, 17);
+          ctx.fillStyle = colors.ink;
+        } else {
+          ctx.fillText(label, x, 17);
         }
       });
       const ox = (W - 96 * dot) / 2;

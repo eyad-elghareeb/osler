@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate assets/body-v6.svg: the calculator body, redrawn sharp.
+"""Regenerate assets/body-v7.svg: the calculator body, redrawn sharp.
 
 Eyad asked for the buttons and printed text redrawn carefully so they
 render sharper than the traced body-v3, while keeping the identical
@@ -39,7 +39,7 @@ and, in OSLER_CALC_FONT_DIR, Montserrat-500.ttf / Montserrat-600.ttf
 github.com/google/fonts, ofl/montserrat) plus LiberationSerif-*
 and LiberationSans-Bold.ttf (Debian: fonts-liberation).
 
-Usage: generate-body-svg.py [output.svg]   (default body-v6.svg)
+Usage: generate-body-svg.py [output.svg]   (default body-v7.svg)
 """
 import os
 import sys
@@ -343,7 +343,6 @@ def draw_sqrt_row():
     box(67, 440, 8.5, 6.5, YELLOW, 1.6)
     rect(62, 448.5, 18, 2, YELLOW)
     box(67, 452.5, 8.5, 6, YELLOW, 1.6)
-    legend("÷R", PINK, 101.5, 456, 22, size=17)
     text("bold", "3", YELLOW, 133, 450, 13, target_w=7)
     stroke_path("M131 452h5l4 6 6-13h5", YELLOW, 2.0)
     rect(142, 450, 7.5, 7.5, YELLOW)
@@ -382,7 +381,7 @@ def draw_hyp_row():
     bracket(90, 519, 527.5, 5, BLUE)
     legend("A", PINK, 101, 523, 11)
     bracket(112, 519, 529.5, -5, BLUE)
-    legend("FACT", YELLOW, 143, 523, 33)
+    fill_path("M151 514.5v5.5h-11v3.5L134 517l6-6.5v4Z", YELLOW)
     bracket(167, 519, 527.5, 5, BLUE)
     legend("B", PINK, 177.5, 523, 8)
     bracket(188, 519, 529.5, -5, BLUE)
@@ -454,15 +453,12 @@ def draw_number_rows():
     for word, cx, w, lx, rx in (
         ("MATRIX", 89.5, 48, 60, 119),
         ("VECTOR", 176.5, 44, 151, 213),
-        ("VERIFY", 273.5, 50, 246, 301),
     ):
         bracket(lx, 738, 748.5, 5, WHITE)
         legend(word, YELLOW, cx, 744, w)
         bracket(rx, 738, 748.5, -5, WHITE)
     legend("nPr", YELLOW, 343.5, 744, 22)
-    legend("GCD", PINK, 383, 744, 33)
     legend("nCr", YELLOW, 437, 744, 25)
-    legend("LCM", PINK, 476.5, 744, 30)
     for digit, cx in (("4", 89.5), ("5", 181.5), ("6", 273.5)):
         text("reg", digit, WHITE, cx, 796, 52, scale_x=0.96)
     stroke_path("M354.5 765.5l23 23M377.5 765.5l-23 23", WHITE, 3.4)
@@ -471,7 +467,7 @@ def draw_number_rows():
     circle(457.5, 786, 4, WHITE)
 
     bracket(53, 818, 834, 5, WHITE)
-    legend("STAT/DIST", YELLOW, 90.5, 824, 65)
+    legend("STAT", YELLOW, 90.5, 824, 42)
     bracket(126, 818, 830.5, -5, WHITE)
     bracket(151.5, 818, 828.5, 5, PURPLE)
     legend("CMPLX", YELLOW, 181.5, 824, 52)
@@ -480,9 +476,7 @@ def draw_number_rows():
     legend("BASE", YELLOW, 273.5, 824, 38)
     bracket(296.5, 818, 828.5, -5, BLUE)
     legend("Pol", YELLOW, 343, 824, 17)
-    legend("Int", PINK, 387, 824, 17)
     legend("Rec", YELLOW, 437, 824, 25)
-    legend("Intg", PINK, 479, 824, 25)
     for digit, cx in (("1", 88.5), ("2", 181.5), ("3", 273.5)):
         text("reg", digit, WHITE, cx, 876, 52, scale_x=0.96)
     rect(351, 855, 29, 4, WHITE)
@@ -496,7 +490,6 @@ def draw_number_rows():
     text("serifitb", "e", PINK, 295.5, 904, 20, target_w=10)
     legend("DRG", YELLOW, 332.5, 904, 32)
     fill_path("M352 892.5l10 5.5-10 5.5Z", YELLOW)
-    legend("PreAns", PINK, 389, 904, 49)
     legend("COPY", YELLOW, 458, 904, 41)
     text("reg", "0", WHITE, 89.5, 955, 52, scale_x=0.96)
     circle(181.5, 936.5, 5, WHITE)
@@ -527,7 +520,7 @@ def main():
             out.append(f'<path fill="{color}" d="{"".join(FILLS[color])}"/>')
     out.append("</svg>")
     svg = "\n".join(out) + "\n"
-    path = sys.argv[1] if len(sys.argv) > 1 else "body-v6.svg"
+    path = sys.argv[1] if len(sys.argv) > 1 else "body-v7.svg"
     with open(path, "w") as fh:
         fh.write(svg)
     print(path, len(svg), "bytes; <text count:", svg.count("<text"))

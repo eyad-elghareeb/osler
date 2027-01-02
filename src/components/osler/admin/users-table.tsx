@@ -4,7 +4,6 @@ import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Check, CreditCard, Filter, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
-import { m as Motion } from "framer-motion";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -22,7 +21,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
-import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { adminApi, errText, type AdminUser, type AdminGuest, type AdminUsersFilter } from "@/components/osler/admin/admin-api";
 import { Label } from "@/components/ui/label";
 import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
@@ -153,8 +151,9 @@ export function UsersTable() {
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [filters, setFilters] = useState<AdminUsersFilter>({});
-  // Mobile-only: the filter block collapses behind a toggle (see the filter
-  // row). Desktop ignores this entirely via the `md:flex` classes.
+  // The seven attribute filters collapse behind a toggle at every width:
+  // seven selects all reading "All" taxed every visit for a control most
+  // visits never touch. The toggle carries the active count.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   // Deferred: no users/guest query fires until OptInBlock is clicked.
@@ -323,14 +322,13 @@ export function UsersTable() {
       </div>
 
       {/* Attribute filters + sort — server-side via GET /v1/admin/users params.
-          Seven stacked selects pushed the list entirely below the fold on a
-          phone, so on small screens they collapse behind a toggle that carries
-          the active count. Desktop keeps them inline. */}
-      <div className="mb-2 md:hidden">
+          Seven stacked selects pushed the list below the fold, so they
+          collapse behind a toggle that carries the active count. */}
+      <div className="mb-2">
         <Button
           variant="outline"
           size="sm"
-          className="w-full justify-between"
+          className="w-full justify-between sm:w-auto sm:min-w-40"
           aria-expanded={filtersOpen}
           aria-controls="admin-users-filters"
           onClick={() => { haptic("selection"); setFiltersOpen((o) => !o); }}
@@ -350,7 +348,7 @@ export function UsersTable() {
 
       <div id="admin-users-filters" className={cn(
         "mb-4 flex flex-wrap items-end gap-x-3 gap-y-2",
-        filtersOpen ? "flex" : "hidden md:flex",
+        filtersOpen ? "flex" : "hidden",
       )}>
         <FilterSelect
           id="admin-users-filter-role"
@@ -431,9 +429,9 @@ export function UsersTable() {
       </div>
 
       {loading && users.length === 0 ? (
-        <div className="space-y-2" aria-busy="true">
+        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card" aria-busy="true">
           {[0, 1, 2, 3, 4].map((i) => (
-            <div key={i} className="rounded-xl border border-border bg-card p-3 flex items-center gap-3">
+            <div key={i} className="p-3 flex items-center gap-3">
               <Skeleton className="size-9 rounded-full shrink-0" />
               <div className="flex-1 space-y-1.5">
                 <Skeleton className="h-3.5 w-40" />
@@ -451,17 +449,11 @@ export function UsersTable() {
           description={t("admin.users.empty.desc")}
         />
       ) : (
-        <div className="space-y-2">
-          {users.map((user, i) => {
+        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+          {users.map((user) => {
             const detailHref = `/admin/users?id=${encodeURIComponent(user.id)}`;
             return (
-              <Motion.div
-                key={user.id}
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(i * 0.03, 0.3) }}
-                className="group rounded-xl border border-border bg-card hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width]"
-              >
+              <div key={user.id} className="group transition-colors hover:bg-muted/40">
                 <div className="flex items-center gap-3 p-3">
                   {/* Main hit target — opens the detail view */}
                   <Link
@@ -536,7 +528,7 @@ export function UsersTable() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
-              </Motion.div>
+              </div>
             );
           })}
         </div>
@@ -567,15 +559,9 @@ export function UsersTable() {
           <SectionHeading icon={UserRound}>
             {t("admin.users.guestsCount", { n: String(guestTotal) })}
           </SectionHeading>
-          <div className="space-y-2">
-            {guests.map((guest, i) => (
-              <Motion.div
-                key={guest.aid}
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(i * 0.03, 0.3) }}
-                className="rounded-xl border border-border bg-card"
-              >
+          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+            {guests.map((guest) => (
+              <div key={guest.aid}>
                 <div className="flex items-center gap-3 p-3">
                   <AvatarInitials name={guest.displayName} role="student" />
                   <div className="min-w-0 flex-1">
@@ -592,7 +578,7 @@ export function UsersTable() {
                     {t("admin.users.guestBadge")}
                   </span>
                 </div>
-              </Motion.div>
+              </div>
             ))}
           </div>
           {guestTotal > pageSize && (
