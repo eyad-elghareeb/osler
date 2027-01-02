@@ -212,10 +212,21 @@ export const writtenEditorSpec = {
       async run({ page }) {
         const editor = await openPack(page);
         await editor.click();
-        await page.keyboard.type("/table");
-        const item = page.locator(".milkdown-slash-menu li", { hasText: /^\s*Table\s*$/ }).first();
-        await item.waitFor({ state: "visible", timeout: 30_000 });
-        await item.click();
+        // Paste a markdown table as the first block — the way the answer
+        // in his screenshot got its table. The slash menu's Table item
+        // sits in the Advanced group behind a filter that a typed query
+        // does not reliably reach in this harness.
+        await page.evaluate(() => {
+          const pm = document.querySelector(".osler-written-area .ProseMirror");
+          const dt = new DataTransfer();
+          dt.setData(
+            "text/plain",
+            "| feature | longitudinal |\n| --- | --- |\n| onset | acute |",
+          );
+          pm.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+          );
+        });
         const cell = page.locator(".osler-written-area .milkdown-table-block th, .osler-written-area .milkdown-table-block td").first();
         await cell.waitFor({ state: "visible", timeout: 30_000 });
         await cell.hover();
