@@ -25,7 +25,7 @@ import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledger
 import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, mutateWorkerConfig, readConfigForRequest, resetCacheFlags } from "./caching";
 import { applyConfigPatch, changedConfigKeys, isConfigRecord, validateConfigDocument, validateConfigPatch } from "./config-validation";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
-import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteContentObject, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, purgeAssetEdges, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
+import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteContentObject, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, parseAnnouncementTarget, propagateContentWrite, publishContentObject, purgeAssetEdges, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 import { abandonContentRestore, backupChunk, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from "./content-batch-undo";
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
@@ -1724,7 +1724,16 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ error: "id, title and body are required" }, 400, origin, log);
     }
     let targetUserId: string | null = null;
-    const targetUsername = text(body.targetUsername, 80);
+    // The audience field fails closed (parseAnnouncementTarget, the
+    // file filter's own parser): a present-but-unreadable target —
+    // an array, a number — used to read as absent through text(),
+    // and absent is the broadcast, so a push meant for one student
+    // queued for everyone. Absent/null/blank stays the broadcast.
+    const audience = parseAnnouncementTarget(body.targetUsername);
+    if (!audience.ok) {
+      return json({ error: "targetUsername must be a username, or omitted for a broadcast", code: "invalid_target" }, 400, origin, log);
+    }
+    const targetUsername = audience.target ?? "";
     if (targetUsername) {
       const row = await env.DB.prepare(
         "SELECT id FROM users WHERE lower(username) = lower(?) LIMIT 1",
