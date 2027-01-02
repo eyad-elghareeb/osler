@@ -31,6 +31,22 @@ export const adminAuditSpec = {
       async run({ page, visit, hardErrors }) {
         const status = await visit(page, "/admin/audit", { timeout: 180_000 });
         if (status >= 400) throw new Error(`HTTP ${status} on /admin/audit`);
+        // The audit log is a deferred section: on a free instance it waits
+        // behind a "Load data" prompt (OptInBlock) instead of fetching on
+        // open. Open the gate the way an admin would, if it is there.
+        await page.waitForFunction(
+          () =>
+            document.querySelector("#audit-filter") ||
+            [...document.querySelectorAll("button")].some((b) =>
+              /load data|تحميل البيانات/i.test(b.textContent),
+            ),
+          null,
+          { timeout: 30_000 },
+        );
+        const gate = page.getByRole("button", { name: /load data|تحميل البيانات/i }).first();
+        if (await gate.isVisible().catch(() => false)) {
+          await gate.click();
+        }
         await page.waitForSelector("#audit-filter", { timeout: 30_000 });
         await page.waitForSelector('input[type="date"]', { timeout: 30_000 });
 
