@@ -539,7 +539,7 @@ ok(read("plugins/my-content/src/page.tsx").includes("stackActions"),
 // Editor save errors localize like import errors, and the small
 // chip/icon controls carry the coarse-pointer tap target.
 const pageSource = read("plugins/my-content/src/page.tsx");
-ok(pageSource.includes("confirmDeleteFolder") && pageSource.includes("myContent.deleteFolderHint"),
+ok(pageSource.includes("confirmDeleteFolder") && pageSource.includes('tr("myContent.deleteFolder"'),
   "folder deletion confirms before unfiling its items");
 ok((pageSource.match(/localizeError\(error\.message/g) ?? []).length >= 2,
   "import and editor errors both localize, never raw English in Arabic UI");

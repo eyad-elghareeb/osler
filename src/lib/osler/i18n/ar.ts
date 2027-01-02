@@ -3376,8 +3376,6 @@ export const ar = {
     "myContent.edit": "عدّل",
     "myContent.delete": "امسح",
     "myContent.deleteNamed": "امسح {name}",
-    "myContent.deleteFolderTitle": "تمسح المجلد ده؟",
-    "myContent.deleteFolderHint": "«{name}» هيتشال. عناصره ({n}) هتفضل على الجهاز ده من غير مجلد.",
     "myContent.deleteTitle": "تمسح العنصر ده؟",
     "myContent.deleteHint": "«{name}» وصوره هيتشالوا من الجهاز ده. ده مش هيتتراجع عنه.",
     "myContent.due": "مستحق",

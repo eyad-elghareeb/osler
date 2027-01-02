@@ -689,11 +689,16 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
       <Dialog open={!!confirmDeleteFolder} onOpenChange={(open) => { if (!open) setConfirmDeleteFolder(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{tr("myContent.deleteFolderTitle")}</DialogTitle>
+            <DialogTitle dir="auto">
+              {tr("myContent.deleteFolder", { name: confirmDeleteFolder?.name ?? "" })}
+            </DialogTitle>
             <DialogDescription>
-              {tr("myContent.deleteFolderHint", {
-                name: confirmDeleteFolder?.name ?? "",
-                n: (library?.items ?? []).filter((i) => i.folderId === confirmDeleteFolder?.id).length,
+              {tr("myContent.tabQuestions", {
+                n: (library?.items ?? []).filter((i) => i.folderId === confirmDeleteFolder?.id && i.kind === "question").length,
+              })}
+              {" · "}
+              {tr("myContent.tabArticles", {
+                n: (library?.items ?? []).filter((i) => i.folderId === confirmDeleteFolder?.id && i.kind === "article").length,
               })}
             </DialogDescription>
           </DialogHeader>
