@@ -261,8 +261,8 @@ function AdminSettingsView() {
                     return (
                       <button
                         key={s.id}
-                        aria-current={active ? "page" : undefined}
-                      onClick={() => pickSection(s.id)}
+                        aria-current={section === s.id ? "page" : undefined}
+                        onClick={() => pickSection(s.id)}
                         className={cn(
                           "w-full text-start px-4 py-3 flex items-center gap-3 hover:bg-muted/60 transition-colors",
                           idx > 0 && "border-t border-border",
