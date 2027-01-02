@@ -3005,6 +3005,7 @@ export const enAdmin = {
     "admin.exams.fieldRelease": "Results",
     "admin.exams.releaseManualOption": "Release later",
     "admin.exams.releaseImmediateOption": "Immediate",
+    "admin.exams.releaseImmediateHint": "Results open automatically once the exam window has ended (or you close the exam) and every attempt is graded — never while a new attempt can still start.",
     "admin.exams.fieldShowAnswers": "After release, students see",
     "admin.exams.showFullOption": "Full review",
     "admin.exams.showScoreOnlyOption": "Score only",
