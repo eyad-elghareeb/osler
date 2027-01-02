@@ -26,6 +26,11 @@ describe("the catalog mirror cannot drift", () => {
     expect(AI_MODEL_CATALOG.map((m) => [m.id, m.provider, m.kind])).toEqual(
       MODEL_CATALOG.map((m) => [m.id, m.provider, m.kind ?? "chat"]),
     );
+    // Peak windows too: the reservation estimate prices from this
+    // mirror, so a peak the mirror missed is a cap overshoot.
+    expect(AI_MODEL_CATALOG.map((m) => m.peak ?? null)).toEqual(
+      MODEL_CATALOG.map((m) => m.peak ?? null),
+    );
     expect([...AI_PROVIDERS].sort()).toEqual([...SUPPORTED_PROVIDERS].sort());
     expect(AI_VOICE_MODELS.map((m) => [m.id, m.provider])).toEqual(
       VOICE_CATALOG.map((m) => [m.id, m.provider]),

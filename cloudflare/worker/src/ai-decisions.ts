@@ -343,7 +343,11 @@ async function directLegacyCall(ctx: DecisionsCtx, modelId: string, decisionsBod
   } catch {
     return ctx.json({ error: "Gemini request timed out" }, 504, ctx.origin, ctx.log);
   }
-  const text = await response.text();
+  const rawText = await response.text();
+  // The provider's error body can echo the key back; the gateway path
+  // strips it at the seam, and this direct path must not be the one
+  // route that hands it to the browser verbatim.
+  const text = ctx.legacyKey ? rawText.split(ctx.legacyKey).join("[redacted]") : rawText;
   if (response.ok) {
     let input = 0;
     try {

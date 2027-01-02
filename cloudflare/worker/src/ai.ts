@@ -635,6 +635,9 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
       if (!(await ctx.rateLimitUser(userId, "ai:key"))) return ctx.json({ error: "Too many attempts" }, 429, origin, log);
       const target = String(url.searchParams.get("provider") ?? provider).trim();
       if (!target) return ctx.json({ error: "provider is required" }, 400, origin, log);
+      if (!/^[a-z][a-z0-9-]{1,31}$/.test(target)) {
+        return ctx.json({ error: "provider must be a provider id" }, 400, origin, log);
+      }
       const response = await callAiWorker(env, "/keys/user", {
         method: "DELETE",
         body: JSON.stringify({ userId, provider: target }),
@@ -2470,7 +2473,8 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       const apiKey = strictTrimmed(body?.apiKey);
       if (provider === null) return json({ error: "provider must be a string" }, 400, origin, log);
       if (apiKey === null) return json({ error: "apiKey must be a string" }, 400, origin, log);
-      if (!provider || !apiKey) return json({ error: "provider and apiKey are required" }, 400, origin, log);
+      if (!provider || !apiKey || apiKey.length > 512) return json({ error: "A valid provider and API key are required" }, 400, origin, log);
+      if (!(await ctx.rateLimitUser(String(ctx.session.user.id), "ai:key"))) return json({ error: "Too many attempts" }, 429, origin, log);
       const settings = readAiSettings(await ctx.readConfig().catch(() => null));
       if (!knownProviderIds(settings).includes(provider)) {
         return json({ error: `Unknown provider ${provider}: add it as a custom provider first` }, 400, origin, log);
@@ -2491,7 +2495,10 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     }
     if (request.method === "DELETE") {
       const provider = String(url.searchParams.get("provider") ?? "").trim();
-      if (!provider) return json({ error: "provider is required" }, 400, origin, log);
+      if (!provider || !/^[a-z][a-z0-9-]{1,31}$/.test(provider)) {
+        return json({ error: "provider must be a provider id" }, 400, origin, log);
+      }
+      if (!(await ctx.rateLimitUser(String(ctx.session.user.id), "ai:key"))) return json({ error: "Too many attempts" }, 429, origin, log);
       const response = await callAiWorker(env, "/keys/instance", {
         method: "DELETE",
         body: JSON.stringify({ provider }),

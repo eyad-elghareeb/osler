@@ -151,13 +151,16 @@ async function handleFetch(request: Request, env: AiEnv): Promise<Response> {
     if (request.method === "GET") return json({ providers: await getInstanceProviders(env) });
     const body = await readJson(request);
     if (!body) return json({ error: "bad_request", message: "Malformed body" }, 400);
-    const provider = String(body.provider ?? "").trim();
+    if (body.provider !== undefined && body.provider !== null && typeof body.provider !== "string") {
+      return json({ error: "bad_request", message: "provider must be a string" }, 400);
+    }
+    const provider = typeof body.provider === "string" ? body.provider.trim() : "";
     if (!isSupportedProvider(provider) && !/^[a-z][a-z0-9-]{1,31}$/.test(provider)) {
       return json({ error: "provider_unsupported", message: provider }, 400);
     }
     if (request.method === "PUT") {
-      const apiKey = String(body.apiKey ?? "").trim();
-      if (!apiKey) return json({ error: "bad_request", message: "apiKey is required" }, 400);
+      const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+      if (!apiKey || apiKey.length > 512) return json({ error: "bad_request", message: "A valid API key is required" }, 400);
       await setInstanceKey(env, provider, apiKey);
       return json({ ok: true, provider });
     }
@@ -177,11 +180,15 @@ async function handleFetch(request: Request, env: AiEnv): Promise<Response> {
     if (new Set(queryUserIds).size > 1) {
       return json({ error: "bad_request", message: 'Query parameter "userId" must appear once' }, 400);
     }
-    const userId = String((body?.userId ?? queryUserIds[0] ?? "")).trim();
+    const rawUserId = body?.userId ?? queryUserIds[0] ?? "";
+    const userId = typeof rawUserId === "string" ? rawUserId.trim() : "";
     if (!userId) return json({ error: "bad_request", message: "userId is required" }, 400);
     if (request.method === "GET") return json({ providers: await listUserProviders(env, userId) });
     if (!body) return json({ error: "bad_request", message: "Malformed body" }, 400);
-    const provider = String(body.provider ?? "").trim();
+    if (body.provider !== undefined && body.provider !== null && typeof body.provider !== "string") {
+      return json({ error: "bad_request", message: "provider must be a string" }, 400);
+    }
+    const provider = typeof body.provider === "string" ? body.provider.trim() : "";
     // DELETE with no provider removes every key (account deletion).
     if (request.method === "DELETE" && !provider) {
       await deleteAllUserKeys(env, userId);
@@ -191,8 +198,8 @@ async function handleFetch(request: Request, env: AiEnv): Promise<Response> {
       return json({ error: "provider_unsupported", message: provider }, 400);
     }
     if (request.method === "PUT") {
-      const apiKey = String(body.apiKey ?? "").trim();
-      if (!apiKey) return json({ error: "bad_request", message: "apiKey is required" }, 400);
+      const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+      if (!apiKey || apiKey.length > 512) return json({ error: "bad_request", message: "A valid API key is required" }, 400);
       await setUserKey(env, userId, provider, apiKey);
       return json({ ok: true, provider });
     }
@@ -238,11 +245,19 @@ const DECISIONS_BASE = "https://generativelanguage.googleapis.com/v1beta";
  *  is the request or the content, and a key refusal (401/403/402/429) is the
  *  payer's to hear about, so both stop here and pass through in the
  *  upstream's own shape, which the client's failure classifier reads. */
+/** Funding decides whose key is spent, so it is an exact enum, never a
+ *  default: any spelling that was not exactly "student" used to read as
+ *  instance-funded, billing the instance for a malformed envelope. */
+function parseFunding(value: unknown): Funding | null {
+  return value === "student" || value === "instance" ? value : null;
+}
+
 async function handleDecisions(request: Request, env: AiEnv): Promise<Response> {
   const body = (await readJson(request)) as DecisionsRequest | null;
   if (!body || typeof body !== "object") return json({ error: "bad_request", message: "Malformed body" }, 400);
 
-  const funding: Funding = body.funding === "student" ? "student" : "instance";
+  const funding = parseFunding(body.funding);
+  if (!funding) return json({ error: "bad_request", message: "funding must be student or instance" }, 400);
   const userId = String(body.userId ?? "").trim();
   const feature = String(body.feature ?? "").trim();
   if (!userId || !feature) return json({ error: "bad_request", message: "userId and feature are required" }, 400);
@@ -301,7 +316,7 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
         signal: AbortSignal.timeout(90_000),
       });
     } catch (error) {
-      lastError = { status: 504, text: JSON.stringify({ error: { message: `Transport failure: ${errorText(error)}` } }) };
+      lastError = { status: 504, text: JSON.stringify({ error: { message: `Transport failure: ${sanitize(sanitize(errorText(error), key), env.AI_GATEWAY_TOKEN ?? "")}` } }) };
       continue;
     }
     const text = await response.text();
@@ -397,7 +412,8 @@ async function handleVoiceSession(request: Request, env: AiEnv): Promise<Respons
 
   const userId = String(body.userId ?? "").trim();
   const feature = String(body.feature ?? "").trim();
-  const funding: Funding = body.funding === "student" ? "student" : "instance";
+  const funding = parseFunding(body.funding);
+  if (!funding) return json({ error: "bad_request", message: "funding must be student or instance" }, 400);
   if (!userId || !feature) return json({ error: "bad_request", message: "userId and feature are required" }, 400);
 
   const requested = String(body.model ?? "").trim() || DEFAULT_VOICE_MODEL;
@@ -405,7 +421,14 @@ async function handleVoiceSession(request: Request, env: AiEnv): Promise<Respons
   if (!entry) return json({ error: "provider_unsupported", message: requested }, 400);
 
   const maxSeconds = clampSeconds(body.maxSeconds);
-  let key = typeof body.legacyKey === "string" ? body.legacyKey.trim() : "";
+  // The legacy column is a student's GEMINI key: it may fund only a
+  // student-funded Google session, exactly as Decisions gates it. It
+  // used to override any funding and any provider, so an OpenAI voice
+  // model received the Gemini key as its Bearer credential and an
+  // instance-funded session could spend a student's key.
+  let key = funding === "student" && entry.provider === "google" && typeof body.legacyKey === "string"
+    ? body.legacyKey.trim()
+    : "";
   if (!key) {
     const resolved = await resolveKey(env, userId, entry.provider, funding);
     key = resolved.key ?? "";
@@ -548,7 +571,8 @@ async function handleChat(request: Request, env: AiEnv): Promise<Response> {
   const body = (await readJson(request)) as ChatRequest | null;
   if (!body || typeof body !== "object") return json({ error: "bad_request", message: "Malformed body" }, 400);
 
-  const funding: Funding = body.funding === "student" ? "student" : "instance";
+  const funding = parseFunding(body.funding);
+  if (!funding) return json({ error: "bad_request", message: "funding must be student or instance" }, 400);
   const userId = String(body.userId ?? "").trim();
   const feature = String(body.feature ?? "").trim();
   if (!userId || !feature) return json({ error: "bad_request", message: "userId and feature are required" }, 400);

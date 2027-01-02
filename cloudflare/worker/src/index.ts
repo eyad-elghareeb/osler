@@ -5201,10 +5201,17 @@ export default {
           body: body.body,
         });
         if (!verdict.ok) return json({ error: verdict.error, code: verdict.code }, verdict.status, origin, log);
+        // A provider error body can echo the key back. Every buffered
+        // answer is stripped before it reaches the browser; a streaming
+        // error is buffered for the same reason (a key split across
+        // chunks cannot be stripped in flight), while a streaming
+        // success is the student's own answer and relays as before.
+        const stripKey = (text: string) =>
+          decryptedKey ? text.split(decryptedKey).join("[redacted]") : text;
         if (endpoint === "models") {
           const r = await upstream(`${gatewayBase}/models`, { method: "GET", headers: upstreamHeaders });
           if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
-          return new Response(r.body, { status: r.status, headers: { "content-type": safeRelayContentType(r.headers.get("content-type"), true), "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
+          return new Response(stripKey(await r.text()), { status: r.status, headers: { "content-type": safeRelayContentType(r.headers.get("content-type"), true), "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
         const url2 = `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
         const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(verdict.body) });
@@ -5227,10 +5234,10 @@ export default {
           );
         };
         const responseHeaders = { "content-type": safeRelayContentType(r.headers.get("content-type"), true), "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any;
-        if (endpoint === "streamGenerateContent" && r.body) {
+        if (endpoint === "streamGenerateContent" && r.body && r.ok) {
           return new Response(scanLegacyUsage(r.body, recordLegacy), { status: r.status, headers: responseHeaders });
         }
-        const text = await r.text();
+        const text = stripKey(await r.text());
         recordLegacy(legacyUsageFromText(text));
         return new Response(text, { status: r.status, headers: responseHeaders });
       }
@@ -5289,6 +5296,13 @@ export default {
         // legacy key while the real route enforced them.
         if (!(aiSettings.studentKeyProviders ?? []).includes("google")) {
           return json({ error: "Student keys are not allowed for voice on this instance", code: "voice_student_key_off" }, 403, origin, log);
+        }
+        // The legacy column is a Gemini key and this shim has no other
+        // key to spend: a non-Google configured voice model must refuse
+        // here, before minutes are reserved, rather than present the
+        // student's Gemini key to that provider.
+        if (!voiceSettings.model.startsWith("google/")) {
+          return json({ error: "Voice is not available for this account", code: "ai_off", canAddKey: true }, 403, origin, log);
         }
         const voiceMsCounter = `ai_voice_ms_own:${session.user.id}`;
         const voiceMsInstCounter = `ai_voice_ms_inst:${session.user.id}`;
