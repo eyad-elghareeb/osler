@@ -567,6 +567,10 @@ export const HUMAN_APPROVAL_TOOLS: ReadonlySet<string> = new Set([
   "smart_update_manifest", "regenerate_manifest_folder",
   "set_folder_icon", "update_article_metadata",
   "update_question_flag_settings",
+  // Round 6: set_paid_pack rewrote the billing config (un-paywall /
+  // lock / price / protection) through mutateWorkerConfig while
+  // update_config parked for the same document.
+  "set_paid_pack",
 ]);
 
 /** Instance-door system tools (requireInstanceDoor): pathless super

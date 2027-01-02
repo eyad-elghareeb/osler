@@ -24,7 +24,10 @@ is the paid-access section on their page in Users; the plan catalogue is
 the super-only Paid plans section in Settings. MCP mirrors the same three
 surfaces (`list_paid_packs`/`set_paid_pack`, `grant_paid_access`/
 `list_paid_access`/`revoke_paid_access`), confined to the caller's managed
-batches and to a named workspace.
+batches and to a named workspace. `set_paid_pack` parks for human
+approval like `update_config`: it rewrites the billing config, so an
+agent cannot un-paywall (or lock, reprice, or re-protect) a pack on
+its own say-so.
 
 ## The honest part: screenshots
 
