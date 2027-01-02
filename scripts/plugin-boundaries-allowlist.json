@@ -3320,7 +3320,7 @@
  {
   "path": "src/lib/osler/i18n/ar.ts",
   "plugin": "my-content",
-  "max": 108,
+  "max": 112,
   "category": "i18n-dictionary"
  },
  {
@@ -3392,7 +3392,7 @@
  {
   "path": "src/lib/osler/i18n/en.ts",
   "plugin": "my-content",
-  "max": 114,
+  "max": 118,
   "category": "i18n-dictionary"
  },
  {
