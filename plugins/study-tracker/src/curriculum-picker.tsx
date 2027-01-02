@@ -237,6 +237,7 @@ function PickerRows(props: {
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
                   onClick={() => props.onToggle(node.id)}
                   aria-expanded={open}
+                  aria-controls={open ? `tracker-curriculum-${node.id}` : undefined}
                 >
                   {open ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground rtl-flip-x" />}
                   <span className="truncate text-[13px] font-medium">{node.name}</span>
@@ -252,7 +253,11 @@ function PickerRows(props: {
                   <Import className="size-3.5" />
                 </Button>
               </div>
-              {open && <PickerRows {...props} nodes={node.children} depth={props.depth + 1} />}
+              {open && (
+                <div id={`tracker-curriculum-${node.id}`} className="grid gap-1.5">
+                  <PickerRows {...props} nodes={node.children} depth={props.depth + 1} />
+                </div>
+              )}
             </div>
           );
         }

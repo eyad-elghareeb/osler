@@ -598,6 +598,7 @@ export const ItemRow = React.memo(function ItemRow({
   const ctx = React.useContext(CollapseContext);
   const isCollapsed = collapsible ? (ctx.collapsed[itemId] ?? false) : false;
   const toggleCollapse = React.useCallback(() => ctx.toggle(itemId), [ctx, itemId]);
+  const bodyId = `structured-row-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   // The row is only draggable while the grip handle is held — otherwise
   // selecting text inside an expanded row's inputs would start a drag.
@@ -704,6 +705,7 @@ export const ItemRow = React.memo(function ItemRow({
             type="button"
             onClick={toggleCollapse}
             aria-expanded={!isCollapsed}
+            aria-controls={!isCollapsed ? bodyId : undefined}
             aria-label={isCollapsed ? t("admin.structured.expand") : t("admin.structured.collapse")}
             title={isCollapsed ? t("admin.structured.expand") : t("admin.structured.collapse")}
             className="size-6 rounded-xs flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground active:bg-primary/15 active:text-primary shrink-0 transition-colors"
@@ -837,7 +839,7 @@ export const ItemRow = React.memo(function ItemRow({
       {/* Collapsed rows unmount their editors (see callers); expanded content
           mounts instantly with no height animation — animating a row holding
           Milkdown instances forces layout per frame on large banks. */}
-      {!isCollapsed && <div>{children}</div>}
+      {!isCollapsed && <div id={bodyId}>{children}</div>}
     </div>
   );
 });

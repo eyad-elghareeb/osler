@@ -186,12 +186,14 @@ export function AnalyticsQuestionQualityPanel() {
             <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
               {rows.map((item) => {
                 const isOpen = expanded === item.itemId;
+                const detailId = `analytics-qq-${item.itemId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
                 return (
                   <li key={item.itemId}>
                     <button
                       type="button"
                       onClick={() => setExpanded(isOpen ? null : item.itemId)}
                       aria-expanded={isOpen}
+                      aria-controls={isOpen ? detailId : undefined}
                       className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-start transition-colors hover:bg-muted/50 active:bg-muted/70"
                     >
                       <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
@@ -214,7 +216,7 @@ export function AnalyticsQuestionQualityPanel() {
                     </button>
 
                     {isOpen && (
-                      <div className="space-y-3 border-t border-border bg-muted/30 px-3 py-3">
+                      <div id={detailId} className="space-y-3 border-t border-border bg-muted/30 px-3 py-3">
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                           <span>{t("admin.analytics.qq.col.attempts")}: {formatNumber(item.attempts)}</span>
                           <span>{t("admin.analytics.qq.col.skip")}: {pct(lang, item.skipRate)}</span>

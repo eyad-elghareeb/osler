@@ -460,6 +460,7 @@ function ReviewCard({
 }) {
   const { t } = useI18n();
   const needsKey = mode === "quiz" && row.correct === null;
+  const editorId = `pdf-import-row-${row.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   const flagged = row.warnings.length > 0;
 
   return (
@@ -510,6 +511,7 @@ function ReviewCard({
           onClick={onToggleOpen}
           aria-label={t("admin.studio.pdfEdit")}
           aria-expanded={open}
+          aria-controls={open ? editorId : undefined}
           className="mt-0.5 shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted/50 active:bg-muted/70 hover:text-foreground"
         >
           <Pencil className="size-3.5" />
@@ -528,7 +530,7 @@ function ReviewCard({
       </div>
 
       {open && (
-        <div className="mt-2 space-y-2 ps-7">
+        <div id={editorId} className="mt-2 space-y-2 ps-7">
           <div>
             <label className="mb-1 block text-2xs uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.pdfStem")}

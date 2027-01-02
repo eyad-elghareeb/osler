@@ -343,6 +343,7 @@ export function UrwMoreMenu({
       <div className="urw-more-bd" aria-hidden="true" onPointerDown={onClose} />
       <div
         ref={boxRef}
+        id="urworld-more-menu"
         className="urw-more"
         role="menu"
         onKeyDown={onMenuKeyDown}

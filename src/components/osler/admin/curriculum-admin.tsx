@@ -712,6 +712,7 @@ function CurriculumRow({
               onClick={() => onToggle(node.id)}
               className="rounded-xs p-0.5 text-muted-foreground transition-transform hover:text-foreground"
               aria-expanded={isOpen}
+              aria-controls={isOpen ? `curriculum-children-${node.id}` : undefined}
               aria-label={openedLabel(isOpen, t)}
             >
               <ChevronDown className={cn("size-4 transition-transform", !isOpen && "-rotate-90 rtl-flip-x")} />
@@ -791,21 +792,25 @@ function CurriculumRow({
         </div>
       </div>
 
-      {isFolder && isOpen && node.children.map((child) => (
-        <CurriculumRow
-          key={child.id}
-          node={child}
-          depth={depth + 1}
-          expanded={expanded}
-          forceExpand={forceExpand}
-          onToggle={onToggle}
-          onAddLecture={onAddLecture}
-          onRename={onRename}
-          onMove={onMove}
-          onDelete={onDelete}
-          onEditLecture={onEditLecture}
-        />
-      ))}
+      {isFolder && isOpen && (
+        <div id={`curriculum-children-${node.id}`}>
+          {node.children.map((child) => (
+            <CurriculumRow
+              key={child.id}
+              node={child}
+              depth={depth + 1}
+              expanded={expanded}
+              forceExpand={forceExpand}
+              onToggle={onToggle}
+              onAddLecture={onAddLecture}
+              onRename={onRename}
+              onMove={onMove}
+              onDelete={onDelete}
+              onEditLecture={onEditLecture}
+            />
+          ))}
+        </div>
+      )}
     </>
   );
 }

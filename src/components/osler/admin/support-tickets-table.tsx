@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, m as Motion } from "framer-motion";
 import { disclosureVariants } from "@/lib/osler/motion";
@@ -177,6 +177,7 @@ function ReportedQuestion({ question, assetBase }: {
   // Explanations stay collapsed until the admin asks for them — they are
   // reference text, and an open one doubles the modal's height.
   const [showExplanation, setShowExplanation] = useState(false);
+  const explanationId = `ticket-explanation-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const rich = useCallback(
     (text: string) =>
       renderRichText(text ?? "", "qbank", "", {
@@ -231,6 +232,7 @@ function ReportedQuestion({ question, assetBase }: {
             type="button"
             onClick={() => { haptic("selection"); setShowExplanation((v) => !v); }}
             aria-expanded={showExplanation}
+            aria-controls={showExplanation ? explanationId : undefined}
             className="flex w-full items-center gap-1.5 text-xs font-semibold text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-md"
           >
             <span>{t("admin.tickets.explanation")}</span>
@@ -240,6 +242,7 @@ function ReportedQuestion({ question, assetBase }: {
             {showExplanation && (
               <Motion.div
                 key="explanation"
+                id={explanationId}
                 variants={disclosureVariants}
                 initial="hidden"
                 animate="visible"
