@@ -169,14 +169,18 @@ mod parity_tests {
         let c = keys(&[71, 1, 53, 84, 84, 7, 32, 0, 100, 84, 96]);
         assert_eq!(c.result_text(), "0000000F"); // HEX pads to 8
     }
-    #[test] fn basen_dec_not_and_bin_digit_rejection() {
+    #[test] fn basen_dec_not_and_bin_invalid_digit_entry() {
         let keys = |codes: &[u32]| { let mut c = Calc::new(); for &k in codes { c.press(k); } c };
         // MODE 4 (DEC), SHIFT+3 BASE menu 5:Not(, 0, ), =
         let c = keys(&[71, 1, 7, 32, 17, 100, 51, 96]);
         assert_eq!(c.result_text(), "-1");
-        // MODE 4, BIN key (log), 1, 2 (rejected in BIN), 1, =
+        // MODE 4, BIN key (log), 1, 2, 1: the editor accepts
+        // digits invalid in the base (black-box OCT 8 / BIN 2
+        // show in the entry); evaluation rejects them.
+        let c = keys(&[71, 1, 69, 0, 16, 0]);
+        assert_eq!(c.result_text(), "121");
         let c = keys(&[71, 1, 69, 0, 16, 0, 96]);
-        assert_eq!(c.result_text(), "0000000000000011"); // BIN pads to 16
+        assert_eq!(c.result_text(), "Syntax ERROR");
     }
     #[test] fn mode_menu_opens() {
         let mut c = Calc::new();
