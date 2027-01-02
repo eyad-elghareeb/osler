@@ -20,13 +20,14 @@ the code: the test story (prebuild chain, Worker Vitest, e2e, CI),
 conduct/security reporting, OSCE station time in minutes, numeric
 1-5 MCQ difficulty, `readTimeMin`, query-param routing, pinch zoom,
 and Cloudflare Access as an optional outer door rather than a shell
-gate. SELF-HOSTING and the overview list the opt-in exam engine, and
-the shipped `public/osler.config.json` now disables exams to match
-`DEFAULT_CONFIG`, so a fork does not start with a cloud-scheduled
-engine enabled before its `EXAMS_DB` binding exists. A new
+gate. SELF-HOSTING and the overview list the opt-in exam engine:
+`DEFAULT_CONFIG` keeps exams off by default, while the shipped
+`public/osler.config.json` stays enabled as the maintainer instance's
+baked fallback, with the fork guidance spelled out — set it `false`
+until the `EXAMS_DB` binding exists. A new
 `npm run audit:docs-drift` in the prebuild chain pins the mechanical
 claims — referenced paths and scripts, engine and palette lists,
-the shipped exam default, and parity between the two copies of the
+the `DEFAULT_CONFIG` exam default, and parity between the two copies of the
 content-authoring guide — so they fail the build instead of drifting
 quietly again.
 

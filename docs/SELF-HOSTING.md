@@ -56,7 +56,7 @@ Every white-label decision lives in **`public/osler.config.json`** (schema: [`sr
 | `defaults.{view,language,quiz,ai,sync}` | Defaults applied on first use |
 | `contentOrder` | Manual folder/pack ordering written by the Content Studio |
 
-**Engine plugins are admin-controlled**: the instance admin decides which of `quiz | bank | written | flashcard | osce | library | video` ship; end users see read-only badges. Disabling an engine hides it and skips its content loading — nothing is deleted. Exams are the opt-in eighth toggle: `engines.exam.enabled` is `false` in `DEFAULT_CONFIG` and in the shipped `public/osler.config.json`, because exam packs are cloud-scheduled through `/v1/exams/*` and need the dedicated `EXAMS_DB` D1 binding (no core-DB fallback). Turn it on only once that binding and its migrations exist; until then the exam surfaces stay hidden instead of erroring.
+**Engine plugins are admin-controlled**: the instance admin decides which of `quiz | bank | written | flashcard | osce | library | video` ship; end users see read-only badges. Disabling an engine hides it and skips its content loading — nothing is deleted. Exams are the opt-in eighth toggle, off by default: `engines.exam.enabled` is `false` in `DEFAULT_CONFIG`, because exam packs are cloud-scheduled through `/v1/exams/*` and need the dedicated `EXAMS_DB` D1 binding (no core-DB fallback). The shipped `public/osler.config.json` is the maintainer instance config and enables exams (`true`) as its baked fallback, so a fork must set it `false` until that binding and its migrations exist, then turn it on; until then the exam surfaces stay hidden instead of erroring.
 
 You can hand-edit the file, or use the desktop app's **Config Editor** / **Setup Wizard** (§5).
 

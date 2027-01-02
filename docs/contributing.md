@@ -469,7 +469,7 @@ No behavior change. Release notes: https://github.com/framer/motion/releases/tag
    ```
 2. **Open a PR** against `upstream/dev` (i.e. `eyad-elghareeb/osler:dev`) — never `main`. GitHub will prompt you after the push.
 3. **Fill in the PR template** (see below).
-4. **Wait for CI** to pass (`.github/workflows/ci.yml` runs the Frontend, Worker, UI and Sweep jobs on every pull request). Run `npm run lint`, `npx tsc --noEmit`, `npm run prebuild` and `npm run build:checks` locally first; if you touched the Worker, also `npm test` in `cloudflare/worker`.
+4. **Wait for CI** to pass (`.github/workflows/ci.yml` runs the Frontend, Worker-only hosting, UI, Sweep, Worker and Native Instance Manager jobs on every pull request). Run `npm run lint`, `npx tsc --noEmit`, `npm run prebuild` and `npm run build:checks` locally first; if you touched the Worker, also `npm test` in `cloudflare/worker`.
 5. **Respond to review feedback** with new commits (don't force-push unless asked — it makes review harder).
 6. **Squash-merge** is the default — the maintainer will squash your branch into one commit on merge, so the Conventional Commit message you wrote in your first commit becomes the merged commit's message. If you have multiple commits with different types (e.g. a `feat` then a `fix` for the same PR), call out which one should be the squashed message in the PR description.
 

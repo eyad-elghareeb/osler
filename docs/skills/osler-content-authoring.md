@@ -1,6 +1,6 @@
 # Osler Content Authoring & Management Guide
 
-"> **Two copies, kept in sync.** This guide exists as the agent skill at
+> **Two copies, kept in sync.** This guide exists as the agent skill at
 > `skills/osler-content-authoring/SKILL.md` and as the docs mirror at
 > `docs/skills/osler-content-authoring.md`. Update BOTH in the same commit;
 > `npm run audit:docs-drift` fails when their bodies diverge.
