@@ -3469,7 +3469,6 @@ export const arAdmin = {
     "admin.assistant.title": "مساعد المسؤول",
     "admin.assistant.open": "اسأل المساعد",
     "admin.assistant.close": "إغلاق",
-    "admin.assistant.collapse": "تصغير",
     "admin.assistant.clear": "مسح المحادثة",
     "admin.assistant.send": "إرسال",
     "admin.assistant.working": "جارٍ العمل…",

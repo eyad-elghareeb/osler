@@ -105,11 +105,13 @@ for (const file of ["src/components/osler/library.tsx", "src/components/osler/qb
   check(`${file} has no nested <main>`, !read(file).includes("<main"));
 }
 // The closed assistant launcher's window is not in the DOM, so it must
-// not claim to control it; aria-expanded carries the state instead.
+// not claim to control it; aria-controls appears only while open, and
+// aria-expanded carries the state either way.
 check("assistant launcher has no dangling aria-controls",
-  !read("src/components/osler/admin/admin-assistant-window.tsx").includes('aria-controls="admin-assistant-window"'));
+  read("src/components/osler/admin/admin-assistant-window.tsx").includes(
+    'aria-controls={assistant.open ? "admin-assistant-window" : undefined}'));
 check("assistant launcher reports aria-expanded",
-  read("src/components/osler/admin/admin-assistant-window.tsx").includes("aria-expanded={false}"));
+  read("src/components/osler/admin/admin-assistant-window.tsx").includes("aria-expanded={assistant.open}"));
 
 // ── No skipped heading level under the h1 ───────────────────────────────
 // The 183-screen round found h1 -> h3 on 88 screens: the EmptyState title

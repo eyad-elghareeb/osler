@@ -3,8 +3,10 @@
 /**
  * The admin assistant's conversation, held above the admin routes.
  *
- * It lives in the admin layout, not in a page, so moving between admin pages
+ * It lives in the admin shell, not in a page, so moving between admin pages
  * does not remount it and the conversation survives the navigation. The
+ * shell keys it by batch workspace, so switching batches remounts it and
+ * nothing from the old batch can render or act inside the new one. The
  * conversation itself is kept in the database, one row per admin: it carries
  * tool output - ticket bodies, user rows - so it belongs where the instance
  * already keeps admin data, not in a browser store, and only the admin who had
@@ -64,7 +66,6 @@ interface AssistantState {
   activity: AssistantActivity | null;
   error: string | null;
   open: boolean;
-  collapsed: boolean;
   /** True until the stored conversation has been read, so the composer can
    *  wait rather than race the restore. */
   restoring: boolean;
@@ -75,7 +76,6 @@ interface AssistantState {
   requestUndo: () => void;
   dismissUndo: () => void;
   setOpen: (open: boolean) => void;
-  setCollapsed: (collapsed: boolean) => void;
   clear: () => void;
 }
 
@@ -93,7 +93,7 @@ function newId(): string {
 
 export function AdminAssistantProvider({ children }: { children: React.ReactNode }) {
   // Read from the shell rather than passed in: the provider sits inside
-  // AdminShell in the layout, which is what keeps it alive across pages.
+  // AdminShell's AdminProvider, which is what keeps it alive across pages.
   const identity = useAdminIdentity();
   const isAdmin = identity.capabilities.manageInstance ?? isAdminRole(identity.user.role);
   const [messages, setMessages] = React.useState<AssistantMessage[]>([]);
@@ -103,7 +103,6 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const [activity, setActivity] = React.useState<AssistantActivity | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
-  const [collapsed, setCollapsed] = React.useState(false);
   const [restoring, setRestoring] = React.useState(false);
   // Saving is only allowed once the stored conversation has been read: writing
   // before that would replace a real history with the empty state.
@@ -326,7 +325,6 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     activity,
     error,
     open,
-    collapsed,
     restoring,
     send,
     confirm,
@@ -334,7 +332,6 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     requestUndo,
     dismissUndo,
     setOpen,
-    setCollapsed,
     clear,
   };
 

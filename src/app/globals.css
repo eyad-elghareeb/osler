@@ -636,13 +636,10 @@
        floating capsule's height + the gap under it + breathing room. */
     padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
   }
-  /* Admin now has the same floating capsule as the student app, and the
-     assistant pill floats ABOVE it (pinned-bottom + 16px margin + 44px
-     pill). Reserve capsule (4rem incl. gap) + margin + pill + breathing
-     room so the last card can scroll fully clear of both. */
-  .admin-shell .osler-page {
-    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 8.25rem);
-  }
+  /* Admin has the same floating capsule as the student app, so the same
+     4.75rem reserve above applies as-is. The assistant used to add a pill
+     above the capsule and a taller admin-only reserve with it; its
+     launcher lives in the top bar now, so no extra space is owed. */
   /* Settings carries its tab-bar reserve as padding on the CONTENT, not on
      the scroller: iOS Safari ignores padding-bottom on an overflow:auto
      element while scrolling (the .osler-tabbar-pad note below), so the
@@ -652,15 +649,6 @@
      scroller here keeps the total reserve identical instead of doubling it. */
   .osler-page.osler-settings-scroll {
     padding-bottom: 0;
-  }
-}
-/* The assistant-pill reserve above the mobile breakpoint, where there is
-   no capsule under it: the pill floats over admin pages at desktop
-   widths too. Scoped to min-width so it cannot override the taller
-   mobile reserve above (same specificity, later in the file). */
-@media (min-width: 768px) {
-  .admin-shell .osler-page {
-    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
   }
 }
 .osler-page.osler-tabbar-pad::after,
@@ -1797,9 +1785,8 @@ html:not([data-osler-no-select]) .library-article {
  * centred ::after at least 44px in both axes, exactly the button's own box
  * once the button is already that big. Positioned buttons keep their
  * position: this rule is unlayered, so it would outrank Tailwind's layered
- * .fixed/.absolute/.sticky utilities and drag a floating button (the admin
- * assistant pill on touch devices) back into the flow at the top of the
- * page — hence the :not guards. Fields cannot
+ * .fixed/.absolute/.sticky utilities and drag a floating button back into
+ * the flow at the top of the page — hence the :not guards. Fields cannot
  * carry a pseudo-element, so they grow to a real 44px height instead.
  * Inline links in prose are the WCAG inline exception and stay inline. */
 @media (pointer: coarse) {

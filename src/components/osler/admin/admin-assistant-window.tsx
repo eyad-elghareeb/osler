@@ -173,6 +173,57 @@ function PreviewChangeRow({
   );
 }
 
+/** Who may see the assistant at all. General AI is System, outside the
+ *  batch workspace, super only — the launcher and the window must agree,
+ *  so the gate lives in one place. */
+function useAssistantAdmin(): boolean {
+  const identity = useAdminIdentity();
+  return identity.scope?.global
+    ?? identity.capabilities.manageInstance
+    ?? isAdminRole(identity.user.role);
+}
+
+/**
+ * The assistant's one closed-state control, in the shell's top bar.
+ *
+ * Same recipe as the bar's other tools (search, home, theme): a 36px ghost
+ * button that tints while its panel is open, so the bar itself says where
+ * the panel came from and pressing it again closes it. A dot marks a turn
+ * still running behind the closed panel. The id is how the window hands
+ * focus back here on close — the two are siblings in the shell, not
+ * parent and child.
+ */
+export function AdminAssistantLauncher() {
+  const { t } = useI18n();
+  const assistant = useAdminAssistant();
+  const isAdmin = useAssistantAdmin();
+  if (!isAdmin) return null;
+  return (
+    <button
+      id="admin-assistant-launcher"
+      type="button"
+      aria-haspopup="dialog"
+      aria-expanded={assistant.open}
+      aria-controls={assistant.open ? "admin-assistant-window" : undefined}
+      aria-label={t("admin.assistant.open")}
+      title={t("admin.assistant.open")}
+      onClick={() => {
+        haptic("selection");
+        assistant.setOpen(!assistant.open);
+      }}
+      className={cn(
+        "relative flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground active:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        assistant.open && "bg-muted text-foreground",
+      )}
+    >
+      <Bot className="size-[1.125rem]" aria-hidden="true" />
+      {assistant.busy && !assistant.open ? (
+        <span className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-primary" aria-hidden="true" />
+      ) : null}
+    </button>
+  );
+}
+
 export function AdminAssistantWindow() {
   const { t, lang } = useI18n();
   const identity = useAdminIdentity();
@@ -196,10 +247,7 @@ export function AdminAssistantWindow() {
   const matchRefs = React.useRef(new Map<number, HTMLElement>());
   const searchOpenRef = React.useRef(false);
   searchOpenRef.current = searchOpen;
-  // General AI is System, outside the batch workspace, super only.
-  const isAdmin = identity.scope?.global
-    ?? identity.capabilities.manageInstance
-    ?? isAdminRole(identity.user.role);
+  const isAdmin = useAssistantAdmin();
 
   // Proactive alerts: fetched once, the first time the window opens in
   // this browser session - never polled, never pushed outside the window.
@@ -322,7 +370,7 @@ export function AdminAssistantWindow() {
   }, [assistant.activity]);
 
   // Hooks above every early return: the component stays mounted while
-  // closed, so a hook below the closed/collapsed returns changes the
+  // closed, so a hook below the closed return changes the
   // hook count on open and crashes React.
   const [isPhone, setIsPhone] = React.useState(false);
   React.useEffect(() => {
@@ -335,22 +383,25 @@ export function AdminAssistantWindow() {
   // Phone sheet is modal in fact (backdrop blocks the page), so it is
   // modal for keyboard/SR too: trap + Escape + aria-modal. Desktop dock
   // stays honestly non-modal.
-  const phoneModal = isPhone && assistant.open && !assistant.collapsed && isAdmin;
+  const phoneModal = isPhone && assistant.open && isAdmin;
   const modalRef = useModalFocus<HTMLDivElement>(phoneModal, { initialFocus: "container", restoreFocus: false });
-  // The launcher unmounts in the same commit the dialog mounts, so focus
-  // would strand on <body> on open and again on close/collapse (and the
-  // trap's restore can only capture body). Move it explicitly both ways.
-  const launcherRef = React.useRef<HTMLButtonElement | null>(null);
+  // Focus moves into the panel on open and back to the top-bar launcher on
+  // close, explicitly both ways: the trap's restore can only capture
+  // <body> here, and a close that strands focus there restarts Tab from
+  // the top of the page. The launcher is a sibling in the shell, found by
+  // its id.
   const wasOpenRef = React.useRef(false);
-  const windowOpen = assistant.open && !assistant.collapsed && isAdmin;
+  const windowOpen = assistant.open && isAdmin;
   React.useEffect(() => {
     if (windowOpen && !wasOpenRef.current) modalRef.current?.focus({ preventScroll: true });
-    if (!windowOpen && wasOpenRef.current) launcherRef.current?.focus({ preventScroll: true });
+    if (!windowOpen && wasOpenRef.current) {
+      document.getElementById("admin-assistant-launcher")?.focus({ preventScroll: true });
+    }
     wasOpenRef.current = windowOpen;
   }, [windowOpen, modalRef]);
   // Escape layer registers whenever the window is open (desktop dock
   // included, like other panels); only the trap is phone-modal.
-  useEscapeLayer(assistant.open && !assistant.collapsed && isAdmin, () => {
+  useEscapeLayer(assistant.open && isAdmin, () => {
     // Search peels first; the sheet's own element registers so the stack
     // does not treat its aria-modal sheet as a foreign dialog.
     if (searchOpenRef.current) {
@@ -367,46 +418,9 @@ export function AdminAssistantWindow() {
   // all, and the route refuses them too.
   if (!isAdmin) return null;
 
-  // Where the closed button rests: inline-end corner, floating above any
-  // pinned bottom bar via --osler-float-bottom (the admin mobile capsule).
-  // The page scroller reserves bottom space (.admin-shell .osler-page in
-  // globals.css) so the last card can always scroll clear of the pill.
-  const anchorClass = "fixed end-4 osler-float-bottom mb-4 z-50";
-
-  if (assistant.collapsed) {
-    return (
-      <button
-        ref={launcherRef}
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={false}
-        onClick={() => {
-          assistant.setCollapsed(false);
-          assistant.setOpen(true);
-        }}
-        className={cn(anchorClass, "flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-e3")}
-        aria-label={t("admin.assistant.open")}
-      >
-        <Bot className="size-5" />
-      </button>
-    );
-  }
-
-  if (!assistant.open) {
-    return (
-      <button
-        ref={launcherRef}
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={false}
-        onClick={() => assistant.setOpen(true)}
-        className={cn(anchorClass, "flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-e3")}
-      >
-        <Bot className="size-4" />
-        {t("admin.assistant.open")}
-      </button>
-    );
-  }
+  // Closed, the window renders nothing: the top-bar launcher is the
+  // closed state.
+  if (!assistant.open) return null;
 
   const chipsDisabled = assistant.busy || Boolean(assistant.proposal) || assistant.restoring;
 
@@ -462,9 +476,12 @@ export function AdminAssistantWindow() {
         tabIndex={-1}
         className={cn(
           "fixed z-[60] flex flex-col border border-border bg-card shadow-e4 outline-none",
-        // A sheet on a phone, a floating panel above it.
+        // A sheet on a phone; above it, a panel dropped from the top bar
+        // it was opened from (3rem bar + top inset + 0.5rem gap), capped
+        // to the viewport so a short window never pushes the composer
+        // off-screen.
         "inset-x-0 bottom-0 h-[85dvh] rounded-t-2xl",
-        "sm:inset-x-auto sm:bottom-[var(--osler-float-bottom)] sm:mb-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
+        "sm:inset-x-auto sm:bottom-auto sm:top-[calc(3.5rem+var(--osler-top-inset,0px))] sm:end-4 sm:h-[min(560px,calc(100dvh-4.5rem-var(--osler-top-inset,0px)))] sm:w-[420px] sm:rounded-2xl",
       )}
       id="admin-assistant-window"
       role="dialog"
@@ -547,15 +564,6 @@ export function AdminAssistantWindow() {
             disabled={assistant.busy || assistant.messages.length === 0}
           >
             <Trash2 className="size-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-10 sm:size-7"
-            aria-label={t("admin.assistant.collapse")}
-            onClick={() => assistant.setCollapsed(true)}
-          >
-            <ChevronDown className="size-4" />
           </Button>
           <Button
             variant="ghost"

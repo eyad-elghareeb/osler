@@ -80,4 +80,24 @@ if (failures.length > 0) {
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces — ok");
+// Round 3: one DialogContent per dialog, assistant in the top bar.
+// Three content-editor dialogs nested a second identical DialogContent
+// inside the first — two overlays, two close buttons, double padding.
+// DialogContent renders its own portal/overlay/close, so a DialogContent
+// whose first child element is another DialogContent is always the bug.
+for (const file of walk("src")) {
+  const src = read(file);
+  check(!/<DialogContent[^>]*>\s*<DialogContent/.test(src),
+    `${file}: DialogContent must not nest inside DialogContent (double overlay/close)`);
+}
+const assistantWindow = read("src/components/osler/admin/admin-assistant-window.tsx");
+check(assistantWindow.includes("export function AdminAssistantLauncher"),
+  "admin assistant: launcher is exported for the shell top bar");
+check(!assistantWindow.includes("osler-float-bottom"),
+  "admin assistant: no floating pill anchor may come back");
+check(shell.includes("<AdminAssistantLauncher />"),
+  "admin-shell: assistant launcher sits in the top bar");
+check(!globals.includes("8.25rem"),
+  "globals: no assistant-pill page-bottom reserve may come back");
+
+console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, single DialogContent, top-bar assistant — ok");
