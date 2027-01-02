@@ -142,7 +142,10 @@ export function aggregateClsRoutes(rows: VitalRow[], limit = 8): ClsRoute[] {
 export function aggregateShiftSources(rows: VitalRow[], limit = 8): ShiftSource[] {
   const seen = new Map<string, { count: number; total: number }>();
   for (const row of rows) {
-    if (row.metric_name !== "CLS" || typeof row.value !== "number") continue;
+    // Same finite guard as the two aggregators above: one NaN/Infinity
+    // row poisoned its selector's total into NaN, which serialises as
+    // null and blanks the panel cell it lands in.
+    if (row.metric_name !== "CLS" || typeof row.value !== "number" || !isFinite(row.value)) continue;
     for (const selector of shiftSourceSelectors(row.detail)) {
       const entry = seen.get(selector) ?? { count: 0, total: 0 };
       entry.count += 1;
