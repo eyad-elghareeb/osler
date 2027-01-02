@@ -199,7 +199,7 @@ describe("the public social card", () => {
       GEMINI_ENCRYPTION_KEY: GEMINI_KEY,
     } as any;
     const res = await worker.fetch(
-      new Request("https://worker.example/og?title=Hi%01%02there&type=constructor", {
+      new Request("https://worker.example/og?title=Hi%01%02there%C2%AD%E2%81%AA&type=constructor", {
         headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.74" },
       }),
       env,
@@ -212,6 +212,10 @@ describe("the public social card", () => {
     expect(svg).not.toContain("\u0001");
     expect(svg).not.toContain("\u0002");
     expect(svg).toContain("Hithere");
+    // Soft hyphen / deprecated format controls render as nothing in
+    // the card title — the same invisible set identity names refuse.
+    expect(svg).not.toContain("\u00AD");
+    expect(svg).not.toContain("\u206A");
     // ENGINE["constructor"] is a function, not a palette: its .color is
     // undefined and used to be interpolated into the fill.
     expect(svg).not.toContain("undefined");

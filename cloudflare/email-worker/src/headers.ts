@@ -40,12 +40,21 @@ export function cleanAddress(raw: unknown): string | null {
 }
 
 /** Bidi/zero-width spoofing characters: a subject (or display name)
- *  carrying them displays as different text than it contains. */
-export const INVISIBLE_CHARS = /[\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+ *  carrying them displays as different text than it contains. The
+ *  same set identity names refuse (worker request-helpers
+ *  validDisplayName): soft hyphen, combining grapheme joiner, Hangul
+ *  fillers, Mongolian variation selectors, deprecated format
+ *  controls, braille blank, halfwidth filler, specials and the
+ *  shorthand/musical format controls all render as nothing in an
+ *  inbox list. ZWNJ/ZWJ stay — real Arabic/Persian orthography and
+ *  emoji sequencing, as in a display name. Keep the sets in step. */
+export const INVISIBLE_CHARS = /[\u00AD\u034F\u061C\u115F\u1160\u180B-\u180E\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u2800\u3164\uFFA0\uFFF0-\uFFF8\uFEFF\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu;
 
-/** A subject as one header line: breaks and controls become spaces,
- *  bidi/zero-width spoofing characters are removed. */
+/** A subject as one header line: breaks and controls (C0 and C1)
+ *  become spaces, bidi/zero-width spoofing characters are removed,
+ *  and the length cap never halves an emoji. */
 export function cleanSubject(raw: unknown): string {
   if (typeof raw !== "string") return "";
-  return raw.replace(INVISIBLE_CHARS, "").replace(/[\u0000-\u001F\u007F]+/g, " ").slice(0, 500);
+  return raw.replace(INVISIBLE_CHARS, "").replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
+    .slice(0, 500).replace(/[\ud800-\udbff]$/, "");
 }

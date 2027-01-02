@@ -113,6 +113,11 @@ ok(dirty.ok, `dirty-but-valid import refused: ${dirty.errors.join("; ")}`);
 const stem = dirty.items[0].stem;
 ok(!stem.includes("<script") && !stem.includes("evil.example") && !stem.includes("javascript:"), `stem sanitised: ${stem}`);
 ok(!stem.includes("\u202E"), "bidi override stripped");
+/* The rest of the invisible/format set identity names refuse (soft
+ * hyphen, CGJ, Hangul filler, deprecated format, braille blank) must
+ * not survive import either; ZWNJ/ZWJ are orthography/emoji and stay. */
+eq(M.cleanText("a\u00ADb\u034Fc\u3164d\u206Ae\u2800f", 100), "abcdef", "invisible format marks stripped");
+eq(M.cleanText("می\u200Cخواهم \u{1F468}\u200D\u{1F469}", 100), "می\u200Cخواهم \u{1F468}\u200D\u{1F469}", "ZWNJ/ZWJ orthography kept");
 eq(dirty.items[0].options[0], "a", "option HTML stripped");
 
 /* Every markdown destination form, not just the inline one: reference

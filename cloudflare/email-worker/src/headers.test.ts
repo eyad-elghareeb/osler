@@ -38,6 +38,15 @@ test("cleanSubject strips line breaks and controls, caps length", () => {
   // the reader is a student) — they are stripped, not encoded through.
   assert.equal(cleanSubject("Results \u202Eexe.gnp\u202C out"), "Results exe.gnp out");
   assert.equal(cleanSubject("a\u200Bb\uFEFFc\u2066d"), "abcd");
+  // The rest of the invisible/format set identity names refuse: soft
+  // hyphen, combining grapheme joiner, Hangul filler, deprecated
+  // format controls and braille blank render as nothing in an inbox.
+  assert.equal(cleanSubject("a\u00ADb\u034Fc\u3164d\u206Ae\u2800f"), "abcdef");
+  // C1 controls are controls too, and the cap never halves an emoji.
+  assert.equal(cleanSubject("a\u0085b\u009Fc"), "a b c");
+  assert.equal(cleanSubject(`${"x".repeat(499)}\u{1F600}`), "x".repeat(499));
+  // ZWNJ is real Arabic/Persian orthography in a subject, not spoofing.
+  assert.equal(cleanSubject("می\u200Cخواهم"), "می\u200Cخواهم");
   assert.equal(cleanSubject("x".repeat(600)).length, 500);
   assert.equal(cleanSubject(42), "");
 });

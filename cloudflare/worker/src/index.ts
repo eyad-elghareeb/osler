@@ -3751,8 +3751,15 @@ export default {
         // card), and bidi overrides let the rendered title read as text it
         // is not. Strip both before anything is interpolated; the esc()
         // below still handles the markup characters.
+        // The invisible/format set identity names refuse
+        // (request-helpers validDisplayName), not only bidi overrides:
+        // a soft hyphen or Hangul filler in a caller-supplied title
+        // renders as nothing while splitting the word a reader sees.
+        // ZWNJ/ZWJ stay (orthography/emoji).
         const cardText = (raw: string | null, fallback: string, max: number) =>
-          (raw || fallback).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, max);
+          (raw || fallback)
+            .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\uffa0\ufff0-\ufff8\ufeff\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}]/gu, "")
+            .slice(0, max).replace(/[\ud800-\udbff]$/, "");
         const title = cardText(url.searchParams.get("title"), "Osler", 100);
         const sub = cardText(url.searchParams.get("sub"), "", 80);
         const type = url.searchParams.get("type") || "quiz";

@@ -195,6 +195,42 @@ function supportEmailField(site: ConfigRecord, errors: Errors): void {
 }
 
 /**
+ * `cloud.apiUrl` is where every student's client sends its session
+ * bearer token, refresh token and login password, and where the
+ * Google sign-in link points. It is a public field: the stored value
+ * is projected to students in `GET /v1/config` and wins over the
+ * build-baked one, so storing a new host here repoints the whole
+ * instance without a rebuild. It therefore answers to the same rule
+ * as the AI gateway bases (public https, no credentials, no
+ * query/fragment — a query would ride into every constructed
+ * `/v1/...` call), plus the two spellings that name no foreign host:
+ * empty (cloud off) and the `same-origin` token (this Worker serves
+ * the app too; matched as the client matches it, trimmed and
+ * case-insensitively). Plain http is allowed only to loopback, for a
+ * local self-host dev Worker; a LAN http backend is refused, as its
+ * students' tokens would cross the network in cleartext anyway.
+ */
+function cloudApiUrlField(cloud: ConfigRecord, errors: Errors): void {
+  const value = cloud.apiUrl;
+  if (value === undefined || value === null) return;
+  if (typeof value !== "string") return; // stringFields already named it
+  const trimmed = value.trim();
+  if (trimmed === "" || trimmed.toLowerCase() === "same-origin") return;
+  let url: URL | null = null;
+  try { url = new URL(trimmed); } catch { /* refused below */ }
+  if (url && url.protocol === "http:" && !url.username && !url.password && !url.search && !url.hash) {
+    const host = url.hostname.toLowerCase().replace(/\.+$/, "").replace(/^\[|\]$/g, "");
+    if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return;
+  }
+  if (!validGatewayBaseUrl(trimmed).ok) {
+    errors.push(
+      "cloud.apiUrl must be empty, same-origin, a public https URL without credentials, " +
+        "or an http loopback URL for local development",
+    );
+  }
+}
+
+/**
  * The public sections, typed. Only known fields are checked (see the
  * module header); `engines` is already covered whole by
  * `validateInstanceConfig`, including unknown engine ids.
@@ -265,6 +301,7 @@ function validatePublicSections(raw: ConfigRecord, errors: Errors): void {
   if (cloud) {
     booleanFields("cloud", cloud, ["enabled", "syncQbank", "syncFlashcards", "syncContent"], errors);
     stringFields("cloud", cloud, ["apiUrl", "turnstileSiteKey"], errors);
+    cloudApiUrlField(cloud, errors);
     if (cloud.imageHosts !== undefined && cloud.imageHosts !== null) {
       if (!Array.isArray(cloud.imageHosts) || cloud.imageHosts.some((host) => typeof host !== "string")) {
         errors.push("cloud.imageHosts must be an array of host strings");
@@ -496,8 +533,8 @@ function stringListOf(value: unknown): string[] | null {
  * host and the stored instance/student keys for that provider id
  * would be sent there on the next AI call — no approval, and the
  * audit row named only the changed section. These are the fields
- * whose change moves a key; everything else in the document is
- * ordinary configuration.
+ * whose change moves a key or a session; everything else in the
+ * document is ordinary configuration.
  */
 export function sensitiveConfigChanges(
   before: ConfigRecord,
@@ -538,6 +575,14 @@ export function sensitiveConfigChanges(
   // whichever host these name, browser-direct and proxied alike.
   push("worker.ai.gatewayUrl", originOf(nested(before, "worker", "ai", "gatewayUrl")), originOf(nested(after, "worker", "ai", "gatewayUrl")), true);
   push("defaults.ai.gatewayUrl", originOf(nested(before, "defaults", "ai", "gatewayUrl")), originOf(nested(after, "defaults", "ai", "gatewayUrl")), true);
+
+  // The cloud API base: every student's session/refresh token and
+  // login password ride to whichever host this names, and the stored
+  // value wins over the build-baked one in the public projection.
+  // `originOf` shows the `same-origin` token as itself (it does not
+  // parse as a URL), so leaving same-origin hosting for a named host
+  // reads as the host change it is.
+  push("cloud.apiUrl", originOf(nested(before, "cloud", "apiUrl")), originOf(nested(after, "cloud", "apiUrl")), true);
 
   // The Cloudflare AI Gateway identity: provider keys are presented to
   // this account's gateway, so reassigning it re-homes every key.
