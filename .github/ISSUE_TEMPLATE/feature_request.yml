@@ -57,6 +57,18 @@ body:
     attributes:
       label: Constraints worth knowing
       description: Offline behaviour, RTL, iPad layout, free-tier limits, existing config switches.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Observable behaviour that would let a maintainer close this issue. Include Arabic/RTL and offline behaviour when they apply.
+    validations:
+      required: true
+  - type: textarea
+    id: starting-points
+    attributes:
+      label: Starting points (optional)
+      description: Files, components, docs, or prior art that would help a contributor pick this up cold.
   - type: checkboxes
     attributes:
       label: Checks

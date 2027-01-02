@@ -46,9 +46,21 @@ Keep the default label set plus:
 | `enhancement` | New feature or improvement |
 | `good first issue` | Scoped, mentored starter work |
 | `help wanted` | Maintainer welcomes outside help |
-| `i18n` | Arabic/English translation work |
-| `a11y` | Accessibility |
-| `security` | Security-adjacent; see `SECURITY.md` before filing publicly |
-| `content` | Question banks and study content |
-| `native` | Instance Manager / Rust |
-| `worker` | Cloudflare Worker backend |
+| `needs-triage` | New issue a maintainer has not triaged yet (applied by the templates) |
+| `planned` | Accepted work that is planned but not started |
+| `deferred` | Known work intentionally postponed; the reason lives on the issue |
+| `area: admin` | Admin panel and instance management |
+| `area: calculator` | Scientific calculator plugin |
+| `area: docs` | Documentation and contributor guidance |
+| `area: performance` | Performance, capacity, and resource use |
+| `area: accessibility` | Accessibility and inclusive interaction |
+| `area: i18n-rtl` | Arabic translation and RTL layout |
+| `area: plugins` | Plugin platform or an official plugin |
+| `area: qbank` | Question bank and quiz player |
+
+Issues are the backlog: planned features and bugs not fixed immediately are
+filed as issues (see `.github/CONTRIBUTING.md`), labelled `planned` or
+`deferred` with an `area: …` label, plus `help wanted` / `good first issue`
+when a contributor could pick the work up. There is deliberately no public
+`security` label workflow: vulnerabilities follow `SECURITY.md`, never a
+public issue.

@@ -59,6 +59,8 @@ You don't need to write code to contribute. Here are the main ways to help:
 
 For anything beyond a typo or one-line fix, **open an issue first**. This avoids wasted work on a PR that won't be accepted because it duplicates existing work, conflicts with the roadmap, or violates a constraint documented in [`AGENTS.md`](../AGENTS.md). Maintainers will respond within a few days to confirm direction.
 
+Issues are also the project's backlog: planned features and bugs that will not be fixed immediately are filed as issues rather than left in chat or `// TODO` comments, so they are remembered and contributors can see where help is wanted. Look for [`help wanted`](https://github.com/eyad-elghareeb/osler/labels/help%20wanted) and [`good first issue`](https://github.com/eyad-elghareeb/osler/labels/good%20first%20issue); `planned` means accepted but not started, `deferred` means known and intentionally postponed, and `area: …` labels group work by surface. A useful issue states the problem, reproduction or evidence, scope and non-scope, acceptance criteria, and code starting points. Comment before starting so work is not duplicated, and link the issue from the fixing PR with `Fixes #…`. Security vulnerabilities never go in a public issue — see §13.
+
 ---
 
 ## 3. Development setup

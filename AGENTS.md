@@ -58,7 +58,7 @@
     - Prefer the language's built-in: `Array.find` over a `for` loop, `Object.fromEntries` over a reduce, optional chaining over `&&` chains.
     - Avoid fragile code that breaks in edge cases: nullish coalesce (`??`) for defaults, optional chaining (`?.`) for nested access, `Array.isArray()` before `.map()` on untrusted input, `try/catch` around any `JSON.parse` / `atob` / network call.
     - Never invent a new pattern when the codebase already has one (e.g. use `cn()` for classes, `motion.div` for animated containers, `haptic()` for vibration).
-    - No dead code, no commented-out code, no `// TODO` — if it's not done, it doesn't ship.
+    - No dead code, no commented-out code, no `// TODO` — if it's not done, it doesn't ship; file it as a GitHub issue instead (rule 22).
     - If a function has more than 3 parameters, accept an options object. If a component has more than 5 props, consider splitting it.
     - Every `useEffect` must have an exhaustive dependency array OR an `eslint-disable-next-line react-hooks/exhaustive-deps` with a comment explaining why.
 
@@ -79,6 +79,9 @@
     - **Lazy-load heavy dependencies**: the barrel stays free of static engine/dependency imports; expose thin `async` wrapper functions that `await import("./engines/…")` so heavy libraries (jsPDF, mermaid, editors…) are fetched only when the feature actually runs. Callers treat these wrappers as promises.
     - **File size is a smell, not a goal**: when a file passes ~400 lines or accumulates a second concern, split it along its natural seams (the PDF split followed its own section structure). Keep behavior identical during splits — mechanical moves, no drive-by rewrites.
     - **Public API = barrel exports only**: functions and types via `index.ts`; internals are private to the module and may be restructured freely without breaking consumers.
+
+
+22. **GitHub issues are the backlog.** A planned feature, or a bug found during a round that will not be fixed in that same piece of work, gets a GitHub issue before the round is reported done — not a note in chat, a `// TODO`, or a line buried in a doc. That is how the work is remembered and how outside contributors can see where help is wanted. Each issue states the problem, the evidence or reproduction, the intended scope and what is out of scope, acceptance criteria, and starting points in the code. Label it `bug` or `enhancement`, plus `planned` (accepted, not started) or `deferred` (known, intentionally postponed), an `area: …` label, and `help wanted` / `good first issue` when a contributor could realistically pick it up. Search first so the same work is not filed twice, link the issue from the pull request that fixes it (`Fixes #…`), and close or update it when the work lands or the decision changes. Security vulnerabilities never go in a public issue — follow `.github/SECURITY.md`.
 
 ---
 
