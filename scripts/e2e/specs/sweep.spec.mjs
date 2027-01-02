@@ -130,6 +130,14 @@ const ADMIN_ROUTES = [
 /**
  * Walk the page in viewport-sized steps so every block that reveals on
  * intersection is given its chance to paint, then come back to the top.
+ *
+ * The scroller is the shell's page scroller where it owns one (admin),
+ * the window otherwise. Walking only the window left admin shots wherever the route
+ * itself had scrolled to - /admin/health redirects to analytics#health
+ * and scrolls its section into view at the page foot, so the shot was a
+ * short section over blank space and its ink sat on the floor (the old
+ * floating assistant pill's pixels were what kept it above). Coming back
+ * to the top means the top of the scroller the reader actually uses.
  */
 async function walk(page, height) {
   const step = Math.max(240, Math.floor(height * 0.75));
@@ -137,16 +145,28 @@ async function walk(page, height) {
   for (let i = 0; i < 24; i++) {
     const atBottom = await page
       .evaluate((by) => {
-        const before = window.scrollY;
-        window.scrollBy(0, by);
-        return window.scrollY === before;
+        // The admin shell nests the page scroller (.osler-page) inside
+        // <main>; walk whichever candidate actually scrolls furthest.
+        const candidates = [...document.querySelectorAll("main, .osler-page")];
+        const scroller =
+          candidates.sort(
+            (a, b) => b.scrollHeight - b.clientHeight - (a.scrollHeight - a.clientHeight),
+          )[0] || document.scrollingElement;
+        const before = scroller.scrollTop;
+        scroller.scrollBy(0, by);
+        return scroller.scrollTop === before;
       }, step)
       .catch(() => true);
     steps += 1;
     await page.waitForTimeout(90);
     if (atBottom) break;
   }
-  await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+  await page
+    .evaluate(() => {
+      window.scrollTo(0, 0);
+      for (const el of document.querySelectorAll("main, .osler-page")) el.scrollTo(0, 0);
+    })
+    .catch(() => {});
   // No settle sleep here: the caller's post-walk waitForPaint owns the
   // 120ms back-at-the-top settle, and its first read is taken at the top
   // of that window instead of after it, so the two reads that prove the

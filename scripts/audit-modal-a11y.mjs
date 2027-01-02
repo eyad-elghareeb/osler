@@ -19,6 +19,14 @@
  * Radix dialogs need neither: the primitive emits its own dialog markup and
  * manages focus, so there is no `role="dialog"` in our source for them.
  *
+ * Second rule: a Radix `*Content` surface must not nest inside another one
+ * without its own root between them. Three content-editor dialogs shipped
+ * `<DialogContent><DialogContent>` (an extraction artifact): two portals, two
+ * scrims, two close buttons, double padding/border/shadow, and two focus
+ * traps fighting over one dialog. A genuinely nested dialog is fine - it
+ * carries its own `<Dialog>` root, which is exactly what this check looks
+ * for between the two surfaces.
+ *
  * THIS READS THE AST, NOT THE TEXT. It used to scan lines for the characters
  * `role="dialog"`, which cannot tell a declaration from a mention: a comment
  * explaining the attribute, a `"[role=\"dialog\"]"` selector, or a debug note
@@ -96,6 +104,33 @@ for (const root of ROOTS) {
     const src = readFileSync(file, "utf8");
     const rel = relative(ROOT, file);
     const sourceFile = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+    // Nested-surface rule (see header): walk the JSX tree keeping the
+    // ancestor tag stack; a *Content whose nearest dialog-family ancestor
+    // is another *Content has no root of its own.
+    const CONTENT_TAGS = new Set(["DialogContent", "AlertDialogContent", "SheetContent"]);
+    const ROOT_TAGS = new Set(["Dialog", "AlertDialog", "Sheet"]);
+    const walkNested = (node, stack) => {
+      let next = stack;
+      if (ts.isJsxElement(node)) {
+        const tag = node.openingElement.tagName.getText();
+        if (CONTENT_TAGS.has(tag)) {
+          for (let i = stack.length - 1; i >= 0; i--) {
+            if (ROOT_TAGS.has(stack[i])) break;
+            if (CONTENT_TAGS.has(stack[i])) {
+              const at = sourceFile.getLineAndCharacterOfPosition(node.openingElement.getStart());
+              failures.push(
+                `${rel}:${at.line + 1} <${tag}> nested inside <${stack[i]}> with no dialog root between them - one surface, one scrim, one close button: remove the duplicate wrapper`,
+              );
+              break;
+            }
+          }
+        }
+        next = [...stack, tag];
+      }
+      node.forEachChild((child) => walkNested(child, next));
+    };
+    walkNested(sourceFile, []);
 
     for (const element of jsxElements(sourceFile)) {
       const role = attr(element, "role");

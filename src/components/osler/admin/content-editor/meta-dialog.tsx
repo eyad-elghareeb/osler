@@ -12,7 +12,7 @@ import { formatNumber } from "@/lib/number-format";
 import { Loader2, PackagePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { dateLocale } from "@/lib/osler/i18n";
 import { formatBytes } from "@/components/osler/admin/editors/image-upload";
@@ -51,6 +51,7 @@ export function ContentMetaDialog({
       <DialogContent className="sm:max-w-md p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.content.editor.metadata")}</DialogTitle>
+          <DialogDescription>{t("admin.content.editor.metadataDesc")}</DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
           {!isRawMode && obj ? (

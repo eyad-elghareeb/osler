@@ -154,14 +154,32 @@ export function useCohortWorkspaceState(
 
   const replaceUrl = React.useCallback(
     (cohort: string, keepParams: boolean) => {
-      const params = keepParams ? new URLSearchParams(searchParams.toString()) : new URLSearchParams();
+      // Normalise the URL the admin is actually on, read at call time -
+      // never the pathname captured when this callback was created. The
+      // load effect closes over the first render's callback, so a redirect
+      // door (/admin/health -> analytics#health) that navigates while the
+      // workspace is still loading was replaced straight back to
+      // /admin/health?cohort=... and stranded on its spinner: the door's
+      // effect had already fired and never fired again.
+      const current = typeof window === "undefined" ? null : window.location;
+      // Redirect doors (/admin/health -> analytics#health, /admin/billing
+      // -> Content) leave on mount; normalising their URL races the door's
+      // own replace and, winning, strands the admin on the door's spinner
+      // (its effect already fired). Skip the door: the sync effect
+      // normalises the landed route instead, where the param belongs.
+      const here = (current ? current.pathname : pathname).replace(/\/$/, "");
+      if (here === "/admin/health" || here === "/admin/billing") return;
+      const params = keepParams
+        ? new URLSearchParams(current ? current.search : searchParams.toString())
+        : new URLSearchParams();
       params.set("cohort", cohort);
       handledUrlCohort.current = cohort;
       // Preserve the hash: /admin/health lands on analytics#health and
       // the workspace normalisation must not strip the section anchor
       // (it also churned the paint settle with a second navigation).
-      const hash = typeof window === "undefined" ? "" : window.location.hash;
-      router.replace(`${pathname}?${params.toString()}${hash}`, { scroll: false });
+      const hash = current ? current.hash : "";
+      const path = current ? current.pathname.replace(/\/$/, "") || "/" : pathname;
+      router.replace(`${path}?${params.toString()}${hash}`, { scroll: false });
     },
     [pathname, router, searchParams],
   );

@@ -10,7 +10,7 @@ import * as React from "react";
 import { GitMerge, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { LibraryMatch, StemPair } from "@/components/osler/admin/editors/duplicates";
@@ -49,6 +49,7 @@ export function DuplicateScanDialog({
       <DialogContent className="sm:max-w-2xl p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.content.editor.dupScanTitle")}</DialogTitle>
+          <DialogDescription>{t("admin.content.editor.dupScanDesc")}</DialogDescription>
         </DialogHeader>
         <Tabs value={tab} onValueChange={(v) => onTabChange(v as "intra" | "library")}>
           <TabsList>

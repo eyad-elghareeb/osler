@@ -13,7 +13,7 @@ import { Bell, BellOff, Eye, FilePenLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SegmentedControl } from "@/components/osler/ui-primitives";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -58,6 +58,7 @@ export function PublishDialog({
       <DialogContent className="sm:max-w-lg p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t("admin.content.publishDialogTitle")}</DialogTitle>
+          <DialogDescription>{t("admin.content.publishDialogDesc")}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-2">
           {/* Read-only change summary — the same diff the worker will apply */}
