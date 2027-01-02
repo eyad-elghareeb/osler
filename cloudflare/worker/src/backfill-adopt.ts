@@ -12,7 +12,7 @@
 // MCP ctx) so both surfaces can call it without a circular import.
 
 import { CATEGORY_TO_DEFAULT_TYPE, guessImageContentType } from "./r2-keys";
-import { imageDimensions, imageTooLargeMessage } from "./image-probe";
+import { imageCeilingRefusal } from "./image-probe";
 
 export interface AdoptedFile {
   /** New content_objects id (caller generates it — keeps UUID logic local). */
@@ -336,13 +336,17 @@ export async function adoptOneBackfillFile(
     for (const probeObj of (probeListed?.objects || []) as any[]) {
       const probeRel = String(probeObj.key).slice(imgPrefix.length);
       if (!probeRel || probeRel.endsWith("/")) continue;
-      // One header read per image: a prefix get, never the whole body, so a
-      // bomb costs 64 bytes here instead of the pack's adoption.
+      // One header read per image: a prefix get, never the whole body. The
+      // head is the same 1 MiB the raw asset door buffers — a JPEG's frame
+      // header sits behind its APP/EXIF segments, so the old 64-byte head
+      // could not prove most JPEGs at all and read their dimensions as
+      // unknown (allowed). A header padded past even this head now refuses
+      // as unverifiable instead of passing.
       if (!headroom(4)) { probeOutOfBudget = true; break; }
       spend(1);
-      const head = await r2.get(probeObj.key, { range: { offset: 0, length: 64 } });
+      const head = await r2.get(probeObj.key, { range: { offset: 0, length: 1024 * 1024 } });
       if (!head?.arrayBuffer) continue;
-      const refusal = imageTooLargeMessage(imageDimensions(new Uint8Array(await head.arrayBuffer())));
+      const refusal = imageCeilingRefusal(new Uint8Array(await head.arrayBuffer()));
       if (refusal) {
         throw new Error(`${probeObj.key}: ${refusal} Nothing was adopted — resize the image and re-upload the pack.`);
       }

@@ -39,7 +39,7 @@ import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, p
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
 import { SECURITY_HEADERS, clientIp, cors, json, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, safeParseJSON, validate } from "./http";
-import { imageDimensions, imageTooLargeMessage } from "./image-probe";
+import { imageCeilingRefusal } from "./image-probe";
 import { instanceHealth } from "./instance-health";
 import { isVersionString, readInstanceVersionSnapshot, recordVersion } from "./instance-version";
 import { listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials } from "./mcp";
@@ -2467,7 +2467,7 @@ function parseAuditDetail(raw: unknown): unknown {
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         // Refuse the absurd before it reaches storage: a small PNG can
         // declare gigapixels, and every reader's browser then pays for it.
-        const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+        const tooLargeImage = imageCeilingRefusal(bytes);
         if (tooLargeImage) return json({ error: tooLargeImage }, 400, origin, log);
         content = bytes;
         ct = raw.slice(5, raw.indexOf(";")) || "application/octet-stream";
@@ -2607,7 +2607,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // upload is streamed: probe it before the bytes reach R2. Later parts
         // are past the header and would tell us nothing.
         if (partNumber === 1) {
-          const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+          const tooLargeImage = imageCeilingRefusal(bytes);
           if (tooLargeImage) return json({ error: tooLargeImage }, 400, origin, log);
         }
         // Incremental total: the complete leg enforces the ceiling against the
@@ -4828,7 +4828,7 @@ function parseAuditDetail(raw: unknown): unknown {
           const jsonHead = typeof payload === "string"
             ? new TextEncoder().encode(payload.slice(0, 1024 * 1024))
             : (payload as Uint8Array);
-          const tooLargeJsonImage = imageTooLargeMessage(imageDimensions(jsonHead));
+          const tooLargeJsonImage = imageCeilingRefusal(jsonHead);
           if (tooLargeJsonImage) return json({ error: tooLargeJsonImage }, 400, origin, log);
         } else {
           // Raw binary is the video path, so it streams — but bounded, and
@@ -4841,7 +4841,7 @@ function parseAuditDetail(raw: unknown): unknown {
             if (error instanceof AssetBodyTooLargeError) return json({ error: error.message }, 413, origin, log);
             throw error;
           }
-          const tooLargeRawImage = imageTooLargeMessage(imageDimensions(bounded.head));
+          const tooLargeRawImage = imageCeilingRefusal(bounded.head);
           if (tooLargeRawImage) return json({ error: tooLargeRawImage }, 400, origin, log);
           payload = bounded.body;
         }

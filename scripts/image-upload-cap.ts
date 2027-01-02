@@ -12,7 +12,7 @@
  * a D1/R2 harness to drive end to end.
  */
 import { readFileSync } from "node:fs";
-import { imageDimensions, imageTooLargeMessage } from "../cloudflare/worker/src/image-probe";
+import { imageCeilingRefusal } from "../cloudflare/worker/src/image-probe";
 
 const failures: string[] = [];
 function check(label: string, ok: boolean, detail = ""): void {
@@ -28,16 +28,16 @@ const pngHeader = (w: number, h: number): Uint8Array => {
   return b;
 };
 
-// The bomb, through the same two calls the route makes.
+// The bomb, through the same call the route makes.
 {
   const bytes = pngHeader(100_000, 100_000);
-  const message = imageTooLargeMessage(imageDimensions(bytes));
+  const message = imageCeilingRefusal(bytes);
   check("a 33-byte header declaring 100000×100000 is refused", typeof message === "string", String(message));
   check("the refusal names the size and the limit", !!message && message.includes("100000×100000") && message.includes("12000"));
 }
 
 // A normal image is untouched.
-check("a 1600×900 image passes", imageTooLargeMessage(imageDimensions(pngHeader(1600, 900))) === null);
+check("a 1600×900 image passes", imageCeilingRefusal(pngHeader(1600, 900)) === null);
 
 // Wiring: probe before the write.
 {
@@ -50,7 +50,7 @@ check("a 1600×900 image passes", imageTooLargeMessage(imageDimensions(pngHeader
   check("the upload route marker is in admin.ts", routeStart !== -1, `at=${routeStart}`);
   check("the multipart route marker is in admin.ts", multipartStart !== -1, `at=${multipartStart}`);
   const route = source.slice(routeStart);
-  const probe = route.indexOf("imageTooLargeMessage(imageDimensions(bytes))");
+  const probe = route.indexOf("imageCeilingRefusal(bytes)");
   const put = route.indexOf("env.CONTENT.put(");
   check("the route probes before it writes", probe !== -1 && probe < put, `probe=${probe} put=${put}`);
   check("the refusal is a 400, not a 500", /return json\(\{ error: tooLargeImage \}, 400/.test(route));

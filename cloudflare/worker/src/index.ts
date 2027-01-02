@@ -88,7 +88,6 @@ import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleCohortShellRequest, handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { contentServeDecision, safeRelayContentType } from "./content-serve";
-import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { percentile } from "./shared/stats";
 import { pathUnder } from "./shared/path";
 import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./shared/session";

@@ -32,7 +32,7 @@ import { ADMIN_TOOLS } from "./admin-tools";
 import { OPS_TOOLS } from "./ops-tools";
 import { bindingAllowsTool, bindingWorkspaceRefusal, UNBOUND, type TokenBinding } from "./token-binding";
 import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, stagedUploadApprovalFacts, type UploadStore } from "./uploads";
-import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
+import { imageCeilingRefusal, imageDimensions, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
 import { confinePairsToNamed, contentCohortColumn, namedPairCovers, pairClause, ticketScopePredicate, type ScopePair } from "../staff-scope";
@@ -1076,7 +1076,7 @@ async function resolveBodyText(ctx: McpCtx, inline: unknown, uploadId: unknown):
  *  point where MCP bytes become a pack asset. Header-only and format-blind:
  *  a non-image payload returns null and passes untouched. */
 function assertAssetCeiling(bytes: Uint8Array): void {
-  const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+  const tooLargeImage = imageCeilingRefusal(bytes);
   if (tooLargeImage) throw new ToolError(tooLargeImage);
 }
 

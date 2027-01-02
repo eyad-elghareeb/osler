@@ -8,7 +8,13 @@
  * upload time instead of a dead tab later.
  *
  * Unrecognised formats return `null` and are allowed: the probe exists to
- * refuse the absurd, not to gatekeep formats.
+ * refuse the absurd, not to gatekeep formats. A RECOGNISED image whose
+ * dimensions the available bytes cannot prove is a different answer —
+ * `imageCeilingRefusal` refuses it. Several doors probe only a head slice
+ * (the raw asset PUT, backfill adoption, multipart part 1), and a JPEG or
+ * AVIF can push its dimension header past any head with metadata padding:
+ * reading that as "unknown format" let a gigapixel header sail through
+ * every head-only door while the whole-file doors refused the same bytes.
  */
 
 /** Per-side ceiling, in pixels. */
@@ -57,24 +63,29 @@ function gifSize(b: Uint8Array): ImageDimensions | null {
 
 function jpegSize(b: Uint8Array): ImageDimensions | null {
   // Walk the marker chain to the first start-of-frame; entropy-coded data never
-  // appears before it, so the walk is short even for a large file.
+  // appears before it, so the walk is short even for a large file. The walk
+  // stops at SOS/EOI: a frame header after the scan data is not this image's
+  // dimensions, and scanning entropy bytes for a coincidental SOF marker
+  // would invent a verdict. No SOF in the bytes held means unverifiable
+  // (truncated, or padded past the head a door buffered), never "fine".
   let o = 2;
-  while (o + 9 < b.length) {
-    if (b[o] !== 0xff) {
-      o++;
-      continue;
-    }
-    const marker = b[o + 1];
+  while (o + 1 < b.length) {
+    if (b[o] !== 0xff) return null; // markers are contiguous before SOS
+    let marker = b[o + 1];
+    while (marker === 0xff && o + 2 < b.length) { o++; marker = b[o + 1]; } // fill bytes
+    if (marker === 0x00 || marker === 0xd9 || marker === 0xda) return null; // stuffed byte / EOI / SOS
     if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
       o += 2;
       continue;
     }
+    if (o + 3 >= b.length) return null;
     const length = be16(b, o + 2);
+    if (length < 2) return null;
     const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
     if (isSof) {
+      if (o + 8 >= b.length) return null;
       return { format: "jpeg", width: be16(b, o + 7), height: be16(b, o + 5) };
     }
-    if (length < 2) return null;
     o += 2 + length;
   }
   return null;
@@ -168,20 +179,59 @@ function avifSize(b: Uint8Array): ImageDimensions | null {
   return ispeSize(b, ftypSize, b.length, 0, { boxes: 256 });
 }
 
-/** Header-only dimension read. Returns null for a format it does not know. */
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/**
+ * The image format these bytes provably are, or null. Signatures are exact
+ * enough that a non-image is never claimed: RIFF alone is a container (a
+ * WAV passes), "BM"/"GIF" as prose is not a bitmap/GIF (reserved fields and
+ * the version stamp must agree), and an AVIF claim needs an AVIF-family
+ * brand, not any ISO-BMFF box.
+ */
+export function recognisedImageFormat(bytes: Uint8Array): string | null {
+  if (!bytes || bytes.length < 6) return null;
+  if (PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)) return "png";
+  const head6 = ascii(bytes, 0, 6);
+  if (head6 === "GIF87a" || head6 === "GIF89a") return "gif";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+  if (bytes.length >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") return "webp";
+  if (
+    bytes[0] === 0x42 && bytes[1] === 0x4d && bytes.length >= 18 &&
+    bytes[6] === 0 && bytes[7] === 0 && bytes[8] === 0 && bytes[9] === 0 &&
+    [12, 40, 52, 56, 108, 124].includes(le32(bytes, 14))
+  ) return "bmp";
+  if (bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp") {
+    const ftypSize = be32(bytes, 0);
+    if (ftypSize >= 16) {
+      // Brands already in hand count even when the head slice ends inside
+      // the ftyp box — the claim is proven, the dimensions are not.
+      for (let o = 8; o + 4 <= Math.min(ftypSize, bytes.length); o += 4) {
+        if (o === 12) continue; // minor version
+        const brand = ascii(bytes, o, 4);
+        if (brand === "avif" || brand === "avis" || brand === "mif1" || brand === "mif2") return "avif";
+      }
+    }
+  }
+  return null;
+}
+
+/** Header-only dimension read. Returns null for a format it does not know,
+ *  and for a recognised image whose header the bytes held cannot prove. */
 export function imageDimensions(bytes: Uint8Array): ImageDimensions | null {
   if (!bytes || bytes.length < 12) return null;
   try {
-    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return pngSize(bytes);
-    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return gifSize(bytes);
-    if (bytes[0] === 0xff && bytes[1] === 0xd8) return jpegSize(bytes);
-    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return webpSize(bytes);
-    if (bytes[0] === 0x42 && bytes[1] === 0x4d) return bmpSize(bytes);
-    if (bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp") return avifSize(bytes);
+    switch (recognisedImageFormat(bytes)) {
+      case "png": return pngSize(bytes);
+      case "gif": return gifSize(bytes);
+      case "jpeg": return jpegSize(bytes);
+      case "webp": return webpSize(bytes);
+      case "bmp": return bmpSize(bytes);
+      case "avif": return avifSize(bytes);
+      default: return null;
+    }
   } catch {
     return null;
   }
-  return null;
 }
 
 /**
@@ -208,11 +258,36 @@ export class ImageTooLargeError extends Error {
   }
 }
 
+/**
+ * The one refusal every upload door asks for: too many pixels, or a
+ * recognised image whose dimensions these bytes cannot prove.
+ *
+ * The second half is the fail-closed leg. Doors that hold the whole file
+ * meet it only on a truncated/corrupt image; doors that hold a head slice
+ * (raw asset PUT, backfill adoption, multipart part 1) meet it whenever
+ * metadata padding pushes the dimension header past the slice — exactly
+ * the shape that used to read as "unknown format" and pass a gigapixel
+ * header the whole-file doors refused. The author re-exports (which drops
+ * the padding) and uploads again; nothing legitimate is resized or
+ * re-encoded here. A non-image still passes untouched.
+ */
+export function imageCeilingRefusal(bytes: Uint8Array): string | null {
+  const dim = imageDimensions(bytes);
+  if (dim && dim.width > 0 && dim.height > 0) return imageTooLargeMessage(dim);
+  if (!recognisedImageFormat(bytes)) return null;
+  return (
+    `Image dimensions could not be verified from its header — the file may be truncated ` +
+    `or carry an oversized metadata header. Re-export it and upload again. ` +
+    `(The limit is ${MAX_IMAGE_SIDE} px per side and ${MAX_IMAGE_PIXELS / 1e6} MP.)`
+  );
+}
+
 /** Throw `ImageTooLargeError` when an image's header declares more pixels than
- *  any reader can decode. Header-only, format-blind, and a no-op for anything
- *  that is not a recognised image. */
+ *  any reader can decode, or when a recognised image's dimensions cannot be
+ *  verified from the bytes held. Header-only, and a no-op for anything that
+ *  is not a recognised image. */
 export function assertImageCeiling(bytes: Uint8Array): void {
-  const message = imageTooLargeMessage(imageDimensions(bytes));
+  const message = imageCeilingRefusal(bytes);
   if (message) throw new ImageTooLargeError(message);
 }
 
