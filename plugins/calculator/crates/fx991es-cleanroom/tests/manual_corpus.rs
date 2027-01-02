@@ -1128,6 +1128,8 @@ const CASES: &[(&str, &str, &str)] = &[
     // CMPLX, BASE-N variables, VERIFY CALC relation, STAT type
     // Stat ERROR, DIST prompt AC retains, Q truncates small t.
     ("mode switch clears preans", "1 + 1 = 2 + 2 = MODE 1 A:Ans =", "0"),
+    ("mode zero qr check id", "MODE 0", "847A-0000-0000-0000-0000-0000"),
+    ("mode zero qr check page2 ac ac", "1 + 2 = MODE down 0 AC AC", "3"),
     ("mode switch clears history", "1 + 1 = MODE 1 up", ""),
     ("complex ans truncates in comp", "MODE 2 3 + 4 ENG = MODE 1 Ans =", "3"),
     ("base variable A", "7 = S:RCL A MODE 4 A:A =", "7"),

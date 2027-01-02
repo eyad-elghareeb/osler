@@ -783,5 +783,21 @@ for (const [id, keys, note] of [
 ]) add(11, "round11-abs-width", id, keys, note);
 
 
+// Round 12 MODE 0 authenticity QR/ID screen + annunciator bits
+// (2027-01-02): the old "MODE 0 garbled screen" residual is the
+// QR check face; AC returns to the MODE menu page it came from.
+for (const [id, keys, note] of [
+  ["mode0-qr", "MODE 0", "authenticity ID and QR face"],
+  ["mode0-qr-page2", "MODE down 0", "QR face from MODE page 2"],
+  ["mode0-qr-ac", "MODE 0 AC", "AC returns to MODE page 1"],
+  ["mode0-qr-page2-ac", "MODE down 0 AC", "AC returns to MODE page 2"],
+  ["mode0-qr-keys-ignored", "MODE 0 1 = DEL down", "keys ignored on QR face"],
+  ["mode0-qr-after-result", "1 + 2 = MODE 0 AC AC", "history intact after QR face"],
+  ["annunciator-mode-page1", "MODE", "scroll-down indicator only"],
+  ["annunciator-mode-page2", "MODE down", "scroll-up indicator only"],
+  ["annunciator-result", "1 + 2 =", "D Math scroll-up indicators"],
+  ["annunciator-disp", "1 + 2 A:int 3 + 4 =", "Disp with intermediate result"],
+]) add(12, "round12-qr-annunciator", id, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

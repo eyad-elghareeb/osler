@@ -1,16 +1,16 @@
 {
-  "minTotal": 713,
-  "minExact": 572,
+  "minTotal": 723,
+  "minExact": 582,
   "maxSettledDiffs": 0,
   "measured": {
     "date": "2027-01-02",
-    "total": 713,
-    "exact": 572,
+    "total": 723,
+    "exact": 582,
     "blink": 47,
     "acBreak": 94,
     "diff": 0,
     "big": 0,
-    "settledDenominator": 619,
+    "settledDenominator": 629,
     "settledDiffs": 0
   }
 }

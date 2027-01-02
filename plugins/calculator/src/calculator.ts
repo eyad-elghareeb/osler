@@ -28,7 +28,7 @@ export const CALCULATOR_PAGE_ID = "osler.calculator.page";
 // URL, which misses every cache layer. `npm run test:calculator`
 // recomputes the hash and fails if a WASM changes without its
 // filename (and this URL) changing with it.
-export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-cleanroom-a9cdad5560a2.wasm";
+export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-cleanroom-e4d62ef990c9.wasm";
 export const CALCULATOR_ROM_WASM_URL = "/assets/calculator/fx991es-core-01f6b4adda1c.wasm";
 // Versioned filename, same reason as above: a same-URL artwork fix
 // never reached devices that had the old body cached — Eyad kept
@@ -301,13 +301,29 @@ export const CALCULATOR_KEYBOARD: Record<string, number> = {
   d: 0x36, u: 0x27, b: 0x26, B: 0x37, S: 0x07, A: 0x17, C: 0x42, M: 0x47,
 };
 
-/** Status-indicator row: [label, VRAM row-0 byte, mask]. ▼▲/Disp bits
- *  are not mapped yet, so they are not faked. */
-export const CALCULATOR_STATUS: ReadonlyArray<readonly [string, number, number]> = [
-  ["S", 0, 0x10], ["A", 0, 0x04], ["M", 1, 0x10], ["STO", 1, 0x02],
-  ["RCL", 2, 0x40], ["STAT", 3, 0x40], ["CMPLX", 4, 0x80], ["MAT", 5, 0x40],
-  ["VCT", 5, 0x01], ["D", 7, 0x20], ["R", 7, 0x02], ["G", 8, 0x10],
-  ["FIX", 8, 0x01], ["SCI", 9, 0x20], ["Math", 10, 0x40],
+/**
+ * Status-indicator strip, left to right as printed on the real
+ * display (measured from Eyad's photo of the contrast screen,
+ * where every annunciator ghosts visible):
+ * [S][A] M STORCL STATCMPLXMATVCT [D][R][G] FIXSCI Math ▼▲ Disp.
+ * Each entry: [label, VRAM row-0 byte, mask, x, width, kind] with
+ * x/width in LCD canvas pixels (858 wide) and kind "box" (paper
+ * letter in a solid ink square: S, A, D, R, G), "plain", or the
+ * scroll triangles "down"/"up". Bits are black-box verified
+ * against the device for every label, ▼▲/Disp included.
+ */
+export const CALCULATOR_STATUS: ReadonlyArray<
+  readonly [string, number, number, number, number, "box" | "plain" | "down" | "up"]
+> = [
+  ["S", 0, 0x10, 15, 27, "box"], ["A", 0, 0x04, 45, 27, "box"],
+  ["M", 1, 0x10, 80, 26, "plain"], ["STO", 1, 0x02, 114, 50, "plain"],
+  ["RCL", 2, 0x40, 164, 50, "plain"], ["STAT", 3, 0x40, 224, 66, "plain"],
+  ["CMPLX", 4, 0x80, 290, 83, "plain"], ["MAT", 5, 0x40, 373, 50, "plain"],
+  ["VCT", 5, 0x02, 424, 50, "plain"], ["D", 7, 0x20, 480, 25, "box"],
+  ["R", 7, 0x02, 507, 25, "box"], ["G", 8, 0x10, 534, 25, "box"],
+  ["FIX", 8, 0x01, 567, 42, "plain"], ["SCI", 9, 0x20, 609, 41, "plain"],
+  ["Math", 10, 0x40, 660, 65, "plain"], ["\u25bc", 10, 0x08, 732, 21, "down"],
+  ["\u25b2", 11, 0x80, 753, 22, "up"], ["Disp", 11, 0x10, 784, 56, "plain"],
 ];
 
 /* ── Engine (one per session) ────────────────────────────────────────── */

@@ -190,25 +190,37 @@ export function CalculatorSurface({
       ctx.fillRect(0, 0, W, H);
       if (engine.state !== "ready") return;
       const b = engine.disp;
-      ctx.fillStyle = colors.ink;
-      ctx.font = '700 22px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-      ctx.textBaseline = "middle";
-      const slot = (W - 24) / CALCULATOR_STATUS.length;
-      CALCULATOR_STATUS.forEach(([label, byte, mask], i) => {
+      // Annunciator strip as printed on the real display: fixed
+      // measured positions (not equal slots), condensed bold
+      // capitals, S/A/D/R/G as paper letters in solid ink squares,
+      // scroll triangles as filled polygons, our colourways kept.
+      ctx.font = '700 34px "Arial Narrow", "Liberation Sans Narrow", "Roboto Condensed", "Noto Sans Condensed", sans-serif';
+      ctx.textBaseline = "alphabetic";
+      CALCULATOR_STATUS.forEach(([label, byte, mask, x, width, kind]) => {
         if (!(b[byte] & mask)) return;
-        const w = ctx.measureText(label).width;
-        const x = 12 + i * slot + (slot - w) / 2;
-        if (label === "D" || label === "R" || label === "G") {
-          // Angle unit on the real display: white letter in a solid
-          // black square (inverted), not an outlined letter.
-          ctx.fillStyle = colors.ink;
-          ctx.fillRect(x - 5, 2, w + 10, 30);
-          ctx.fillStyle = colors.paper;
-          ctx.fillText(label, x, 17);
-          ctx.fillStyle = colors.ink;
-        } else {
-          ctx.fillText(label, x, 17);
+        ctx.fillStyle = colors.ink;
+        if (kind === "down" || kind === "up") {
+          ctx.beginPath();
+          if (kind === "down") {
+            ctx.moveTo(x, 5); ctx.lineTo(x + width - 1, 5); ctx.lineTo(x + width / 2, 29);
+          } else {
+            ctx.moveTo(x, 29); ctx.lineTo(x + width - 1, 29); ctx.lineTo(x + width / 2, 5);
+          }
+          ctx.closePath();
+          ctx.fill();
+          return;
         }
+        // Squeeze to the measured label width so a wider fallback
+        // font can never make neighbouring groups collide.
+        const measured = ctx.measureText(label).width;
+        const squeeze = Math.min(0.9, (kind === "box" ? width - 8 : width) / measured);
+        if (kind === "box") ctx.fillRect(x, 3, width, 29);
+        ctx.fillStyle = kind === "box" ? colors.paper : colors.ink;
+        ctx.save();
+        ctx.translate(kind === "box" ? x + (width - measured * squeeze) / 2 : x, 0);
+        ctx.scale(squeeze, 1);
+        ctx.fillText(label, 0, 29);
+        ctx.restore();
       });
       const ox = (W - 96 * dot) / 2;
       const dots = new Path2D();
