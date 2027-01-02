@@ -235,6 +235,10 @@ export function CalculatorSurface({
           }
         }
       }
+      // Ink explicitly: on a face with no annunciator lit (MODE 0
+      // QR check) the strip loop never sets fillStyle, so the dots
+      // would paint in the paper colour and the screen looks empty.
+      ctx.fillStyle = colors.ink;
       ctx.fill(dots);
     };
     paint();
