@@ -35,7 +35,9 @@ runtime in `plugins/_host/`, not a plugin).
   slot needs no such consent),
   `video.toolbar`/`ui.videoToolbar` in the video player header
   (context `{videoRef, packUid}` authored ids only, never title or
-  stream URL/source id);
+  stream URL/source id),
+  `plan.actions`/`ui.planActions` in the study-plan page header
+  (no context — never plan counts, weak topics or exam pressure);
   context is ids only, link/event/progress confirm first),
   dashboard card (≤1, opt-in hidden), quiz theme
   (≤5, numeric OKLCH + layout enums, contrast-validated, never
@@ -59,7 +61,7 @@ runtime in `plugins/_host/`, not a plugin).
 
 ```bash
 npm run plugin:init -- my-plugin --id com.example.my-plugin --name "My plugin"
-#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page|question|flashcard|article|command-palette|notes|video
+#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page|question|flashcard|article|command-palette|notes|video|plan
 # edit manifest.json (EN+AR, real domains, minimal permissions)
 node scripts/validate-plugin-manifest.mjs plugins/my-plugin/manifest.json
 # local ZIP (manifest.json + README + LICENSE only, <=512 KiB):

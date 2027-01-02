@@ -112,27 +112,31 @@ destination. Context is identifiers only, never content:
    "kind": "page", "target": "com.example.my-plugin.page"},
   {"id": "com.example.my-plugin.video", "slot": "video.toolbar",
    "label": {"en": "Open my plugin", "ar": "افتح إضافتي"},
+   "kind": "page", "target": "com.example.my-plugin.page"},
+  {"id": "com.example.my-plugin.plan", "slot": "plan.actions",
+   "label": {"en": "Open my plugin", "ar": "افتح إضافتي"},
    "kind": "page", "target": "com.example.my-plugin.page"}
 ]
 ```
 
 Permissions: `ui.questionActions`, `ui.flashcardActions`,
 `ui.lessonToolbar`, `ui.commandPalette`, `ui.notesActions`,
-`ui.videoToolbar` (plus
+`ui.videoToolbar`, `ui.planActions` (plus
 `ui.action`, and the kind's own permission). Question actions appear
 **only after the answer is revealed** (tutor/review) and never in a
 timed or official exam; flashcard actions only after the card is
 flipped; notes actions sit beside the note title in the shared notes
 editor (Notes studio and the QBank/flashcard/library notes panel) and
 hide during restricted sessions; video actions sit in the video
-player header. The event context is
+player header; plan actions sit in the study-plan page header. The event context is
 `{questionRef, packUid}`, `{cardId, packUid}`, `{articleRef}`
 (percent-encoded path), `{noteId}`, `{videoRef, packUid}` (authored
-video id + node uid) or empty for commands — no
+video id + node uid) or empty for commands and the study plan — no
 question/card/article/note/video text or titles, no stream URL or
-source id, no selection, no cohort ids. Progress actions run only
+source id, no plan counts/weak topics/exam pressure, no selection,
+no cohort ids. Progress actions run only
 from `question.actions` (or the context menu). Scaffold one with
-`npm run plugin:init -- my-plugin --surface notes` (or `video`).
+`npm run plugin:init -- my-plugin --surface notes` (or `video` / `plan`).
 
 **Dashboard card** (`ui.dashboard`, max 1; opt-in extra — starts hidden,
 the student shows/reorders it in Settings → Dashboard;

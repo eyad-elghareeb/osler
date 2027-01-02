@@ -1799,7 +1799,7 @@ describe("contextual action surfaces", () => {
       name: L("Contextual", "سياقي"), description: L("Contextual actions", "أكشنز سياقية"),
       author: "Example", license: "MIT", trust: "community",
       permissions: ["ui.page", "ui.action", "ui.questionActions", "ui.flashcardActions",
-        "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar", "progress.write", "webhooks.send", "network.declared"],
+        "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar", "ui.planActions", "progress.write", "webhooks.send", "network.declared"],
       networkDomains: ["example.com"],
       offline: { mode: "online-only" }, storageQuotaBytes: 0,
       contributes: {
@@ -1811,6 +1811,7 @@ describe("contextual action surfaces", () => {
           { id: "com.example.contextual.command", slot: "command.palette", label: L("Open", "افتح"), kind: "page", target: "com.example.contextual.page" },
           { id: "com.example.contextual.note", slot: "notes.actions", label: L("Send note", "ابعت الملاحظة"), kind: "webhook", target: "plugin.action" },
           { id: "com.example.contextual.video", slot: "video.toolbar", label: L("Open from video", "افتح من الفيديو"), kind: "page", target: "com.example.contextual.page" },
+          { id: "com.example.contextual.plan", slot: "plan.actions", label: L("Send plan tap", "ابعت ضغطة الخطة"), kind: "webhook", target: "plugin.action" },
         ],
         pages: [{ id: "com.example.contextual.page", path: "home", label: L("Home", "الرئيسية"), blocks: [{ type: "text", body: L("Hi", "أهلًا") }] }],
         exporters: [], settings: [], webhookEvents: ["plugin.action"],
@@ -1842,7 +1843,7 @@ describe("contextual action surfaces", () => {
 
   it("validator requires each slot's own permission and caps/kinds per slot", () => {
     expect(validatePluginManifest(contextualManifest()).ok).toBe(true);
-    for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar"]) {
+    for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar", "ui.planActions"]) {
       const m: any = contextualManifest();
       m.permissions = m.permissions.filter((p: string) => p !== permission);
       const verdict = validatePluginManifest(m);
@@ -1887,13 +1888,29 @@ describe("contextual action surfaces", () => {
     expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
     exportOnArticle.contributes.actions.at(-1).slot = "video.toolbar";
     expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
+    exportOnArticle.contributes.actions.at(-1).slot = "plan.actions";
+    expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
+    const progressOnPlan: any = contextualManifest();
+    progressOnPlan.contributes.actions.push({
+      id: "com.example.contextual.plan-flag", slot: "plan.actions",
+      label: L("Flag", "علّم"), kind: "progress", target: "flag",
+    });
+    expect(validatePluginManifest(progressOnPlan).ok).toBe(false);
+    const crowdedPlan: any = contextualManifest();
+    for (let i = 0; i < 3; i += 1) {
+      crowdedPlan.contributes.actions.push({
+        id: `com.example.contextual.plan-extra-${i}`, slot: "plan.actions",
+        label: L("Extra", "زيادة"), kind: "page", target: "com.example.contextual.page",
+      });
+    }
+    expect(validatePluginManifest(crowdedPlan).ok).toBe(false);
   });
 
   it("advertises and dispatches each surface bound to slot, permission and toggle", async () => {
     await installContextual();
     const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
     const ids = state.body.actions.map((a: any) => a.id);
-    for (const id of ["question", "flag", "flashcard", "article", "command", "note", "video"]) {
+    for (const id of ["question", "flag", "flashcard", "article", "command", "note", "video", "plan"]) {
       expect(ids).toContain(`com.example.contextual.${id}`);
     }
     expect((await runAction("com.example.contextual.flashcard", { surface: "flashcard", cardId: "c1", packUid: "deck-1" })).status).toBe(200);
@@ -1929,6 +1946,21 @@ describe("contextual action surfaces", () => {
     await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
       method: "PATCH", body: JSON.stringify({ videoToolbar: true }),
     })));
+    expect((await runAction("com.example.contextual.plan", { surface: "plan" })).status).toBe(200);
+    for (const surface of ["video", "notes", "settings", "search", "contextMenu", undefined]) {
+      const res = await runAction("com.example.contextual.plan", surface ? { surface } : {});
+      expect(res.status, String(surface)).toBe(404);
+    }
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
+      method: "PATCH", body: JSON.stringify({ planActions: false }),
+    })));
+    const planOff = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(planOff.body.actions.map((a: any) => a.id)).not.toContain("com.example.contextual.plan");
+    expect((await runAction("com.example.contextual.plan", { surface: "plan" })).status).toBe(404);
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
+      method: "PATCH", body: JSON.stringify({ planActions: true }),
+    })));
+    expect((await runAction("com.example.contextual.plan", { surface: "plan" })).status).toBe(200);
     // Wrong surface, settings card and search never run a contextual action.
     for (const surface of ["lesson", "settings", "search", "contextMenu", undefined]) {
       const res = await runAction("com.example.contextual.flashcard", surface ? { surface } : {});
@@ -2018,6 +2050,26 @@ describe("contextual action surfaces", () => {
     expect(videoPayload).toMatchObject({ videoRef: "ecg-1", packUid: "cardio" });
     for (const key of ["title", "streamUrl", "sourceId", "noteId", "cohortId", "selection"]) {
       expect(videoPayload[key], key).toBeUndefined();
+    }
+    // Plan context is empty by design: counts, weak topics, exam
+    // pressure and any other surface's ids a crafted call adds never ride.
+    const planSent = await runAction("com.example.contextual.plan", {
+      surface: "plan", due: 12, weak: 3, fresh: 5, weakTopics: ["Cardio"],
+      examTitle: "Final", daysToExam: 4, pressure: "high",
+      questionRef: "q7", packUid: "cardio-ecg", noteId: "note-9",
+      cohortId: "other-cohort", selection: "protected text",
+    });
+    expect(planSent.status).toBe(200);
+    const planRows = await db().prepare(
+      "SELECT payload_json FROM plugin_deliveries WHERE plugin_id = 'com.example.contextual'",
+    ).all<any>();
+    const planPayload = (planRows.results as any[])
+      .map((r) => JSON.parse(r.payload_json))
+      .find((p) => p.actionId === "com.example.contextual.plan");
+    expect(planPayload).toBeTruthy();
+    for (const key of ["due", "weak", "fresh", "weakTopics", "examTitle", "daysToExam",
+      "pressure", "questionRef", "packUid", "noteId", "cohortId", "selection"]) {
+      expect(planPayload[key], key).toBeUndefined();
     }
   });
 
