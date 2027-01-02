@@ -169,7 +169,7 @@ async function seed() {
     VALUES (?,?, 'Other exam', 30, 'active', ?, ?, ?, 'manual', 'score_only', 0, '2027')`)
     .bind(EXAM_B, OBJ_CA, principals.admin.id, t, t).run();
   await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
-    VALUES (?,?,?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 50, 0, 1, 0, 'pending')`)
+    VALUES (?,?,?, 1, 'submitted', ?, ?, ?, '{"q1":"b-answer"}', 0, ?, 0, 50, 0, 1, 0, 'pending')`)
     .bind(ATTEMPT_B, EXAM_B, principals.studentB.id, t, t + 1000, t, JSON.stringify([{ id: "q1", type: "written", pending: true, score: null }])).run();
   await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
     VALUES (?,?,?, 1, 'in_progress', ?, ?, NULL, '{"q1":"c-answer"}', 0, '[]', 0, NULL, 0, 1, 0, 'auto')`)

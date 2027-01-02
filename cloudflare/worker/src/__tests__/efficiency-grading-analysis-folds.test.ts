@@ -76,7 +76,7 @@ async function seed() {
      VALUES (?, ?, 'Grading fold', 30, 'active', ?, ?, ?, 'manual', 'score_only', 0)`,
   ).bind(examId, contentId, adminId, now, now).run();
   const results = JSON.stringify([
-    { id: "q1", type: "written", pending: true, score: null, correct: null },
+    { id: "q1", type: "written", pending: true, score: null, correct: null, chosen: "An answer" },
     { id: "q2", type: "mcq", pending: false, score: 1, correct: true },
   ]);
   const inserts = [];
@@ -85,7 +85,7 @@ async function seed() {
       `INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at,
          answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count,
          total_questions, auto_submitted, grading_status)
-       VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
+       VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{"q1":"An answer"}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
     ).bind(`attempt-${suffix}-${i}`, examId, `student-${suffix}-${i}`, now, now + 1000, now, results));
   }
   await env.EXAMS_DB.batch(inserts);

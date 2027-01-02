@@ -183,7 +183,7 @@ describe("grading import release check folds its reads", () => {
   it("a 21-exam import re-reads fresh exams in 1 statement and guards each release flip in-statement", async () => {
     const now = await seedContent();
     const results = JSON.stringify([
-      { id: "q1", type: "written", pending: true, score: null, correct: null },
+      { id: "q1", type: "written", pending: true, score: null, correct: null, chosen: "An answer" },
       { id: "q2", type: "mcq", pending: false, score: 1, correct: true },
     ]);
     const inserts = [];
@@ -197,7 +197,7 @@ describe("grading import release check folds its reads", () => {
         `INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at,
            submitted_at, answers, answers_compressed, question_results, question_results_compressed,
            score_percent, correct_count, total_questions, auto_submitted, grading_status)
-         VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
+         VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{"q1":"An answer"}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
       ).bind(`attempt-${suffix}-g${i}`, `exam-${suffix}-g${i}`, `student-${suffix}-g${i}`, now, now + 1000, now, results));
     }
     // Exam 0 keeps a second pending attempt the import does not grade:
@@ -206,7 +206,7 @@ describe("grading import release check folds its reads", () => {
       `INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at,
          submitted_at, answers, answers_compressed, question_results, question_results_compressed,
          score_percent, correct_count, total_questions, auto_submitted, grading_status)
-       VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
+       VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{"q1":"An answer"}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
     ).bind(`attempt-${suffix}-g0-extra`, `exam-${suffix}-g0`, `student-${suffix}-g0-extra`, now, now + 1000, now, results));
     await env.EXAMS_DB.batch(inserts);
 
