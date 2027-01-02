@@ -3100,9 +3100,28 @@ const folderSubscribers = new Set<() => void>();
 // lists, which left folder names readable after "delete all local data".
 localCacheRegistry.register({ reset: () => { foldersCache = null; } });
 
+/**
+ * Cross-tab notes ping. Notes and folders live in IndexedDB behind
+ * in-memory caches, and the change events above only reach the tab that
+ * wrote: a second tab editing the same note was invisible to the first,
+ * whose next autosave silently overwrote the other tab's text (measured
+ * in Chromium, QC flows r3: stored "… TAB2-EDIT", first tab typed on with
+ * no conflict banner, stored body lost the edit). The editor's
+ * external-change watch can only see what the cache holds, so a write
+ * also pings localStorage — the `storage` event fires in every OTHER tab
+ * — and subscribers refresh their caches from IndexedDB before they are
+ * called. The ping carries no note data, only that something changed.
+ */
+const NOTES_CROSS_TAB_PING_KEY = "osler-notes-cross-tab-ping";
+let notesPingSeq = 0;
+function pingNotesCrossTab(): void {
+  writeLocal(NOTES_CROSS_TAB_PING_KEY, `${Date.now()}:${++notesPingSeq}`);
+}
+
 function notifyFoldersChanged() {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent("osler-note-folders-changed"));
+  pingNotesCrossTab();
   folderSubscribers.forEach((cb) => {
     try { cb(); } catch (e) { console.warn(e); }
   });
@@ -3236,10 +3255,13 @@ export const noteFolders = {
     if (typeof window === "undefined") return () => {};
     folderSubscribers.add(cb);
     const handler = () => cb();
+    const crossTab = notesCrossTabHandler(cb);
     window.addEventListener("osler-note-folders-changed", handler);
+    window.addEventListener("storage", crossTab);
     return () => {
       folderSubscribers.delete(cb);
       window.removeEventListener("osler-note-folders-changed", handler);
+      window.removeEventListener("storage", crossTab);
     };
   },
 };
@@ -3340,9 +3362,45 @@ localCacheRegistry.register({ reset: () => { notesCache = null; } });
 function notifyNotesChanged() {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent("osler-notes-changed"));
+  pingNotesCrossTab();
   notesSubscribers.forEach((cb) => {
     try { cb(); } catch (e) { console.warn(e); }
   });
+}
+
+/**
+ * Re-read notes and folders from IndexedDB after another tab's ping.
+ * Merged by `updatedAt`, never replaced wholesale: this tab may hold a
+ * newer record whose write is still in flight, and dropping it from the
+ * cache would let a later save stamp backwards over the stored copy.
+ */
+let notesCrossTabRefresh: Promise<void> | null = null;
+function refreshNotesCachesFromIdb(): Promise<void> {
+  if (!notesCrossTabRefresh) {
+    notesCrossTabRefresh = (async () => {
+      const [freshNotes, freshFolders] = await Promise.all([
+        idbGetAllNotes().catch(() => null),
+        idbGetAllFolders().catch(() => null),
+      ]);
+      if (freshNotes) {
+        notesCache = mergeItemArraysById(notesCache ?? [], freshNotes, (n) => n.updatedAt);
+      }
+      if (freshFolders) {
+        foldersCache = mergeItemArraysById(foldersCache ?? [], freshFolders, (f) => f.updatedAt);
+      }
+    })().finally(() => { notesCrossTabRefresh = null; });
+  }
+  return notesCrossTabRefresh;
+}
+
+/** A `storage` handler that refreshes the caches, then calls `cb`. */
+function notesCrossTabHandler(cb: () => void): (e: StorageEvent) => void {
+  return (e) => {
+    if (e.key !== NOTES_CROSS_TAB_PING_KEY) return;
+    void refreshNotesCachesFromIdb().then(() => {
+      try { cb(); } catch (err) { console.warn(err); }
+    });
+  };
 }
 
 async function ensureNotesCache(): Promise<NoteRecord[]> {
@@ -3520,10 +3578,13 @@ export const notes = {
     if (typeof window === "undefined") return () => {};
     notesSubscribers.add(cb);
     const handler = () => cb();
+    const crossTab = notesCrossTabHandler(cb);
     window.addEventListener("osler-notes-changed", handler);
+    window.addEventListener("storage", crossTab);
     return () => {
       notesSubscribers.delete(cb);
       window.removeEventListener("osler-notes-changed", handler);
+      window.removeEventListener("storage", crossTab);
     };
   },
 };
