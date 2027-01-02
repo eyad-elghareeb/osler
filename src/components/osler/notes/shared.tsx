@@ -908,6 +908,60 @@ export function EditorView({
   const { t } = useI18n();
   const pathLabels = React.useMemo(() => folderPathLabels(folders), [folders]);
   const rootRef = React.useRef<HTMLDivElement>(null);
+  // Enter in the title hands over to the body editor, but that editor is
+  // a lazy chunk: a fast create -> title -> Enter lands before Milkdown
+  // mounts, the focus query found nothing, and the body text the student
+  // typed next appended itself to the TITLE (measured in Chromium, QC
+  // flows r4 — stored title "…Body …", body empty, 3/3). While the
+  // handover is pending, title edits are diverted into a buffer that is
+  // flushed into the body the moment the editor mounts and takes focus.
+  const bodyHandoverRef = React.useRef<{ buffer: string; timer: number } | null>(null);
+  const latestRef = React.useRef({ note, onUpdate });
+  latestRef.current = { note, onUpdate };
+  const flushBodyHandover = React.useCallback((focus: boolean) => {
+    const pending = bodyHandoverRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    bodyHandoverRef.current = null;
+    const { note: current, onUpdate: update } = latestRef.current;
+    if (pending.buffer && current) update({ body: current.body + pending.buffer });
+    if (focus) {
+      rootRef.current
+        ?.querySelector<HTMLElement>(".ProseMirror[contenteditable='true']")
+        ?.focus();
+    }
+  }, []);
+  const handOverToBody = React.useCallback(() => {
+    const editor = rootRef.current
+      ?.querySelector<HTMLElement>(".ProseMirror[contenteditable='true']");
+    if (editor) {
+      editor.focus();
+      return;
+    }
+    if (bodyHandoverRef.current) return;
+    const deadline = Date.now() + 5_000;
+    const poll = () => {
+      const mounted = rootRef.current
+        ?.querySelector<HTMLElement>(".ProseMirror[contenteditable='true']");
+      if (mounted) {
+        flushBodyHandover(true);
+        return;
+      }
+      if (Date.now() > deadline) {
+        // The chunk never arrived: keep the typed text in the body
+        // rather than losing it or leaving it in the title.
+        flushBodyHandover(false);
+        return;
+      }
+      if (bodyHandoverRef.current) {
+        bodyHandoverRef.current.timer = window.setTimeout(poll, 50);
+      }
+    };
+    bodyHandoverRef.current = { buffer: "", timer: window.setTimeout(poll, 50) };
+  }, [flushBodyHandover]);
+  React.useEffect(() => () => {
+    if (bodyHandoverRef.current) window.clearTimeout(bodyHandoverRef.current.timer);
+  }, []);
   if (!note) return null;
 
   return (
@@ -937,16 +991,30 @@ export function EditorView({
         <input aria-label={t("qbank.notes.editor.titlePlaceholder")}
           autoFocus={autoFocusTitle}
           value={note.title}
-          onChange={(e) => onUpdate({ title: e.target.value })}
+          onChange={(e) => {
+            const pending = bodyHandoverRef.current;
+            if (pending) {
+              // Handover in flight: this keystroke belongs to the body.
+              const value = e.target.value;
+              if (value.startsWith(note.title)) {
+                pending.buffer += value.slice(note.title.length);
+              } else if (note.title.startsWith(value)) {
+                pending.buffer = pending.buffer.slice(
+                  0, Math.max(0, pending.buffer.length - (note.title.length - value.length)),
+                );
+              }
+              return;
+            }
+            onUpdate({ title: e.target.value });
+          }}
+          onMouseDown={() => flushBodyHandover(false)}
           onKeyDown={(e) => {
             // Title is one line: Enter hands over to the body editor
             // instead of doing nothing, so create -> type title -> Enter
             // -> type body is one uninterrupted flow.
             if (e.key !== "Enter") return;
             e.preventDefault();
-            rootRef.current
-              ?.querySelector<HTMLElement>(".ProseMirror[contenteditable='true']")
-              ?.focus();
+            handOverToBody();
           }}
           placeholder={t("qbank.notes.editor.titlePlaceholder")}
           className={cn(
