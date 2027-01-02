@@ -3375,9 +3375,20 @@ function notifyNotesChanged() {
  * cache would let a later save stamp backwards over the stored copy.
  */
 let notesCrossTabRefresh: Promise<void> | null = null;
+let notesCrossTabDirty = false;
 function refreshNotesCachesFromIdb(): Promise<void> {
-  if (!notesCrossTabRefresh) {
-    notesCrossTabRefresh = (async () => {
+  if (notesCrossTabRefresh) {
+    // A ping that lands mid-refresh may describe a write the in-flight
+    // IndexedDB read already snapshotted past: coalescing onto that
+    // promise alone would call subscribers with the pre-write cache and
+    // drop the second edit until some later ping. Mark dirty so the
+    // loop below re-reads once more before anyone is called.
+    notesCrossTabDirty = true;
+    return notesCrossTabRefresh;
+  }
+  notesCrossTabRefresh = (async () => {
+    do {
+      notesCrossTabDirty = false;
       const [freshNotes, freshFolders] = await Promise.all([
         idbGetAllNotes().catch(() => null),
         idbGetAllFolders().catch(() => null),
@@ -3388,8 +3399,8 @@ function refreshNotesCachesFromIdb(): Promise<void> {
       if (freshFolders) {
         foldersCache = mergeItemArraysById(foldersCache ?? [], freshFolders, (f) => f.updatedAt);
       }
-    })().finally(() => { notesCrossTabRefresh = null; });
-  }
+    } while (notesCrossTabDirty);
+  })().finally(() => { notesCrossTabRefresh = null; });
   return notesCrossTabRefresh;
 }
 

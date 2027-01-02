@@ -130,6 +130,11 @@ check((storage.match(/window\.addEventListener\("storage", crossTab\)/g) ?? []).
   "both notes and folders subscribers must listen for the cross-tab ping");
 check(/refreshNotesCachesFromIdb/.test(storage) && /mergeItemArraysById\(notesCache \?\? \[\], freshNotes/.test(storage),
   "the cross-tab handler must refresh the notes cache from IndexedDB (merged, not replaced)");
+// A second ping during the refresh must not be coalesced away: its write
+// may postdate the in-flight IndexedDB snapshot, so the refresh loops
+// until no ping arrived mid-read (review r4).
+check(/notesCrossTabDirty = true/.test(storage) && /while \(notesCrossTabDirty\)/.test(storage),
+  "a cross-tab ping during refresh must force one more re-read");
 check(/conflictOf: mine\.id/.test(shared), "keeping the student's text must mark it as a conflicted copy");
 check(/role="status"/.test(shared) && /notes\.conflict\.loadNewer/.test(shared) && /notes\.conflict\.keepMine/.test(shared), "the editor must offer both choices in a live region");
 for (const surface of ["src/components/osler/notes-panel.tsx", "src/components/osler/notes-studio.tsx"]) {

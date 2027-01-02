@@ -251,7 +251,7 @@ export function CohortsPanel() {
       {isInstance ? (
       <section className="rounded-xl border border-border bg-card p-4 md:p-5">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.cohorts.createTitle")}</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
+        <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-start">
           <div className="space-y-1.5">
             <Label htmlFor="cohort-new-id">{t("admin.cohorts.id")}</Label>
             <Input
@@ -288,7 +288,7 @@ export function CohortsPanel() {
               {newKind === "group" ? t("admin.cohorts.kindGroupHint") : t("admin.cohorts.kindBatchHint")}
             </p>
           </div>
-          <Button type="button" disabled={!newId.trim() || busy === "create-cohort"} onClick={createCohort} className="min-h-11 gap-1.5">
+          <Button type="button" disabled={!newId.trim() || busy === "create-cohort"} onClick={createCohort} className="min-h-11 gap-1.5 sm:mt-6">
             {busy === "create-cohort" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}
             {t("admin.cohorts.create")}
           </Button>
@@ -413,7 +413,7 @@ export function CohortsPanel() {
             </div>
 
             {canManageCohort(cohort.id) ? (
-            <div className="mt-4 grid gap-3 border-t border-border pt-4 sm:grid-cols-[10rem_1fr_auto] sm:items-end">
+            <div className="mt-4 grid gap-3 border-t border-border pt-4 sm:grid-cols-[10rem_1fr_auto] sm:items-start">
               <div className="space-y-1.5">
                 <Label htmlFor={`semester-slug-${cohort.id}`}>{t("admin.cohorts.semesterSlug")}</Label>
                 <Input
@@ -442,7 +442,7 @@ export function CohortsPanel() {
               <Button
                 type="button"
                 variant="outline"
-                className="min-h-11 gap-1.5"
+                className="min-h-11 gap-1.5 sm:mt-6"
                 disabled={!(semesterDraft[cohort.id]?.slug ?? "").trim() || busy === `create-semester-${cohort.id}`}
                 onClick={() => createSemester(cohort)}
               >
@@ -462,7 +462,7 @@ export function CohortsPanel() {
         </div>
         <p className="mt-1 text-sm text-muted-foreground">{t("admin.staff.subtitle")}</p>
         {canGrant ? (
-          <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_1fr_auto] sm:items-end">
+          <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_1fr_auto] sm:items-start">
             <div className="space-y-1.5">
               <Label htmlFor="staff-grant-username">{t("admin.staff.username")}</Label>
               <Input id="staff-grant-username" value={grantUsername} onChange={(e) => setGrantUsername(e.target.value)} dir="ltr" style={{ unicodeBidi: "isolate" }} />
@@ -498,7 +498,7 @@ export function CohortsPanel() {
               </Select>
               <p className="text-xs text-muted-foreground">{t("admin.staff.semesterHint")}</p>
             </div>
-            <Button type="button" disabled={!grantUsername.trim() || (grantRole !== "instance_admin" && !effectiveGrantCohort) || busy === "grant-staff"} onClick={submitGrant} className="min-h-11 gap-1.5">
+            <Button type="button" disabled={!grantUsername.trim() || (grantRole !== "instance_admin" && !effectiveGrantCohort) || busy === "grant-staff"} onClick={submitGrant} className="min-h-11 gap-1.5 sm:mt-6">
               {busy === "grant-staff" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}
               {t("admin.staff.grant")}
             </Button>

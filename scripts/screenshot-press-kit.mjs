@@ -581,7 +581,7 @@ async function mockWorkerApi(route) {
   }));
   if (p === "/v1/admin/me") return route.fulfill(json(adminIdentity));
   if (p === "/v1/admin/stats") return route.fulfill(json(adminStats));
-  if (p === "/v1/admin/pending") return route.fulfill(json({ items: contentObjects.filter((c) => c.status === "pending") }));
+  if (p === "/v1/admin/content/pending") return route.fulfill(json({ items: contentObjects.filter((c) => c.status === "pending") }));
   if (p === "/v1/admin/content" && m === "GET") {
     const status = url.searchParams.get("status") || "all";
     const items = status === "all" ? contentObjects : contentObjects.filter((c) => c.status === status);
@@ -1440,7 +1440,10 @@ async function main() {
       // endpoints (/v1/content*, /v1/health) pass through to the live demo
       // Worker so hubs and deep links render the instance's real content.
       await context.route("**/v1/**", (route) => {
-        const p = new URL(route.request().url()).pathname;
+        // Cohort-scoped admin calls carry a /c/<cohort> prefix (mockWorkerApi
+        // strips it too): without stripping here the gate fell through to the
+        // live demo Worker and the review queue shot showed a load failure.
+        const p = new URL(route.request().url()).pathname.replace(/^\/c\/[^/]+(?=\/v1\/)/, "");
         const mocked = ["/v1/admin/", "/v1/account/", "/v1/auth/", "/v1/analytics", "/v1/sync/", "/v1/tickets"].some((pre) => p.startsWith(pre));
         return mocked ? mockWorkerApi(route) : route.fallback();
       });
