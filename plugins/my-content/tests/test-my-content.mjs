@@ -622,6 +622,55 @@ ok((polishSource.match(/imageTextFields\(/g) ?? []).length >= 4,
 ok(dbSource.includes("export async function resolveOrCreateMyFolder")
   && dbSource.includes("findFolderByName(Array.isArray(all)"),
   "folder resolution checks twins inside the transaction");
+/* ── QC polish round: duplicate import, preview, correct picker ───── */
+// Re-importing the same file must fingerprint identically to the
+// stored items, so the page can skip exact duplicates instead of
+// doubling the library; any student-visible change breaks the match.
+const firstPass = M.validateImport(doc, 1000);
+const storedShape = firstPass.items.map((item, i) => ({
+  ...item,
+  id: `stored-${i}`,
+  folderId: item.folderId ? "folder-1" : null,
+  images: item.images.map((image, j) => ({ id: `img-${i}-${j}`, alt: image.alt, caption: image.caption, mime: image.mime, bytes: 999 })),
+  explanationImages: item.explanationImages.map((image, j) => ({ id: `eimg-${i}-${j}`, alt: image.alt, caption: image.caption, mime: image.mime, bytes: 999 })),
+  subs: item.subs?.map((sub, j) => ({
+    ...sub, id: `sub-${i}-${j}`,
+    images: sub.images.map((image, k) => ({ id: `simg-${i}-${j}-${k}`, alt: image.alt, caption: image.caption, mime: image.mime, bytes: 999 })),
+  })),
+}));
+const folderNameOf = (item) => item.folderId
+  ? (firstPass.folders.find((f) => f.importKey === item.folderId)?.name ?? "Cardiology")
+  : null;
+firstPass.items.forEach((pending, i) => {
+  eq(M.itemFingerprint(pending, folderNameOf(pending)),
+    M.itemFingerprint(storedShape[i], pending.folderId ? folderNameOf(pending) : null),
+    `duplicate fingerprint stable across storage for item ${i + 1}`);
+});
+const tweaked = { ...firstPass.items[0], correct: [0] };
+ok(M.itemFingerprint(tweaked, "Cardiology")
+  !== M.itemFingerprint(firstPass.items[0], "Cardiology"),
+  "a changed correct answer is not a duplicate");
+ok(M.itemFingerprint(firstPass.items[0], "Other")
+  !== M.itemFingerprint(firstPass.items[0], "Cardiology"),
+  "the same question filed elsewhere is not a duplicate");
+eq(M.itemFingerprint(firstPass.items[0], "  cardiology "),
+  M.itemFingerprint(firstPass.items[0], "Cardiology"),
+  "folder identity in the fingerprint is the cleaned name, like everywhere else");
+eq(M.previewText("# Shock\n\n**Four** types: `cardio`\n- one\n> quoted"),
+  "Shock Four types: cardio one quoted",
+  "card preview strips markdown syntax");
+eq(M.previewText(undefined), "", "preview of nothing is empty");
+const qcSource = read("plugins/my-content/src/page.tsx");
+ok(qcSource.includes("itemFingerprint") && qcSource.includes("skippedDuplicates"),
+  "import skips exact duplicates and reports the count");
+ok(!qcSource.includes("correctIndex"),
+  "editor picks the correct option, never a 0-based index");
+ok(qcSource.includes("scrollIntoView") && qcSource.includes("my-content-item-"),
+  "search deep link scrolls the highlighted card into view");
+ok(qcSource.includes("previewText(item.kind"),
+  "card preview is plain text, not raw markdown");
+ok(qcSource.includes('correctText.split(",").filter(Boolean).map(Number)'),
+  "an emptied correct set checks nothing (\"\".split is [0] unfiltered)");
 
 if (failures.length) {
   console.error(`test-my-content: ${failures.length} failure(s)`);
