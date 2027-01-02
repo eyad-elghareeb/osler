@@ -96,9 +96,20 @@ const staticDir = path.join(outDir, "_next", "static");
 const firstLoadRefs = new Set();
 for (const html of htmlFiles) {
   const source = fs.readFileSync(html, "utf8");
-  const pattern = /(?:src|href)=["'][^"']*\/_next\/static\/([^"']+\.(?:js|css))["']/g;
+  // Double-quoted, single-quoted or unquoted, with or without a query
+  // string or fragment: a cache-busted `chunk.js?v=1` is the same chunk
+  // the browser fetches, and a pattern that captures the query as part
+  // of the path would acquit it. Relative references (`_next/...`,
+  // `./_next/...`, under a base path) name the same file too.
+  const pattern = /(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
   let match;
-  while ((match = pattern.exec(source)) !== null) firstLoadRefs.add(match[1]);
+  while ((match = pattern.exec(source)) !== null) {
+    const ref = (match[1] ?? match[2] ?? match[3]).split(/[?#]/)[0].replace(/\/$/, "");
+    const at = ref.indexOf("_next/static/");
+    if (at === -1) continue;
+    const chunk = ref.slice(at + "_next/static/".length);
+    if (/\.(?:js|css)$/i.test(chunk)) firstLoadRefs.add(chunk);
+  }
 }
 
 /* ── 2. marker scan + 3. leak detection ───────────────────────────────── */

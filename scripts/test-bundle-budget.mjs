@@ -4,12 +4,15 @@
  *
  * A gate that cannot fail reports green while routes grow, so this runs
  * scripts/audit-bundle-budget.mjs against a fixture export in a temp
- * directory: within budget passes, and over-budget, unbudgeted and stale
- * routes each fail with the route named. The fixture also pins the
- * measurement the budget rests on — `noModule` scripts excluded, a
+ * directory: within budget passes, and over-budget, unbudgeted, stale
+ * and malformed routes each fail with the route named. The fixture also
+ * pins the measurement the budget rests on — `noModule` scripts and
+ * `prefetch` links excluded, single-quoted and query-string script
+ * references and preload/modulepreload links counted, a
  * `<route>/index.html` export named `/<route>` — because a budget judged
  * by a different measurement than report-chunks prints would argue with
- * the report in the same CI log.
+ * the report in the same CI log, and a reference shape the measurement
+ * cannot see is a route that grows for free.
  */
 const CLAIM =
   "runs: the bundle-budget gate over a fixture export, asserting within-budget passes and over-budget, unbudgeted and stale routes fail";
@@ -41,10 +44,19 @@ const filler = (bytes, seed) => {
 fs.writeFileSync(path.join(chunks, "shared.js"), filler(20_000, 7));
 fs.writeFileSync(path.join(chunks, "legacy.js"), filler(50_000, 11));
 fs.writeFileSync(path.join(chunks, "heavy.js"), filler(30_000, 13));
+fs.writeFileSync(path.join(chunks, "quoted.js"), filler(8_000, 17));
+fs.writeFileSync(path.join(chunks, "query.js"), filler(8_000, 19));
+fs.writeFileSync(path.join(chunks, "preloaded.js"), filler(8_000, 23));
+fs.writeFileSync(path.join(chunks, "prefetched.js"), filler(50_000, 29));
 fs.writeFileSync(
   path.join(fixture, "out", "index.html"),
   '<script src="/_next/static/chunks/shared.js"></script>' +
-    '<script noModule src="/_next/static/chunks/legacy.js"></script>',
+    '<script noModule src="/_next/static/chunks/legacy.js"></script>' +
+    "<script src='/_next/static/chunks/quoted.js'></script>" +
+    '<script src="/_next/static/chunks/query.js?v=123#frag"></script>' +
+    '<link rel="preload" as="script" href="/_next/static/chunks/preloaded.js">' +
+    '<link rel="modulepreload" href="/_next/static/chunks/preloaded.js">' +
+    '<link rel="prefetch" href="/_next/static/chunks/prefetched.js">',
 );
 fs.writeFileSync(
   path.join(fixture, "out", "heavy", "index.html"),
@@ -77,9 +89,14 @@ try {
     Object.keys(budget).join(","),
   );
   check(
-    "noModule scripts are excluded from first load",
-    budget["/"].measuredGzipBytes < 30_000,
-    `measured ${budget["/"].measuredGzipBytes} gz bytes for a 20 kB chunk plus a 50 kB noModule chunk`,
+    "noModule scripts and prefetch links are excluded from first load",
+    budget["/"].measuredGzipBytes < 40_000,
+    `measured ${budget["/"].measuredGzipBytes} gz bytes with a 50 kB noModule and a 50 kB prefetch chunk beside ~44 kB counted`,
+  );
+  check(
+    "single-quoted, query-string and preload references are counted once each",
+    budget["/"].measuredGzipBytes > 26_000,
+    `measured ${budget["/"].measuredGzipBytes} gz bytes for 20 kB shared + 8 kB single-quoted + 8 kB query-string + 8 kB preloaded`,
   );
   check(
     "budget carries headroom over the measurement",
@@ -118,6 +135,43 @@ try {
     staleRun.status === 1 && staleRun.stderr.includes("/gone: budget entry but no such route"),
     `exit ${staleRun.status}: ${staleRun.stderr}`,
   );
+
+  // An entry the comparison cannot judge must fail closed: each of
+  // these used to compare false against the measured size and pass.
+  const malformedCases = [
+    ["missing budget", (entry) => delete entry.budgetGzipBytes],
+    ["string budget", (entry) => (entry.budgetGzipBytes = "999999999")],
+    ["zero budget", (entry) => (entry.budgetGzipBytes = 0)],
+    ["negative budget", (entry) => (entry.budgetGzipBytes = -1)],
+    ["fractional budget", (entry) => (entry.budgetGzipBytes += 0.5)],
+    ["missing measurement", (entry) => delete entry.measuredGzipBytes],
+    ["null entry", () => null],
+  ];
+  for (const [name, mutate] of malformedCases) {
+    const malformed = structuredClone(budget);
+    const replacement = mutate(malformed["/heavy"]);
+    if (replacement !== undefined) malformed["/heavy"] = replacement;
+    fs.writeFileSync(budgetPath, JSON.stringify({ routes: malformed }));
+    const malformedRun = run([]);
+    check(
+      `a malformed budget entry fails (${name})`,
+      malformedRun.status === 1 && malformedRun.stderr.includes("/heavy: malformed budget entry"),
+      `exit ${malformedRun.status}: ${malformedRun.stderr}`,
+    );
+  }
+  for (const [name, document] of [
+    ["routes is an array", { routes: [] }],
+    ["routes is missing", {}],
+    ["document is null", null],
+  ]) {
+    fs.writeFileSync(budgetPath, JSON.stringify(document));
+    const malformedRun = run([]);
+    check(
+      `a malformed budget document fails (${name})`,
+      malformedRun.status === 1 && malformedRun.stderr.includes("malformed budget"),
+      `exit ${malformedRun.status}: ${malformedRun.stderr}`,
+    );
+  }
 } finally {
   fs.rmSync(fixture, { recursive: true, force: true });
 }

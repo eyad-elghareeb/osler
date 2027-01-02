@@ -13,13 +13,18 @@
  * noise; a heavy library leaking into first load is an order of
  * magnitude larger than it and still fails.
  *
- * Three failures, all deliberate:
+ * Four failures, all deliberate:
  *   - a route over its budget: the regression this gate exists for;
  *   - a route in the build with no budget entry: a new screen ships with
  *     its size reviewed, not discovered later;
  *   - a budget entry with no route in the build: the list only shrinks
  *     on purpose, so a deleted route cannot leave headroom behind for
- *     whatever reuses its path.
+ *     whatever reuses its path;
+ *   - a malformed entry (missing, non-integer, non-positive or
+ *     stringly-typed byte counts, a routes value that is not an object):
+ *     an entry the comparison cannot judge must fail closed, because
+ *     `gzip > undefined` is false and a typo would otherwise pass every
+ *     route it touched.
  *
  * Updating the budget is a reviewed decision, not a reflex: run
  * `npm run build && npm run audit:bundle-budget -- --write`, then read
@@ -89,12 +94,40 @@ if (write) {
 
 let budget;
 try {
-  budget = JSON.parse(fs.readFileSync(budgetPath, "utf8")).routes;
+  budget = JSON.parse(fs.readFileSync(budgetPath, "utf8"))?.routes;
 } catch {
   console.error(
     "audit-bundle-budget: scripts/bundle-budget.json is missing or unreadable — " +
       "run `npm run build && npm run audit:bundle-budget -- --write` to create it.",
   );
+  process.exit(1);
+}
+
+const isPlainObject = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const malformed = [];
+if (!isPlainObject(budget)) {
+  malformed.push("routes: malformed budget — expected an object keyed by route");
+} else {
+  for (const [route, entry] of Object.entries(budget)) {
+    const valid =
+      route.startsWith("/") &&
+      isPlainObject(entry) &&
+      Number.isSafeInteger(entry.measuredGzipBytes) &&
+      entry.measuredGzipBytes >= 0 &&
+      Number.isSafeInteger(entry.budgetGzipBytes) &&
+      entry.budgetGzipBytes > 0;
+    if (!valid) {
+      malformed.push(
+        `${route}: malformed budget entry — measuredGzipBytes and budgetGzipBytes ` +
+          "must be integers, the budget positive (regenerate with `-- --write` after a build)",
+      );
+    }
+  }
+}
+if (malformed.length > 0) {
+  console.error(`audit-bundle-budget: ${malformed.length} failure(s):`);
+  for (const failure of malformed) console.error(`  ✕ ${failure}`);
   process.exit(1);
 }
 
