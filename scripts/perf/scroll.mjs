@@ -1,9 +1,10 @@
 /** Scroll smoothness probe: idle rAF deltas during a scripted scroll sweep. */
 import { chromium } from "playwright-core";
+import { failNoChrome, resolveChrome } from "../e2e/lib/chrome.mjs";
 
 const BASE = "http://localhost:3001";
 const CPU = 4;
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({ executablePath: resolveChrome() ?? failNoChrome("perf-scroll"), headless: true });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 const page = await ctx.newPage();
 const cdp = await ctx.newCDPSession(page);

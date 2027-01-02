@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { noChromeMessage, resolveChrome } from "./e2e/lib/chrome.mjs";
 
-const CLAIM = "runs: resolveChrome over explicit, system, distro and Playwright-cache layouts, and reads every e2e runner for the exit-0 no-Chrome skip";
+const CLAIM = "runs: resolveChrome over explicit, system, distro and Playwright-cache layouts, and reads every browser-driving script for the exit-0 no-Chrome skip and for bypassing the shared resolver";
 
 let failures = 0;
 const check = (name, ok, detail = "") => {
@@ -53,7 +53,12 @@ check("no browser anywhere resolves to null, not a guessed path",
 check("the failure message names the suite and that nothing was driven",
   /ui: no Chrome found/.test(noChromeMessage("ui", {})) && /proves nothing/.test(noChromeMessage("ui", {})));
 
-// Every runner goes through the shared failure; none exits 0 on no Chrome.
+// Every script that launches a browser goes through the shared resolver and
+// the shared failure; none exits 0 on no Chrome, and none bypasses the
+// resolver with a hardcoded path or Playwright's `channel: "chrome"` (which
+// only ever finds a system Chrome, so a Playwright-shell-only box could not
+// run these at all). The resolver prefers system Chrome, so wiring the perf
+// and screenshot tools through it changes nothing where Chrome exists.
 const runners = [
   "scripts/e2e/suite.mjs",
   "scripts/e2e/routes.mjs",
@@ -61,12 +66,21 @@ const runners = [
   "scripts/e2e/mobile-overflow.mjs",
   "scripts/e2e/mermaid-frame-e2e.mjs",
   "scripts/e2e/admin-surfaces-e2e.mjs",
+  "scripts/test-admin-assistant-nav.mjs",
+  "scripts/card-studio-smoke.mjs",
+  "scripts/screenshot-press-kit.mjs",
+  "scripts/perf/boot-attr.mjs",
+  "scripts/perf/dashboard-transition.mjs",
+  "scripts/perf/run.mjs",
+  "scripts/perf/scroll.mjs",
 ];
 for (const runner of runners) {
   const source = readFileSync(runner, "utf8");
   check(`${runner} fails through failNoChrome`, source.includes("failNoChrome("));
   check(`${runner} has no exit-0 no-Chrome skip`,
     !/no Chrome[^\n]*\n[^\n]*process\.exit\(0\)/.test(source) && !source.includes('CHROME_PATH || "/usr/bin/google-chrome"'));
+  check(`${runner} does not bypass the shared resolver`,
+    !/channel:\s*"chrome"/.test(source) && !source.includes('"/usr/bin/google-chrome"'));
 }
 
 if (failures) {

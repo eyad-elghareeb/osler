@@ -401,7 +401,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             <Menu className="size-5 shrink-0 text-foreground md:hidden" aria-hidden="true" />
             <OslerMark variant="line" className="size-6 text-primary shrink-0" />
             <div className="hidden min-w-0 max-w-48 text-start lg:block xl:max-w-64">
-              <div className="truncate text-sm font-semibold leading-5 tracking-[-0.01em]">
+              <div className="truncate text-sm font-semibold leading-5 tracking-tight">
                 {t("app.name")} · {t("admin.shell.brandAdmin")}
               </div>
             </div>

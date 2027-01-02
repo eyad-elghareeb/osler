@@ -3653,10 +3653,34 @@ html.osler-ar .tracking-widest,
 html.osler-ar .osler-page-header__title,
 html.osler-ar .osler-display,
 html.osler-ar .osler-display-bold,
-html.osler-ar .osler-section-heading {
+html.osler-ar .osler-section-heading,
+/* Label recipes that bake tracking in via @apply or a raw declaration
+ * never carry a .tracking-* class, so the utility guard above cannot
+ * see them: the page eyebrow and stat label (@apply tracking-wider),
+ * the section divider (0.08em), table heads (0.05em), the tab bar
+ * (0.01em), article/editor headings and callout titles. In Arabic
+ * every one of them disconnected the letters it labelled — most
+ * visibly the eyebrow over every admin page and the stat labels on
+ * the admin dashboard. */
+html.osler-ar .osler-page-header__eyebrow,
+html.osler-ar .osler-stat-tile__label,
+html.osler-ar .osler-section-divider__label,
+html.osler-ar .osler-table th,
+html.osler-ar .osler-tabbar-item,
+html.osler-ar .library-article h1,
+html.osler-ar .osler-milkdown-editor .milkdown .ProseMirror h6,
+html.osler-ar .osler-milkdown-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group h6,
+html.osler-ar .osler-milkdown-article .milkdown .ProseMirror blockquote.osler-callout .osler-callout-title {
   letter-spacing: 0;
 }
-html.osler-ar .uppercase {
+html.osler-ar .uppercase,
+html.osler-ar .osler-page-header__eyebrow,
+html.osler-ar .osler-stat-tile__label,
+html.osler-ar .osler-section-divider__label,
+html.osler-ar .osler-table th,
+html.osler-ar .osler-milkdown-editor .milkdown .ProseMirror h6,
+html.osler-ar .osler-milkdown-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group h6,
+html.osler-ar .osler-milkdown-article .milkdown .ProseMirror blockquote.osler-callout .osler-callout-title {
   text-transform: none;
 }
 /* +10% of each label's OWN step. A bare `font-size: 110%` resolves against
@@ -3673,6 +3697,13 @@ html.osler-ar .osler-section-heading {
 html.osler-ar .osler-stat-tile__label {
   font-size: calc(var(--text-2xs) * 1.1);
   line-height: 1.6;
+}
+html.osler-ar .osler-section-divider__label {
+  font-size: calc(0.6875rem * 1.1);
+  line-height: 1.6;
+}
+html.osler-ar .osler-table th {
+  font-size: calc(0.75rem * 1.1);
 }
 html.osler-ar .osler-page-header__title,
 html.osler-ar h1,

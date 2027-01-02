@@ -106,9 +106,46 @@ for (const rel of walkTsx("src")) {
   }
 }
 
+// 6. Arabic letter-spacing: the html.osler-ar guard zeroes the
+//    .tracking-* utilities, but label recipes that bake tracking in via
+//    @apply or a raw declaration carry no such class — the page eyebrow
+//    and stat-tile label (@apply tracking-wider), the section divider
+//    (0.08em) and table heads (0.05em) disconnected Arabic letters on
+//    every admin page. Pin the recipe selectors in the guard, and ban
+//    arbitrary tracking-[…] utilities (they bypass the guard the same
+//    way) outside the two mono code inputs, where spaced digits are the
+//    point and no Arabic joins exist.
+const globals = read("src/app/globals.css");
+const arGuard = globals.slice(globals.indexOf("html.osler-ar .tracking-tighter"));
+for (const selector of [
+  ".osler-page-header__eyebrow",
+  ".osler-stat-tile__label",
+  ".osler-section-divider__label",
+  ".osler-table th",
+  ".osler-tabbar-item",
+]) {
+  if (!arGuard.includes(`html.osler-ar ${selector}`)) {
+    failures.push(
+      `globals.css Arabic guard no longer covers ${selector} — its baked-in letter-spacing disconnects Arabic letters; add it to the html.osler-ar letter-spacing: 0 list`,
+    );
+  }
+}
+const TRACKING_ALLOWLIST = new Set([
+  "src/components/osler/settings/account-section.tsx",
+  "src/components/osler/login-screen.tsx",
+]);
+for (const rel of walkTsx("src")) {
+  if (TRACKING_ALLOWLIST.has(rel)) continue;
+  if (/tracking-\[/.test(read(rel))) {
+    failures.push(
+      `${rel} uses an arbitrary tracking-[…] utility, which bypasses the html.osler-ar letter-spacing guard — use a named tracking-* utility instead`,
+    );
+  }
+}
+
 if (failures.length) {
   console.error(`\ntest:rtl-primitives — FAILED (${failures.length})\n`);
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("ok: direction-sensitive primitives stay correct in RTL (provider, progress fill, switch thumb, hub card chrome, @username bidi isolation)");
+console.log("ok: direction-sensitive primitives stay correct in RTL (provider, progress fill, switch thumb, hub card chrome, @username bidi isolation, Arabic letter-spacing recipes)");

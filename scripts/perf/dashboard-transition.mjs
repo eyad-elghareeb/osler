@@ -1,8 +1,9 @@
 /** LoAF sub-phase attribution for the transition into Dashboard. */
 import { chromium } from "playwright-core";
+import { failNoChrome, resolveChrome } from "../e2e/lib/chrome.mjs";
 
 const BASE = "http://localhost:3001";
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({ executablePath: resolveChrome() ?? failNoChrome("perf-dashboard-transition"), headless: true });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await ctx.newPage();
 const cdp = await ctx.newCDPSession(page);
