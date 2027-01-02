@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Empty hubs tell admins what to do next, and the docs stop drifting
+
+A brand-new instance no longer greets everyone with a bare "Coming
+soon": the QBank, Library, OSCE and Videos hubs now say nothing has
+been published here yet, and a signed-in admin or content admin also
+gets the next step — add the first pack in the content admin and
+publish it — with a link straight there, in English and Arabic.
+
+The contributor and operator docs were checked claim by claim against
+the code: the test story (prebuild chain, Worker Vitest, e2e, CI),
+conduct/security reporting, OSCE station time in minutes, numeric
+1-5 MCQ difficulty, `readTimeMin`, query-param routing, pinch zoom,
+and Cloudflare Access as an optional outer door rather than a shell
+gate. SELF-HOSTING and the overview list the opt-in exam engine:
+`DEFAULT_CONFIG` keeps exams off by default, while the shipped
+`public/osler.config.json` stays enabled as the maintainer instance's
+baked fallback, with the fork guidance spelled out — set it `false`
+until the `EXAMS_DB` binding exists. A new
+`npm run audit:docs-drift` in the prebuild chain pins the mechanical
+claims — referenced paths and scripts, engine and palette lists,
+the `DEFAULT_CONFIG` exam default, and parity between the two copies of the
+content-authoring guide — so they fail the build instead of drifting
+quietly again.
+
 ### Admin analytics answers are private, the edge copy stays public
 
 Admin analytics answers now carry `cache-control: private` to the

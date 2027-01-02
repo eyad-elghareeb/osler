@@ -11,7 +11,7 @@ import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { NavigationStack } from "@/components/osler/navigation-stack";
-import { EmptyState, ComingSoonState, SkeletonCard, MetricBar } from "@/components/osler/ui-primitives";
+import { EmptyState, ComingSoonState, InstanceEmptyState, SkeletonCard, MetricBar } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { PackEntry, ENGINE_ICONS, countQuestions, setLastFolderUid } from "./shared";
 import { routeFor } from "@/lib/osler/navigation";
@@ -544,7 +544,7 @@ export function ContentTab({
           {bankCards.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">{bankCards}</div>
           ) : (
-            <ComingSoonState icon={Grid3x3} />
+            <InstanceEmptyState icon={Grid3x3} title={t("qbank.home.empty")} />
           )}
           {footer}
         </div>
