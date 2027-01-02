@@ -61,7 +61,7 @@ const json = (body) => ({
 });
 
 async function mockWorkerApi(route) {
-  const p = new URL(route.request().url()).pathname;
+  const p = new URL(route.request().url()).pathname.replace(/^\/c\/[^/]+(?=\/v1\/)/, "");
   if (p === "/v1/health") return route.fulfill(json({ ok: true, googleEnabled: false }));
   if (p === "/v1/admin/me") return route.fulfill(json(adminIdentity));
   if (p === "/v1/admin/stats") {
@@ -69,7 +69,7 @@ async function mockWorkerApi(route) {
       json({ userCount: 128, sessionCount: 342, contentCount: 96, pendingCount: 0, publishedCount: 84, draftCount: 12 }),
     );
   }
-  if (p === "/v1/admin/pending") return route.fulfill(json({ items: [] }));
+  if (p === "/v1/admin/content/pending") return route.fulfill(json({ items: [] }));
   return route.fulfill(json({ ok: true }));
 }
 
@@ -95,7 +95,7 @@ async function main() {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
   await context.addInitScript(initScript(LANG));
   await context.route("**/v1/**", (route) => {
-    const p = new URL(route.request().url()).pathname;
+    const p = new URL(route.request().url()).pathname.replace(/^\/c\/[^/]+(?=\/v1\/)/, "");
     const mocked = ["/v1/admin/", "/v1/account/", "/v1/auth/", "/v1/analytics", "/v1/sync/", "/v1/tickets"].some((pre) =>
       p.startsWith(pre),
     );

@@ -102,6 +102,19 @@ check(
   "each revoke button must name whose grant it revokes",
 );
 
+// Form rows: hint text under only some fields made sm:items-end stagger
+// the labels (Batch id high, Name low, Type mid - measured screenshots
+// 820/1280, review r4). Labels must start level; the submit button
+// carries the label-height offset to sit on the input row instead.
+check(
+  !panel.includes("sm:items-end") && (panel.match(/sm:items-start/g) || []).length >= 3,
+  "cohort form grids must align labels at the top, not items-end",
+);
+check(
+  (panel.match(/sm:mt-6/g) || []).length === 3,
+  "each cohort form submit must offset by the label height to the input row",
+);
+
 if (failures.length) {
   console.error("test:cohort-panel-gating — cohort panel gates drifted:");
   for (const failure of failures) console.error(`  · ${failure}`);
