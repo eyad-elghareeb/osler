@@ -136,7 +136,16 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [nowTick, setNowTick] = React.useState(0);
   const [resetSent, setResetSent] = React.useState(false);
   const [resetToken, setResetToken] = React.useState("");
-  const [verifyState, setVerifyState] = React.useState<"idle" | "verifying" | "success" | "error">("idle");
+  const [verifyState, setVerifyState] = React.useState<"idle" | "verifying" | "password" | "success" | "error">("idle");
+  // While the address is unverified and the account holds a password,
+  // the link alone does not confirm it — the server asks for that
+  // password too, so a mailbox click cannot activate a password set
+  // before mailbox proof. The token stays in state (never back in
+  // the URL) until the prompt is answered.
+  const [verifyToken, setVerifyToken] = React.useState("");
+  const [verifyPassword, setVerifyPassword] = React.useState("");
+  const [verifyPasswordWrong, setVerifyPasswordWrong] = React.useState(false);
+  const [verifyBusy, setVerifyBusy] = React.useState(false);
   const [verifySent, setVerifySent] = React.useState(false);
   const [usernameStatus, setUsernameStatus] = React.useState<"idle" | "checking" | "available" | "taken">("idle");
   const [turnstileToken, setTurnstileToken] = React.useState("");
@@ -254,6 +263,25 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     void loadSignupCohorts();
   }, [cloudActive, cloudMode, signupCohortsLoaded, loadSignupCohorts]);
 
+  const handleVerifyPassword = async () => {
+    if (!verifyToken || !verifyPassword || verifyBusy) return;
+    setVerifyBusy(true);
+    setVerifyPasswordWrong(false);
+    try {
+      const res = await confirmEmailVerify(verifyToken, verifyPassword);
+      setVerifyPassword("");
+      setVerifyState(res.verified ? "success" : "error");
+    } catch (error) {
+      if (error instanceof CloudApiError && error.code === "verify_password_required") {
+        setVerifyPasswordWrong(true);
+      } else {
+        setVerifyState("error");
+      }
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
   const handleGuestContinue = async () => {
     const name = guestName.trim();
     if (!name || guestVerifying) return;
@@ -346,10 +374,17 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     }
     if (verify) {
       params.delete("verify");
+      setVerifyToken(verify);
       setVerifyState("verifying");
       void confirmEmailVerify(verify)
         .then((res) => setVerifyState(res.verified ? "success" : "error"))
-        .catch(() => setVerifyState("error"));
+        .catch((error) => {
+          if (error instanceof CloudApiError && error.code === "verify_password_required") {
+            setVerifyState("password");
+          } else {
+            setVerifyState("error");
+          }
+        });
     }
     // Reset and verify tokens are bearer credentials — drop them from the URL
     // so they can't linger in browser history, bookmarks, or be leaked as a
@@ -1072,7 +1107,39 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           {resetSent && <FormNotice tone="success" message={t("login.resetSent")} />}
           {verifySent && <FormNotice tone="success" message={t("login.verifySent")} />}
           {(resetSent || verifySent) && <p className="text-xs text-muted-foreground">{t("login.checkSpam")}</p>}
-          {verifyState !== "idle" && (
+          {verifyState === "password" ? (
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">{t("login.verifyPasswordPrompt")}</p>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  maxLength={200}
+                  value={verifyPassword}
+                  onChange={(e) => setVerifyPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleVerifyPassword();
+                    }
+                  }}
+                  placeholder={t("login.password")}
+                  autoComplete="current-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-label={t("login.password")}
+                  aria-invalid={verifyPasswordWrong ? true : undefined}
+                  className={cn("flex-1 min-w-0 h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20", verifyPasswordWrong && "border-destructive")}
+                />
+                <Button type="button" disabled={!verifyPassword || verifyBusy} onClick={() => void handleVerifyPassword()}>
+                  {verifyBusy ? <Loader2 className="size-4 animate-spin" /> : t("login.verifyPasswordButton")}
+                </Button>
+              </div>
+              {verifyPasswordWrong && (
+                <p role="alert" className="text-xs text-destructive">{t("login.verifyPasswordWrong")}</p>
+              )}
+            </div>
+          ) : verifyState !== "idle" && (
             <div className={cn("flex items-start gap-1.5 text-xs", verifyState === "success" ? "text-success" : "text-destructive")}>
               {verifyState === "verifying" ? (
                 <Loader2 className="size-3.5 animate-spin shrink-0 mt-0.5" />
