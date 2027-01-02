@@ -24,7 +24,7 @@ import type { CalculatorSettings } from "@plugins/calculator/src/calculator";
 import {
   CalculatorActionButtons, CalculatorSurface,
 } from "@plugins/calculator/src/surface";
-import { openCalculatorWidget } from "@plugins/calculator/src/widget";
+import { openCalculatorWidget } from "@plugins/calculator/src/widget-events";
 import { useCalculatorInstall } from "@plugins/calculator/src/install";
 import { CalculatorCoverReference } from "@plugins/calculator/src/cover-reference";
 import { useCalculatorCopy } from "@plugins/calculator/src/strings";
@@ -106,6 +106,7 @@ export function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
         {coverOpen ? (
           <Motion.div
             key="calculator-cover-reference"
+            id="calculator-cover-reference"
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
@@ -172,6 +173,7 @@ export function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
           aria-label={tc("sciCalc.cover")}
           title={tc("sciCalc.cover")}
           aria-expanded={coverOpen}
+          aria-controls={coverOpen ? "calculator-cover-reference" : undefined}
           onClick={() => {
             haptic("light");
             if (coverOpen) closeCover();

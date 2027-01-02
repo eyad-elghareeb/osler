@@ -117,7 +117,10 @@ assert.ok(read("plugins/upsilon/README.md").includes("does not work offline"));
 assert.ok(read("cloudflare/worker/src/plugin-platform.ts").includes("upsilonManifest"));
 assert.ok(read("plugins/_host/official-pages.tsx").includes("osler.upsilon.page"));
 assert.ok(read("plugins/upsilon/src/page.tsx").includes("UpsilonSurface"), "page shape lives in the plugin folder");
-assert.ok(read("src/components/osler/app-shell.tsx").includes("<UpsilonWidget />"));
+assert.ok(read("src/components/osler/app-shell.tsx").includes("<FloatingPluginWidgets"),
+  "shell mounts the gated floating widgets");
+assert.ok(read("plugins/_host/lazy-surfaces.tsx").includes("<UpsilonWidget />"),
+  "graphing widget is a lazy chunk behind the install gate");
 const purgeRegistry = read("plugins/_host/local-purge.ts");
 assert.ok(purgeRegistry.includes('"osler.upsilon"'), "purge registry connects osler.upsilon");
 const purgeEntry = read("plugins/upsilon/src/purge.ts");

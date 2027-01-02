@@ -108,6 +108,7 @@ export function manifestSurfaces(manifest: PluginManifest): string[] {
   if (perms.has("ui.commandPalette") && c.actions.some((a) => a.slot === "command.palette")) surfaces.push("commandPalette");
   if (perms.has("ui.notesActions") && c.actions.some((a) => a.slot === "notes.actions")) surfaces.push("notesActions");
   if (perms.has("ui.videoToolbar") && c.actions.some((a) => a.slot === "video.toolbar")) surfaces.push("videoToolbar");
+  if (perms.has("ui.planActions") && c.actions.some((a) => a.slot === "plan.actions")) surfaces.push("planActions");
   if (perms.has("plugin.settings") && c.settings.length) surfaces.push("settings");
   return surfaces;
 }

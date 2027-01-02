@@ -211,7 +211,7 @@ function decisionsHarness(opts: {
     },
   };
   const ctx: DecisionsCtx = {
-    env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token", DB: (testEnv as any).DB },
+    env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token-0123456789", DB: (testEnv as any).DB },
     userId: "student-1",
     settings: readAiSettings(opts.config ?? {}),
     body: { input: "question…", questions: { c0: { type: "noul" } }, model: "caller-picked-variant" },
@@ -337,7 +337,7 @@ describe("Decisions grading funding, ledger and caps", () => {
 describe("AI worker POST /decisions", () => {
   const env = () => ({
     DB: (testEnv as any).DB,
-    AI_WORKER_TOKEN: "test-token",
+    AI_WORKER_TOKEN: "test-token-0123456789",
     AI_KEY_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
   });
   const request = (body: unknown) =>
@@ -345,7 +345,7 @@ describe("AI worker POST /decisions", () => {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-osler-ai-token": "test-token",
+        "x-osler-ai-token": "test-token-0123456789",
         "x-osler-ai-contract": "1",
       },
       body: JSON.stringify(body),
@@ -450,7 +450,7 @@ function voiceHarness(opts: {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: "google/gemini-2.5-flash-native-audio-preview-12-2025" }),
     }),
-    env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token", VOICE_RELAY: relay },
+    env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token-0123456789", VOICE_RELAY: relay },
     session: { user: { id: "student-1" } },
     url: new URL("https://school.example/v1/ai/voice/session"),
     origin: "https://school.example",

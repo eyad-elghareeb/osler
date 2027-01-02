@@ -23,7 +23,9 @@ import {
   CALCULATOR_PLUGIN_ID, calculatorSettings, resetCalculatorEngine, type CalculatorSettings,
 } from "@plugins/calculator/src/calculator";
 
-const SNAPSHOT_KEY = "osler-calculator-install-v1";
+import { CALCULATOR_SNAPSHOT_KEY } from "@plugins/calculator/src/widget-events";
+
+const SNAPSHOT_KEY = CALCULATOR_SNAPSHOT_KEY;
 const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 export interface CalculatorInstall {

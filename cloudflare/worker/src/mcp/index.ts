@@ -85,7 +85,7 @@ function rpcResponse(payload: unknown[] | unknown | null, origin: string): Respo
     headers: {
       "content-type": "application/json; charset=utf-8",
       // MCP clients are non-browser agents; CORS is unnecessary but harmless.
-      "access-control-allow-origin": origin || "*",
+      ...(origin ? { "access-control-allow-origin": origin } : {}),
       "access-control-allow-headers": "authorization, content-type",
       "cache-control": "no-store",
     },

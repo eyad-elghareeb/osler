@@ -1346,13 +1346,13 @@
  {
   "path": "docs/README-ar.md",
   "plugin": "anki",
-  "max": 12,
+  "max": 13,
   "category": "docs-catalog"
  },
  {
   "path": "docs/README-ar.md",
   "plugin": "excalidraw",
-  "max": 4,
+  "max": 5,
   "category": "docs-catalog"
  },
  {
@@ -1370,13 +1370,13 @@
  {
   "path": "docs/README-ar.md",
   "plugin": "notion-library",
-  "max": 6,
+  "max": 7,
   "category": "docs-catalog"
  },
  {
   "path": "docs/README-ar.md",
   "plugin": "pomodoro",
-  "max": 2,
+  "max": 3,
   "category": "docs-catalog"
  },
  {
@@ -1400,7 +1400,7 @@
  {
   "path": "docs/README-ar.md",
   "plugin": "urworld",
-  "max": 8,
+  "max": 9,
   "category": "docs-catalog"
  },
  {
@@ -1412,7 +1412,7 @@
  {
   "path": "docs/README-ar.md",
   "plugin": "webhooks",
-  "max": 6,
+  "max": 8,
   "category": "docs-catalog"
  },
  {
@@ -1615,8 +1615,20 @@
  },
  {
   "path": "plugins/_host/lazy-surfaces.tsx",
+  "plugin": "pomodoro",
+  "max": 8,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/lazy-surfaces.tsx",
   "plugin": "spotlight",
   "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/lazy-surfaces.tsx",
+  "plugin": "upsilon",
+  "max": 10,
   "category": "host-connection"
  },
  {
@@ -2096,7 +2108,7 @@
  {
   "path": "README.md",
   "plugin": "my-content",
-  "max": 2,
+  "max": 3,
   "category": "docs-catalog"
  },
  {
@@ -2826,6 +2838,12 @@
   "category": "host-tooling"
  },
  {
+  "path": "scripts/verify-heavy-libs.mjs",
+  "plugin": "pomodoro",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
   "path": "skills/osler-content-authoring/SKILL.md",
   "plugin": "anki",
   "max": 2,
@@ -2960,7 +2978,7 @@
  {
   "path": "src/components/osler/app-shell.tsx",
   "plugin": "pomodoro",
-  "max": 4,
+  "max": 1,
   "category": "host-connection"
  },
  {
@@ -2973,12 +2991,6 @@
   "path": "src/components/osler/app-shell.tsx",
   "plugin": "study-tracker",
   "max": 5,
-  "category": "host-connection"
- },
- {
-  "path": "src/components/osler/app-shell.tsx",
-  "plugin": "upsilon",
-  "max": 3,
   "category": "host-connection"
  },
  {

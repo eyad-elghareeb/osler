@@ -60,11 +60,8 @@ import { useDocumentTitle } from "@/hooks/use-document-title";
 import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
 import { ContentContextMenu } from "./content-context-menu";
-import { PomodoroWidget } from "@plugins/pomodoro/src/widget";
-import { CalculatorWidget } from "@plugins/calculator/src/widget";
-import { UpsilonWidget } from "@plugins/upsilon/src/widget";
 import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
-import { GoogleTranslatePanel, SpotlightBar } from "@plugins/_host/lazy-surfaces";
+import { FloatingPluginWidgets, GoogleTranslatePanel, SpotlightBar } from "@plugins/_host/lazy-surfaces";
 import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";
@@ -937,13 +934,9 @@ export function AppShell({ children }: AppShellProps) {
         <ContentContextMenu />
         {/* Floating Pomodoro: renders only if the student installed
             and enabled the official plugin (opt-in, separate). */}
-        <PomodoroWidget />
-        {/* Floating scientific calculator: self-gates on the official
-            plugin install; opens from QBank/Notes/context menu only. */}
-        <CalculatorWidget />
-        {/* Floating graphing calculator: self-gates on the official
-            plugin install; embed loads only when opened. */}
-        <UpsilonWidget />
+        {/* Floating plugin widgets: lazy chunks, mounted only when
+            the student installed each plugin. */}
+        <FloatingPluginWidgets enabledPluginIds={pluginSurfaces.enabledPluginIds} />
         {googleTranslateOn ? <GoogleTranslatePanel /> : null}
         {spotlightOn && searchOpen && !restricted ? (
           <SpotlightBar

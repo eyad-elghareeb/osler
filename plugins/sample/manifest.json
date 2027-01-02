@@ -1,7 +1,7 @@
 {
   "$schema": "../_schema/manifest.schema.json",
   "id": "com.example.study-timer",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "apiVersion": 1,
   "name": {
     "en": "Study timer",
@@ -30,6 +30,7 @@
     "ui.commandPalette",
     "ui.notesActions",
     "ui.videoToolbar",
+    "ui.planActions",
     "plugin.settings",
     "progress.read",
     "progress.write",
@@ -165,6 +166,20 @@
         "description": {
           "en": "Opens the timer page; the event carries only the video and pack ids — never the title or stream link.",
           "ar": "بيفتح صفحة المؤقّت؛ والحدث بيحمل بس معرّفات الفيديو والحزمة — أبدًا العنوان أو رابط البث."
+        },
+        "kind": "page",
+        "target": "com.example.study-timer.page"
+      },
+      {
+        "id": "com.example.study-timer.plan",
+        "slot": "plan.actions",
+        "label": {
+          "en": "Open Study timer from your plan",
+          "ar": "افتح مؤقّت المذاكرة من خطتك"
+        },
+        "description": {
+          "en": "Opens the timer page; no plan or progress data is shared.",
+          "ar": "بيفتح صفحة المؤقّت؛ ومش بيشارك أي بيانات عن الخطة أو التقدّم."
         },
         "kind": "page",
         "target": "com.example.study-timer.page"

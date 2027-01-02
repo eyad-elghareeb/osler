@@ -104,7 +104,7 @@ function harness(opts: { isAdmin?: boolean; script?: Array<Record<string, unknow
     env: {
       DB: (testEnv as any).DB,
       AI_SERVICE: binding,
-      AI_WORKER_TOKEN: "test-token",
+      AI_WORKER_TOKEN: "test-token-0123456789",
       JWT_SECRET: "test-secret",
       // The content bucket over the same map the host's r2 helpers use, so
       // a published-file write is visible to the next read.

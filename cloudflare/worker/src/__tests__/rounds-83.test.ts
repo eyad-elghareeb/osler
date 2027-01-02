@@ -102,7 +102,7 @@ function postForm(path: string, body: string): Request {
 
 const authorizeForm = (extra: string) =>
   `client_id=osler_mc_test&redirect_uri=${encodeURIComponent(CALLBACK)}&state=st-1` +
-  `&code_challenge=challenge&code_challenge_method=S256&${extra}`;
+  `&code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&code_challenge_method=S256&${extra}`;
 
 describe("duplicate MCP OAuth form fields refuse, not first-wins", () => {
   it("a conflicting scope repeat mints no code, whichever order", async () => {

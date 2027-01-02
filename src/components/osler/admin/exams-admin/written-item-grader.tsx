@@ -103,6 +103,7 @@ export function WrittenItemGrader({
 }) {
   const { t } = useI18n();
   const [showKey, setShowKey] = React.useState(true);
+  const keyId = `written-answer-key-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/10 p-3">
       <div className="flex items-start justify-between gap-2">
@@ -129,13 +130,14 @@ export function WrittenItemGrader({
             type="button"
             onClick={() => setShowKey((v) => !v)}
             aria-expanded={showKey}
+            aria-controls={showKey ? keyId : undefined}
             className="flex w-full items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-success"
           >
             <ChevronRight className={cn("size-3 transition-transform rtl-flip-x", showKey && "rotate-90")} />
             {t("admin.exams.gradingAnswerKey")}
           </button>
           {showKey && (
-            <div className="mt-2 flex flex-col gap-2">
+            <div id={keyId} className="mt-2 flex flex-col gap-2">
               {item.modelAnswer && (
                 <div className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{item.modelAnswer}</div>
               )}

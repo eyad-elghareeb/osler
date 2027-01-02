@@ -78,7 +78,7 @@ function harness(options: {
 
   const ctx: AiRouteCtx = {
     request: new Request("https://school.example/v1/ai/voice/session", { method: "POST" }),
-    env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token", VOICE_RELAY: relay },
+    env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token-0123456789", VOICE_RELAY: relay },
     session: { user: { id: options.userId ?? "student-1" } },
     url: new URL("https://school.example/v1/ai/voice/session"),
     origin: "https://school.example",

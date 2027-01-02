@@ -48,7 +48,7 @@ function stubDb(opts: StubDbOpts = {}) {
           if (sql.startsWith("UPDATE mcp_oauth_codes SET used_at")) {
             if (claimRow === null) return null;
             if (claimRow !== undefined) return claimRow;
-            return { client_id: "osler_mc_test", user_id: "user-1", scope: claimedScope, redirect_uri: CALLBACK, code_challenge: await b64urlChallenge("verifier-123") };
+            return { client_id: "osler_mc_test", user_id: "user-1", scope: claimedScope, redirect_uri: CALLBACK, code_challenge: await b64urlChallenge("verifier-0123456789-0123456789-0123456789ab") };
           }
           if (sql.startsWith("SELECT id, role") && sql.includes("FROM users")) return { id: "user-1", role: userRole, _scopes: userRole === "content_admin" ? "content_admin" : null };
           if (sql.startsWith("SELECT client_name FROM mcp_oauth_clients")) return { client_name: "TestApp" };
@@ -93,7 +93,7 @@ const authParams = async (scope?: string) => ({
   client_id: "osler_mc_test",
   redirect_uri: CALLBACK,
   state: "st-1",
-  code_challenge: await b64urlChallenge("verifier-123"),
+  code_challenge: await b64urlChallenge("verifier-0123456789-0123456789-0123456789ab"),
   code_challenge_method: "S256",
   ...(scope === undefined ? {} : { scope }),
 });
@@ -241,7 +241,7 @@ describe("MCP OAuth scope grants", () => {
     const own = "https://app.example/mcp/callback";
     let stored: unknown;
     const res = await handleAuthorizePost(
-      postJson({ client_id: "osler_mc_test", redirect_uri: own, state: "st-1", code_challenge: await b64urlChallenge("verifier-123"), code_challenge_method: "S256", scope: "content_admin" }),
+      postJson({ client_id: "osler_mc_test", redirect_uri: own, state: "st-1", code_challenge: await b64urlChallenge("verifier-0123456789-0123456789-0123456789ab"), code_challenge_method: "S256", scope: "content_admin" }),
       { ...stubDb({ onCodesInsert: (s) => (stored = s) }), ALLOWED_ORIGIN: "https://app.example" } as any,
       "https://app.example",
       "127.0.0.1",
@@ -261,7 +261,7 @@ describe("MCP OAuth scope grants", () => {
   it("mints the token with the granted scope", async () => {
     let minted: unknown;
     const res = await handleToken(
-      postJson({ grant_type: "authorization_code", code: "osler_ac_x", code_verifier: "verifier-123", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
+      postJson({ grant_type: "authorization_code", code: "osler_ac_x", code_verifier: "verifier-0123456789-0123456789-0123456789ab", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
       stubDb({ claimedScope: "admin", onTokenInsert: (s) => (minted = s) }),
       "",
       "127.0.0.1",
@@ -274,7 +274,7 @@ describe("MCP OAuth scope grants", () => {
 
   it("refuses an admin grant when the approver was demoted before exchange", async () => {
     const res = await handleToken(
-      postJson({ grant_type: "authorization_code", code: "osler_ac_x", code_verifier: "verifier-123", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
+      postJson({ grant_type: "authorization_code", code: "osler_ac_x", code_verifier: "verifier-0123456789-0123456789-0123456789ab", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
       stubDb({ claimedScope: "admin", userRole: "content_admin" }),
       "",
       "127.0.0.1",
@@ -285,7 +285,7 @@ describe("MCP OAuth scope grants", () => {
 
   it("rejects already-used codes at exchange", async () => {
     const res = await handleToken(
-      postJson({ grant_type: "authorization_code", code: "osler_ac_used", code_verifier: "verifier-123", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
+      postJson({ grant_type: "authorization_code", code: "osler_ac_used", code_verifier: "verifier-0123456789-0123456789-0123456789ab", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
       stubDb({ claimRow: null }),
       "",
       "127.0.0.1",
@@ -309,7 +309,7 @@ describe("MCP OAuth token lifetime", () => {
         body: JSON.stringify(body),
       });
     const res = await handleToken(
-      post({ grant_type: "authorization_code", code: "code-1", code_verifier: "verifier-123", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
+      post({ grant_type: "authorization_code", code: "code-1", code_verifier: "verifier-0123456789-0123456789-0123456789ab", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
       db,
       "",
       "127.0.0.1",

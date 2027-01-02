@@ -45,7 +45,7 @@ import { markSessionDismissed, isSessionDismissed, clearSessionDismissed } from 
 import { queueChoiceStat, flushQuestionStats, type QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { useQuestionStats } from "@/hooks/use-question-stats";
 import { useCalculatorInstall } from "@plugins/calculator/src/install";
-import { toggleCalculatorWidget, CALCULATOR_OPEN_STATE_EVENT } from "@plugins/calculator/src/widget";
+import { toggleCalculatorWidget, CALCULATOR_OPEN_STATE_EVENT } from "@plugins/calculator/src/widget-events";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
 import { answerD1Question, fetchExamAttemptResult, saveExamProgress, submitExamAttempt, CloudApiError } from "@/lib/osler/cloud";
 import { classifyExamWriteFailure } from "@/lib/osler/exam-write-outcome";

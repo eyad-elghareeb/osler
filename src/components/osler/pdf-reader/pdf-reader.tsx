@@ -2193,7 +2193,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         <button
           type="button"
           data-osler-chrome-corner=""
-          aria-expanded={false}
           aria-label={t("pdf.reader.expand")}
           title={t("pdf.reader.expand")}
           onClick={() => {

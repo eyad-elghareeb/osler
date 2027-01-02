@@ -41,7 +41,7 @@ import { UrwCalculator, UrwFlag, UrwLabPanel, UrwIco, UrwModal, UrwMoreMenu } fr
 import "./urworld.css";
 import { formatPercent } from "@/lib/number-format";
 import { useCalculatorInstall } from "@plugins/calculator/src/install";
-import { toggleCalculatorWidget, CALCULATOR_OPEN_STATE_EVENT } from "@plugins/calculator/src/widget";
+import { toggleCalculatorWidget, CALCULATOR_OPEN_STATE_EVENT } from "@plugins/calculator/src/widget-events";
 
 type Props = React.ComponentProps<typeof QuizView> & {
   /** Runner skin: the classic UrWorld chrome, or the NBME theme over the
@@ -784,6 +784,7 @@ export function UrWorldQuizView(props: Props) {
             aria-label={t("urworld.more")}
             aria-haspopup="menu"
             aria-expanded={moreOpen}
+            aria-controls={moreOpen ? "urworld-more-menu" : undefined}
             onClick={() => { haptic("selection"); setMoreOpen((v) => !v); }}
           >
             <UrwIco n="more" />

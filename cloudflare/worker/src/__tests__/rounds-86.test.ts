@@ -35,7 +35,7 @@ import { BodyRefusalError, readBoundedJson, safeParseJSON } from "../json-body";
 
 const env = () => ({
   DB: (testEnv as any).DB,
-  AI_WORKER_TOKEN: "test-token",
+  AI_WORKER_TOKEN: "test-token-0123456789",
   AI_KEY_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
 });
 
@@ -45,7 +45,7 @@ const call = (path: string, method: string, rawBody: string) =>
       method,
       headers: {
         "content-type": "application/json",
-        "x-osler-ai-token": "test-token",
+        "x-osler-ai-token": "test-token-0123456789",
         "x-osler-ai-contract": "1",
       },
       body: rawBody,
@@ -111,7 +111,7 @@ describe("duplicate keys refuse at the AI seam, not last-wins", () => {
 
     const listed = await aiWorker.fetch(
       new Request("https://osler-ai/keys/user?userId=round86-student", {
-        headers: { "x-osler-ai-token": "test-token", "x-osler-ai-contract": "1" },
+        headers: { "x-osler-ai-token": "test-token-0123456789", "x-osler-ai-contract": "1" },
       }),
       env() as any,
     );
@@ -123,7 +123,7 @@ describe("the one query read refuses a conflicting repeat", () => {
   const get = (query: string) =>
     aiWorker.fetch(
       new Request(`https://osler-ai/keys/user?${query}`, {
-        headers: { "x-osler-ai-token": "test-token", "x-osler-ai-contract": "1" },
+        headers: { "x-osler-ai-token": "test-token-0123456789", "x-osler-ai-contract": "1" },
       }),
       env() as any,
     );

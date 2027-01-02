@@ -196,13 +196,13 @@ export function NbmeScreen({
   // gear on the Result Summary. Resize Text drives the zoom class and Color
   // Theme the dark class, so both are real controls here, not pictures of one.
   const settingsMenu = menuOpen ? (
-    <div className={styles.menu} role="menu">
-      <button type="button" role="menuitem" className={styles.menuRow} onClick={() => setSubmenu(submenu === "text" ? null : "text")}>
+    <div id="nbme-settings-menu" className={styles.menu} role="menu">
+      <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={submenu === "text"} aria-controls={submenu === "text" ? "nbme-submenu-text" : undefined} className={styles.menuRow} onClick={() => setSubmenu(submenu === "text" ? null : "text")}>
         <span>{t("nbme.resizeText")}</span>
         <span aria-hidden>&#9654;</span>
       </button>
       {submenu === "text" ? (
-        <div className={styles.submenu} role="menu">
+        <div id="nbme-submenu-text" className={styles.submenu} role="menu">
           {([100, 125, 150, 175, 200] as const).map((level) => (
             <button
               key={level}
@@ -216,12 +216,12 @@ export function NbmeScreen({
           ))}
         </div>
       ) : null}
-      <button type="button" role="menuitem" className={styles.menuRow} onClick={() => setSubmenu(submenu === "theme" ? null : "theme")}>
+      <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={submenu === "theme"} aria-controls={submenu === "theme" ? "nbme-submenu-theme" : undefined} className={styles.menuRow} onClick={() => setSubmenu(submenu === "theme" ? null : "theme")}>
         <span>{t("nbme.colorTheme")}</span>
         <span aria-hidden>&#9654;</span>
       </button>
       {submenu === "theme" ? (
-        <div className={styles.submenu} role="menu">
+        <div id="nbme-submenu-theme" className={styles.submenu} role="menu">
           <button
             type="button"
             role="menuitem"
@@ -270,6 +270,7 @@ export function NbmeScreen({
             className={styles.summaryGear}
             aria-label={t("nbme.settings")}
             aria-expanded={menuOpen}
+            aria-controls={menuOpen ? "nbme-settings-menu" : undefined}
             onClick={() => setMenuOpen((v) => !v)}
           >
             <Settings size={20} />
@@ -343,6 +344,7 @@ export function NbmeScreen({
             className={styles.summaryGear}
             aria-label={t("nbme.settings")}
             aria-expanded={menuOpen}
+            aria-controls={menuOpen ? "nbme-settings-menu" : undefined}
             onClick={() => setMenuOpen((v) => !v)}
           >
             <Settings size={20} />
@@ -474,7 +476,7 @@ export function NbmeScreen({
             <Calculator size={22} />
             <span>{t("nbme.calculator")}</span>
           </button>
-          <button type="button" className={styles.tool} aria-expanded={menuOpen} aria-label={t("nbme.settings")} onClick={() => setMenuOpen((v) => !v)}>
+          <button type="button" className={styles.tool} aria-expanded={menuOpen} aria-controls={menuOpen ? "nbme-settings-menu" : undefined} aria-label={t("nbme.settings")} onClick={() => setMenuOpen((v) => !v)}>
             <Settings size={22} />
             <span>{t("nbme.settings")}</span>
           </button>

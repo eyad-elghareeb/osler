@@ -107,7 +107,7 @@ describe("MCP OAuth consent own-origin", () => {
 
   it("the worker demands the typed host for a custom scheme spelling our host", async () => {
     const redirectUri = "evilapp://app.example/cb";
-    const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode("verifier-r2"))));
+    const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode("verifier-0123456789-0123456789-0123456789ab"))));
     const host: McpOAuthHost = {
       requireWebSession: async () => ({ id: USER, username: USER, displayName: USER, role: "student" }),
       rateLimit: () => true,

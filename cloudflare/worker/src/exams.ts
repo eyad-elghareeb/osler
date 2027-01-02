@@ -2588,7 +2588,7 @@ export function csvResponse(origin: string, log: ExamLogger, filename: string, b
       "content-type": "text/csv; charset=utf-8",
       "content-disposition": `attachment; filename="${filename}"`,
       "cache-control": "no-store",
-      "access-control-allow-origin": origin || "*",
+      ...(origin ? { "access-control-allow-origin": origin } : {}),
       "x-request-id": log.requestId,
       "x-generated-at": String(nowMs),
     },
@@ -3028,7 +3028,7 @@ async function gradingExport(ctx: ExamRouteCtx, examIdFilter: string | null): Pr
       "content-type": "application/json; charset=utf-8",
       "content-disposition": `attachment; filename="osler-written-grading.json"`,
       "cache-control": "no-store",
-      "access-control-allow-origin": ctx.origin || "*",
+      ...(ctx.origin ? { "access-control-allow-origin": ctx.origin } : {}),
       "x-request-id": ctx.log.requestId,
     },
   });
@@ -4703,16 +4703,16 @@ export async function handleExamAssetRequest(
   const match = url.pathname.match(/^\/v1\/exams\/([^/]+)\/assets\/(.+)$/);
   if (!match || request.method !== "GET") return null;
   if (!env.EXAMS_DB) {
-    return new Response(JSON.stringify({ error: "Exams are not configured on this instance" }), { status: 503, headers: { "content-type": "application/json", "access-control-allow-origin": origin || "*" } });
+    return new Response(JSON.stringify({ error: "Exams are not configured on this instance" }), { status: 503, headers: { "content-type": "application/json", ...(origin ? { "access-control-allow-origin": origin } : {}) } });
   }
   if (!rateLimit(clientIpOf(request), "content")) {
     return new Response(JSON.stringify({ error: "Too many requests" }), {
       status: 429,
-      headers: { "content-type": "application/json", "retry-after": "60", "access-control-allow-origin": origin || "*" },
+      headers: { "content-type": "application/json", "retry-after": "60", ...(origin ? { "access-control-allow-origin": origin } : {}) },
     });
   }
   const badRequest = (msg: string, status: number) =>
-    new Response(JSON.stringify({ error: msg }), { status, headers: { "content-type": "application/json", "access-control-allow-origin": origin || "*" } });
+    new Response(JSON.stringify({ error: msg }), { status, headers: { "content-type": "application/json", ...(origin ? { "access-control-allow-origin": origin } : {}) } });
   let name: string;
   try {
     name = decodeURIComponent(match[2]);
@@ -4782,10 +4782,10 @@ export async function handleExamAssetRequest(
         const hit = rangeSliceHit(recastCacheScope(new Response(cached.body, cached), "private"));
         const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), hit);
         if (notModified) {
-          notModified.headers.set("access-control-allow-origin", origin || "*");
+          if (origin) notModified.headers.set("access-control-allow-origin", origin);
           return notModified;
         }
-        hit.headers.set("access-control-allow-origin", origin || "*");
+        if (origin) hit.headers.set("access-control-allow-origin", origin);
         return hit;
       }
     } catch {
@@ -4805,10 +4805,10 @@ export async function handleExamAssetRequest(
         // so this is never a way around the ticket check.
         const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), hit);
         if (notModified) {
-          notModified.headers.set("access-control-allow-origin", origin || "*");
+          if (origin) notModified.headers.set("access-control-allow-origin", origin);
           return notModified;
         }
-        hit.headers.set("access-control-allow-origin", origin || "*");
+        if (origin) hit.headers.set("access-control-allow-origin", origin);
         return hit;
       }
     } catch {
@@ -4862,7 +4862,7 @@ export async function handleExamAssetRequest(
           headers: {
             "content-range": `bytes */${meta.size}`,
             "accept-ranges": "bytes",
-            "access-control-allow-origin": origin || "*",
+            ...(origin ? { "access-control-allow-origin": origin } : {}),
             "x-content-type-options": "nosniff",
           },
         });
@@ -4898,7 +4898,7 @@ export async function handleExamAssetRequest(
   headers.set("content-type", serve.contentType);
   headers.set("cache-control", `private, max-age=${EXAM_ASSET_EDGE_TTL_S}`);
   headers.set("cross-origin-resource-policy", "cross-origin");
-  headers.set("access-control-allow-origin", origin || "*");
+  if (origin) headers.set("access-control-allow-origin", origin);
   headers.set("x-content-type-options", "nosniff");
   if (serve.contentDisposition) headers.set("content-disposition", serve.contentDisposition);
   else headers.delete("content-disposition");
@@ -4955,7 +4955,7 @@ export async function handleExamAssetRequest(
   if (etagMatches(request.headers.get("if-none-match"), assetEtag)) {
     const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), response);
     if (notModified) {
-      notModified.headers.set("access-control-allow-origin", origin || "*");
+      if (origin) notModified.headers.set("access-control-allow-origin", origin);
       return notModified;
     }
   }
