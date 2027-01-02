@@ -459,7 +459,7 @@ function StepCard({
           <button
             type="button"
             onClick={() => onDelete(step.id)}
-            className="osler-hover-reveal osler-hover-reveal--tap shrink-0 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 text-destructive hover:bg-destructive/10 active:bg-destructive/20 transition-[border-color,box-shadow,background-color,transform,width]"
+            className="osler-hover-reveal osler-hover-reveal--tap shrink-0 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-destructive hover:bg-destructive/10 active:bg-destructive/20 transition-[border-color,box-shadow,background-color,transform,width]"
             title={t("admin.mermaid.deleteStep")}
             aria-label={t("admin.mermaid.deleteStep")}
           >

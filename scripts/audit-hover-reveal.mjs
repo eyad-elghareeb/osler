@@ -14,7 +14,13 @@
  *    forms are the `osler-hover-reveal` class (shown at rest under
  *    `@media (hover: none)`, see globals.css) or gating the hidden state
  *    itself on `[@media(hover:hover)]:opacity-0`. `focus-within` alone is
- *    not a fix — it helps the keyboard, not the finger. A decorative
+ *    not a fix — it helps the keyboard, not the finger — and the touch
+ *    form alone is not a fix either: without a `focus-visible:` /
+ *    `focus-within:` reveal the keyboard tabs onto an invisible control,
+ *    so every non-decorative reveal must carry both forms. The focus form
+ *    may sit in a neighbouring cn() literal (the tracker row action keeps
+ *    it in the base string), so it is searched in a window around the
+ *    reveal literal, the same trade the opt-out lookback makes. A decorative
  *    overlay on an always-visible control (an eye icon over a thumbnail
  *    button) is not an action and may opt out with a
  *    `hover-reveal-ok: <why>` comment on or directly above it, the same
@@ -60,8 +66,12 @@ const lineOf = (src, index) => src.slice(0, index).split("\n").length;
 // A reveal: hidden at rest, shown by hovering an ancestor. The hidden half
 // may carry a breakpoint (`md:opacity-0`) and the group may be named
 // (`group-hover/branch:opacity-100`); neither changes the bug.
-const HIDDEN = /(?:^|\s)(?:[a-z]+:)?opacity-0(?:\s|$)/;
-const REVEAL = /(?:^|\s)(?:[a-z]+:)?group-hover(?:\/[\w-]+)?:opacity-100(?:\s|$)/;
+const HIDDEN = /(?:^|\s)(?:[a-z]+:|\[@media\(hover:hover\)\]:)?opacity-0(?:\s|$)/;
+const REVEAL =
+  /(?:^|\s)(?:[a-z]+:|\[@media\(hover:hover\)\]:)?group-hover(?:\/[\w-]+)?:opacity-100(?:\s|$)/;
+const FOCUS_REVEAL = /focus(?:-visible|-within)?:opacity-100/;
+/** How far either side of a reveal literal its focus form may sit. */
+const FOCUS_WINDOW = 600;
 // The hidden state itself gated on hover capability is the fixed form.
 const HOVER_GATED = /\[@media\(hover:hover\)\]:opacity-0/;
 
@@ -79,17 +89,27 @@ for (const file of ROOTS.flatMap((root) => files(join(ROOT, root)))) {
   for (const match of src.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`]*)`/g)) {
     const literal = match[1] ?? match[2] ?? match[3] ?? "";
     if (!HIDDEN.test(literal) || !REVEAL.test(literal)) continue;
-    if (literal.includes("osler-hover-reveal") || HOVER_GATED.test(literal)) {
-      reveals++;
-      continue;
-    }
     const before = raw.slice(Math.max(0, match.index - OPT_OUT_LOOKBACK), match.index);
     if (before.includes(OPT_OUT)) continue;
-    failures.push(
-      `${rel}:${lineOf(src, match.index)} hover-only reveal with no touch form: ` +
-        `"${literal.trim().slice(0, 90)}" — add osler-hover-reveal, gate the ` +
-        `hidden state on [@media(hover:hover)], or opt out with ${OPT_OUT}: <why>`,
+    reveals++;
+    if (!literal.includes("osler-hover-reveal") && !HOVER_GATED.test(literal)) {
+      failures.push(
+        `${rel}:${lineOf(src, match.index)} hover-only reveal with no touch form: ` +
+          `"${literal.trim().slice(0, 90)}" — add osler-hover-reveal, gate the ` +
+          `hidden state on [@media(hover:hover)], or opt out with ${OPT_OUT}: <why>`,
+      );
+    }
+    const around = src.slice(
+      Math.max(0, match.index - FOCUS_WINDOW),
+      match.index + match[0].length + FOCUS_WINDOW,
     );
+    if (!FOCUS_REVEAL.test(around)) {
+      failures.push(
+        `${rel}:${lineOf(src, match.index)} hover reveal with no keyboard form: ` +
+          `"${literal.trim().slice(0, 90)}" — add focus-visible:opacity-100 ` +
+          `(or focus-within: on the wrapper), or opt out with ${OPT_OUT}: <why>`,
+      );
+    }
   }
 
   for (const match of src.matchAll(/<(\w*Primitives?\.Close)\b/g)) {
@@ -135,6 +155,6 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `audit:hover-reveal - ok (${reveals} hover reveals carry a touch form; ${closes} built-in close buttons named at 36px)`,
+  `audit:hover-reveal - ok (${reveals} hover reveals carry touch and keyboard forms; ${closes} built-in close buttons named at 36px)`,
 );
 console.log(`  ${CLAIM}`);

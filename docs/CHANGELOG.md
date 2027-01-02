@@ -75,8 +75,8 @@ and content-unavailable states announce themselves (`role="status"` /
 `role="alert"`), and skeleton placeholders are hidden from assistive
 technology instead of reading as empty structure. A new
 `audit:hover-reveal` gate in the prebuild chain fails on hover-only
-reveals without a touch form and on unnamed or undersized built-in close
-buttons.
+reveals without a touch or keyboard form and on unnamed or undersized
+built-in close buttons.
 
 ### Metadata text gets its own 11px step
 

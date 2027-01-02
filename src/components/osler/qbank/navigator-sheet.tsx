@@ -78,8 +78,6 @@ import { formatPercent } from "@/lib/number-format";
 
 
 
-
-
 /**
  * Accessible name for one navigator cell, shared by this sheet and the
  * desktop strip in quiz-view. The cell state was colour-only: a screen
