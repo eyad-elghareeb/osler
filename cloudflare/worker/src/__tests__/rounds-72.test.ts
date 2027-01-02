@@ -72,7 +72,7 @@ describe("guest mint names refuse instead of widening", () => {
   });
 
   it("presence refuses over-long names at the account cap, never clips", () => {
-    expect(index).toContain("displayName.length > 80");
+    expect(index).toContain("!validDisplayName(displayName)");
     expect(index).not.toContain("body.displayName.trim().slice(0, 40)");
   });
 });

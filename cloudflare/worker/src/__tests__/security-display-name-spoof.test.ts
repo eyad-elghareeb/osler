@@ -25,6 +25,12 @@ const SPOOFS = [
   "C1\u0085Name",
   "Word\u2060Joiner",
   "Mark\u061CName",
+  "Admin\u00ADSupport", // soft hyphen renders as nothing mid-word
+  "Admin\u034FSupport", // combining grapheme joiner
+  "Admin\u3164Support", // Hangul filler (blank width)
+  "Admin\u206ASupport", // deprecated format control
+  "Admin\u2800Support", // braille blank
+  "Admin\u{1D173}Support", // musical format control
 ];
 
 describe("validDisplayName", () => {
@@ -41,12 +47,17 @@ describe("validDisplayName", () => {
     expect(validDisplayName("   ")).toBe(false);
     expect(validDisplayName("x".repeat(81))).toBe(false);
     expect(validDisplayName(42)).toBe(false);
+    // Edge whitespace is trimmed by the storing route, so it is judged
+    // trimmed at every door; a control inside the name still refuses.
+    expect(validDisplayName("\tEyad\n")).toBe(true);
   });
 
   it("cleanDisplayName strips the spoofing characters for server-derived names", () => {
     expect(cleanDisplayName("Admin\u202Eresu\n", "Student")).toBe("Adminresu");
     expect(cleanDisplayName("\u202E\u200B", "Student")).toBe("Student");
     expect(cleanDisplayName(null, "Student")).toBe("Student");
+    // The 80-char cut never stores half an emoji.
+    expect(cleanDisplayName(`${"x".repeat(79)}\u{1F600}`, "Student")).toBe("x".repeat(79));
   });
 });
 

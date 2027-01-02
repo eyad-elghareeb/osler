@@ -299,7 +299,7 @@ export async function handleRegister(request: Request, env: McpOAuthEnv, origin:
   // The name is what the authorizing admin reads to decide: a coerced
   // "[object Object]" or a clipped look-alike must refuse, not store.
   if (body?.client_name !== undefined && body?.client_name !== null && !validDisplayName(body.client_name)) {
-    return oauthError(400, "invalid_client_metadata", "client_name must be a string of at most 80 characters", origin);
+    return oauthError(400, "invalid_client_metadata", "client_name must be 1-80 characters without control or bidi marks", origin);
   }
   const clientId = `osler_mc_${randomId(16)}`;
   const clientName = typeof body?.client_name === "string" && body.client_name.trim() ? body.client_name.trim() : "MCP client";

@@ -551,7 +551,10 @@ export function hostMatchesDeclaredDomain(host: string, domain: string): boolean
  *  plugin label: they spoof consent text (reversed/overlaid words) and
  *  split credential-phishing keywords past the settings guard. Strip
  *  them everywhere manifest text is normalized. */
-const INVISIBLE_TEXT_RE = /[\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+// Same invisible/format set identity names refuse (request-helpers
+// validDisplayName), plus ZWNJ/ZWJ: a plugin label has no orthography
+// excuse for them. Keep the two sets in step.
+const INVISIBLE_TEXT_RE = /[\u00AD\u034F\u061C\u115F\u1160\u180B-\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u2800\u3164\uFFA0\uFFF0-\uFFF8\uFEFF\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu;
 export function stripInvisibleText(value: string): string {
   return value.replace(INVISIBLE_TEXT_RE, "");
 }
