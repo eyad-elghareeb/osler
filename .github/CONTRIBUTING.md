@@ -120,7 +120,31 @@ If you are donating content, add yourself as `author` once that field exists
 (see `NOTICE.md`). Until then, say so in the pull request description so credit
 can be recorded.
 
-## 4. Submitting a change
+## 4. Issues are the backlog
+
+Planned features and bugs that are not fixed immediately live as
+[GitHub issues](https://github.com/eyad-elghareeb/osler/issues), not in chat
+threads or `// TODO` comments. That list is both the project's memory and the
+map for contributors looking for somewhere to help:
+
+- [`help wanted`](https://github.com/eyad-elghareeb/osler/labels/help%20wanted)
+  — work a maintainer would welcome an outside pull request for.
+- [`good first issue`](https://github.com/eyad-elghareeb/osler/labels/good%20first%20issue)
+  — scoped starter work with enough context to begin.
+- `planned` — accepted work that has not started. `deferred` — known work
+  intentionally postponed, with the reason recorded on the issue.
+- `area: …` labels group issues by surface (admin, calculator, docs,
+  performance, accessibility, i18n/RTL, plugins, QBank).
+
+Found a bug you are not fixing now, or planning a feature for later? Open an
+issue with the problem, reproduction or evidence, intended scope, acceptance
+criteria, and code starting points, so someone else could pick it up cold.
+Before starting on an existing issue, comment on it so two people do not build
+the same thing, and link it from your pull request with `Fixes #…`.
+Security vulnerabilities are the one exception: never a public issue, follow
+[SECURITY.md](SECURITY.md).
+
+## 5. Submitting a change
 
 1. Open an issue first for anything larger than a bug fix, so the approach is
    agreed before you write it.
