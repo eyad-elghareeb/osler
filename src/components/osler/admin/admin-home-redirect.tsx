@@ -2,7 +2,8 @@
 
 import { isAdminRole } from "@/lib/osler/roles";
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { withCohortParam } from "@/components/osler/admin/admin-api/cohort";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { LoadingState } from "@/components/osler/ui-primitives";
@@ -22,6 +23,8 @@ const BATCH_ADMIN_OK = new Set(["review", "users"]);
 
 export function AdminHomeRedirect() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const cohort = searchParams.get("cohort");
   const identity = useAdminIdentity();
   const { settings } = useAdminSettings();
 
@@ -31,9 +34,16 @@ export function AdminHomeRedirect() {
     const isBatch = isSuper || caps.manageUsers === true;
     const saved = KNOWN_LANDINGS.has(settings.defaultLanding) ? settings.defaultLanding : (isSuper ? "dashboard" : "content");
     const landing = isSuper || !SUPER_ADMIN_ONLY.has(saved) && (isBatch || !BATCH_ADMIN_OK.has(saved)) ? saved : "content";
-    const target = `/admin/${landing}`;
-    router.replace(target);
-  }, [identity, router, settings.defaultLanding]);
+    // The workspace normalises a bare /admin to /admin?cohort=<batch> once
+    // its registry load resolves, and that replace cancels this one if it
+    // lands first (measured in Chromium, QC r6: the redirect fired, the
+    // cohort replace won, and /admin spun forever because nothing
+    // re-ran the effect — identity and settings had not changed).
+    // Depending on the cohort param re-runs the redirect after the
+    // normalisation, and carrying the param into the target means the
+    // workspace sync has nothing left to rewrite.
+    router.replace(withCohortParam(`/admin/${landing}`, cohort));
+  }, [cohort, identity, router, settings.defaultLanding]);
 
   return <LoadingState />;
 }

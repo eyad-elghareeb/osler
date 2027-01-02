@@ -2935,7 +2935,7 @@ export const arAdmin = {
     "admin.exams.unlimited": "غير محدود",
 
     "admin.exams.policySingle": "محاولة واحدة",
-    "admin.exams.policySingleOption": "محاولة واحدة: try واحد لكل طالب",
+    "admin.exams.policySingleOption": "محاولة واحدة لكل طالب",
     "admin.exams.policyMulti": "حتى {max} محاولات",
     "admin.exams.policyMultiOption": "محاولات متعددة: يُسمح بالإعادة",
     "admin.exams.rowQuestions": "{n} سؤالًا",
