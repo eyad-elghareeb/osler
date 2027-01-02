@@ -272,8 +272,8 @@ check(!control.includes("switchingLabel") && control.includes("{chipText}"),
   "switcher label stays on the old batch while probing");
 check(workspace.includes("retryable: false") && shell.includes("workspace.switchError.retryable"),
   "an invalid/tampered switch target offers no dead Retry");
-check(workspace.includes("window.location.hash"),
-  "workspace URL normalisation preserves the hash (/admin/health -> #health)");
+check(workspace.includes("current.hash") && workspace.includes('here === "/admin/health"'),
+  "workspace URL normalisation preserves the hash and never races a redirect door (/admin/health -> #health)");
 check(read("scripts/e2e/lib/world.mjs").includes("replace(/^\\/c\\/[^/]+(?=\\/v1\\/)/"),
   "e2e stubs normalise the seam prefix generally");
 
