@@ -173,7 +173,7 @@ export function setPluginSurfaces(
   pluginId: string,
   surfaces: Partial<{
     search: boolean; contextMenu: boolean; dashboard: boolean; navigation: boolean; quizTheme: boolean;
-    questionActions: boolean; flashcardActions: boolean; lessonToolbar: boolean; commandPalette: boolean;
+    questionActions: boolean; flashcardActions: boolean; lessonToolbar: boolean; commandPalette: boolean; notesActions: boolean; videoToolbar: boolean;
   }>,
 ): Promise<{ install: unknown }> {
   return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/surfaces`,

@@ -116,6 +116,35 @@ throws(
 const huge = "A".repeat(25 * 1024 * 1024 + 1);
 throws(() => P.decode(huge), "a payload over the wire cap is refused", "too large");
 
+/* ── bounded decompression + payload shape ───────────────────────────── */
+
+// The wire cap does not bound the expansion: repeated-phrase codes decode
+// quadratically, so a kilobyte-scale wire can materialise hundreds of
+// megabytes in the library decompressor before any length check runs.
+// The capped decoder must refuse AT the ceiling, on every envelope.
+const repetitive = LZString.compressToBase64("a".repeat(200_000));
+ok(repetitive.length < 2_000, "the expansion fixture really is a small wire");
+throws(
+  () => P.decompressLzBase64Capped(repetitive, 10_000),
+  "an expansion past the decoded cap is refused mid-decode",
+  "expands past the decoded size limit",
+);
+eq(P.decompressLzBase64Capped(repetitive, 200_000), "a".repeat(200_000), "an expansion exactly at the cap still decodes");
+for (const s of ["", "a", "abababab", "مرحبا بالعالم مرحبا", "word ".repeat(2_000)]) {
+  eq(P.decompressLzBase64Capped(LZString.compressToBase64(s), 1_000_000), s, `capped decoder round-trips ${s.length} chars`);
+}
+
+// `typeof null` and arrays are "object": data:null / data:[] used to pass
+// the v3 shape test and reach the merge; legacy/raw checked nothing.
+for (const bad of ['{"timestamp":1,"senderName":"x","data":null}', '{"timestamp":1,"senderName":"x","data":[]}', "[1,2,3]", "null"]) {
+  const body = LZString.compressToBase64(bad);
+  throws(
+    () => P.decode(["QTV3", String(body.length).padStart(10, "0"), P.crc32(body), body].join("!")),
+    `v3 refuses a payload shaped ${bad.slice(0, 40)}`,
+  );
+  throws(() => P.decode(body), `raw fallback refuses a payload shaped ${bad.slice(0, 40)}`);
+}
+
 /* ── legacy v2 ─────────────────────────────────────────────────────── */
 
 const legacyBody = LZString.compressToBase64(JSON.stringify(payload));

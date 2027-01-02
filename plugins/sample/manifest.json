@@ -1,15 +1,15 @@
 {
   "$schema": "../_schema/manifest.schema.json",
   "id": "com.example.study-timer",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "apiVersion": 1,
   "name": {
     "en": "Study timer",
     "ar": "مؤقّت مذاكرة"
   },
   "description": {
-    "en": "Declarative example: custom page + navigation, settings, search entry, context-menu action, dashboard card, quiz theme, question/flashcard/article/command-palette actions, progress read/write, and an event your own service receives.",
-    "ar": "مثال تعريفي: صفحة مخصصة وتنقّل وإعدادات وعنصر بحث وأكشن قائمة سياق وكارت داشبورد وسمة أسئلة وأكشنز أسئلة وفلاش كاردز ومقالات وأوامر بحث وقراءة/كتابة تقدم، وحدث تستقبله خدمتك الخاصة."
+    "en": "Declarative example: custom page + navigation, settings, search entry, context-menu action, dashboard card, quiz theme, question/flashcard/article/command-palette/notes/video actions, progress read/write, and an event your own service receives.",
+    "ar": "مثال تعريفي: صفحة مخصصة وتنقّل وإعدادات وعنصر بحث وأكشن قائمة سياق وكارت داشبورد وسمة أسئلة وأكشنز أسئلة وفلاش كاردز ومقالات وأوامر بحث وملاحظات وفيديو وقراءة/كتابة تقدم، وحدث تستقبله خدمتك الخاصة."
   },
   "author": "Example",
   "license": "MIT",
@@ -28,6 +28,8 @@
     "ui.flashcardActions",
     "ui.lessonToolbar",
     "ui.commandPalette",
+    "ui.notesActions",
+    "ui.videoToolbar",
     "plugin.settings",
     "progress.read",
     "progress.write",
@@ -126,6 +128,20 @@
         "target": "com.example.study-timer.page"
       },
       {
+        "id": "com.example.study-timer.note",
+        "slot": "notes.actions",
+        "label": {
+          "en": "Open Study timer",
+          "ar": "افتح مؤقّت المذاكرة"
+        },
+        "description": {
+          "en": "Opens the timer page from the notes editor; an event action here would receive only the note id, never the title or text.",
+          "ar": "بيفتح صفحة المؤقّت من محرر الملاحظات؛ وأكشن حدث هنا كان هيستقبل بس معرّف الملاحظة، أبدًا العنوان أو النص."
+        },
+        "kind": "page",
+        "target": "com.example.study-timer.page"
+      },
+      {
         "id": "com.example.study-timer.command",
         "slot": "command.palette",
         "label": {
@@ -135,6 +151,20 @@
         "description": {
           "en": "Study timer page from global search",
           "ar": "صفحة مؤقّت المذاكرة من البحث العام"
+        },
+        "kind": "page",
+        "target": "com.example.study-timer.page"
+      },
+      {
+        "id": "com.example.study-timer.video",
+        "slot": "video.toolbar",
+        "label": {
+          "en": "Open Study timer from this video",
+          "ar": "افتح مؤقّت المذاكرة من الفيديو ده"
+        },
+        "description": {
+          "en": "Opens the timer page; the event carries only the video and pack ids — never the title or stream link.",
+          "ar": "بيفتح صفحة المؤقّت؛ والحدث بيحمل بس معرّفات الفيديو والحزمة — أبدًا العنوان أو رابط البث."
         },
         "kind": "page",
         "target": "com.example.study-timer.page"

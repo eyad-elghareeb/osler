@@ -885,7 +885,7 @@ export function SupportTicketsTable() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <Select aria-label={t("admin.tickets.statusLabel")} value={filter} onValueChange={(v) => { setFilter(v as TicketStatusFilter); setPage(1); }}>
-          <SelectTrigger className="w-full sm:w-56">
+          <SelectTrigger className="min-h-11 w-full sm:min-h-9 sm:w-56">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -896,7 +896,7 @@ export function SupportTicketsTable() {
             ))}
           </SelectContent>
         </Select>
-        <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground whitespace-nowrap">
+        <span className="ms-auto inline-flex items-center gap-1.5 whitespace-nowrap text-sm tabular-nums text-muted-foreground">
           <CircleCheck className="size-3.5" />
           {t("admin.tickets.total", { n: String(total), open: String(openCount) })}
         </span>
@@ -916,12 +916,12 @@ export function SupportTicketsTable() {
 
       {totalPages > 1 && (
         <div className="flex items-center justify-end gap-2">
-          <Button variant="outline" size="sm" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+          <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))}>
             <ChevronLeft className="size-4 rtl-flip-x" />
             {t("common.previous")}
           </Button>
           <span className="text-sm tabular-nums text-muted-foreground px-1">{page} / {totalPages}</span>
-          <Button variant="outline" size="sm" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)}>
+          <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)}>
             {t("common.next")}
             <ChevronRight className="size-4 rtl-flip-x" />
           </Button>

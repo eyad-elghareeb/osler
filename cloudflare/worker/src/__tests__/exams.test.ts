@@ -4,6 +4,7 @@ import {
   gradeAttempt,
   applyWrittenGrades,
   csvEscape,
+  csvResponse,
   mintExamAssetTicket,
   verifyExamAssetTicket,
   seededOrder,
@@ -242,6 +243,21 @@ describe("csv escaping", () => {
     expect(csvEscape(`he said "hi"`)).toBe(`"he said ""hi"""`);
     expect(csvEscape("line1\r\nline2\rline3")).toBe('"line1\nline2\nline3"');
     expect(csvEscape(null)).toBe('""');
+  });
+
+  it("prepends exactly one leading UTF-8 BOM in csvResponse", async () => {
+    const res = csvResponse(
+      "https://example.test",
+      { requestId: "req-1" },
+      "osler-written-grading.csv",
+      `${csvEscape("attemptId")},${csvEscape("questionId")}`,
+      1_700_000_000_000,
+    );
+    // Response.text() strips a leading BOM while UTF-8 decoding, so assert
+    // on the raw bytes: exactly one EF BB BF, never two.
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect([...bytes.slice(3, 6)]).not.toEqual([0xef, 0xbb, 0xbf]);
   });
 });
 

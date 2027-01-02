@@ -75,11 +75,28 @@ const dashboard = read("src/app/admin/dashboard/page.tsx");
 check(!dashboard.includes("FadeIn"),
   "admin dashboard: no routine entrance fade on the landing surface");
 
-if (failures.length > 0) {
-  console.error("admin anti-slop guard FAILED:");
-  for (const f of failures) console.error(`  - ${f}`);
-  process.exit(1);
-}
+// Round 2: surfaces the first round did not touch.
+const exams = read("src/components/osler/admin/exams-admin/exams-admin.tsx");
+check(!exams.includes('className="p-4 lg:p-6"'),
+  "exams: AdminPageFrame already pads the page; no second inset");
+
+const usersToolbar = read("src/components/osler/admin/users-table.tsx");
+check(usersToolbar.includes("One toolbar row"),
+  "users-table: search, filters toggle and count stay one toolbar row");
+
+const health = read("src/components/osler/admin/health-panel.tsx");
+check(!health.includes("rounded-lg border border-border"),
+  "health: rows sit in the rounded-xl card recipe, not rounded-lg");
+check(health.includes('role="alert"'),
+  "health: the load error announces itself");
+
+const bankDialog = read("src/components/osler/admin/question-bank-questions-dialog.tsx");
+check(!bankDialog.includes("emerald"),
+  "question-bank dialog: correct-option state reads the success token, not a palette colour");
+
+check(optIn.includes("line-clamp-2"),
+  "opt-in gate: the deferred-data hint wraps on phones instead of truncating");
+
 // Round 3: one DialogContent per dialog, assistant in the top bar.
 // Three content-editor dialogs nested a second identical DialogContent
 // inside the first — two overlays, two close buttons, double padding.
@@ -100,4 +117,10 @@ check(shell.includes("<AdminAssistantLauncher />"),
 check(!globals.includes("8.25rem"),
   "globals: no assistant-pill page-bottom reserve may come back");
 
-console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, single DialogContent, top-bar assistant — ok");
+
+if (failures.length > 0) {
+  console.error("admin anti-slop guard FAILED:");
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, one toolbar row, single DialogContent, top-bar assistant — ok");

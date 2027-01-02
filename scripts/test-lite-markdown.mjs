@@ -16,6 +16,7 @@
 const CLAIM = "runs: renderMarkdown from lite/js/markdown.js, executed here";
 void CLAIM;
 import { renderMarkdown } from "../lite/js/markdown.js";
+import { safeCount } from "../lite/js/util.js";
 
 const failures = [];
 const has = (actual, needle, label) => {
@@ -46,6 +47,23 @@ has(renderMarkdown("[x](https://example.com/a)"), 'href="https://example.com/a"'
 has(renderMarkdown("[x](mailto:support@example.com)"), 'href="mailto:support@example.com"', "mailto link");
 has(renderMarkdown("![x](images/heart.png)"), 'src="images/heart.png"', "relative image");
 has(renderMarkdown("![x](data:image/png;base64,iVBORw0KGgo=)"), 'src="data:image/png;base64,iVBORw0KGgo="', "data:image image");
+
+// A forged token sentinel in authored text must not duplicate the
+// rendered image at restore time.
+{
+  const html = renderMarkdown("![x](images/heart.png) \u0000IMG0\u0000");
+  const imgs = (html.match(/<img /g) ?? []).length;
+  if (imgs !== 1) failures.push(`forged IMG token: expected 1 img, got ${imgs} in ${JSON.stringify(html)}`);
+}
+
+// Manifest counts are authored data interpolated into innerHTML: markup
+// in a "numeric" field must read as 0, never reach the page.
+for (const [value, expected] of [
+  [12, 12], [12.9, 12], ["7", 7], [0, 0], [-3, 0], [null, 0], [undefined, 0],
+  ["<img src=x onerror=alert(1)>", 0], [Number.NaN, 0], [Number.POSITIVE_INFINITY, 0], [{}, 0],
+]) {
+  if (safeCount(value) !== expected) failures.push(`safeCount(${JSON.stringify(value)}): expected ${expected}, got ${safeCount(value)}`);
+}
 
 if (failures.length) {
   console.error(failures.join("\n"));

@@ -256,10 +256,10 @@ export function ExamsAdmin() {
       stackActions
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
+          <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
             <RefreshCw className={cn("size-4", loading && "animate-spin")} />
           </Button>
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setImportOpen(true); }}
+          <Button variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-8" onClick={() => { haptic("selection"); setImportOpen(true); }}
             aria-label={t("admin.exams.gradingImport")} title={t("admin.exams.gradingImport")}>
             <Upload className="size-3.5" />
             <span className="hidden md:inline">{t("admin.exams.gradingImport")}</span>
@@ -267,7 +267,7 @@ export function ExamsAdmin() {
           <Button
             variant="outline"
             size="sm"
-            className="gap-1.5"
+            className="min-h-11 gap-1.5 sm:min-h-8"
             disabled={exporting}
             aria-label={t("admin.exams.exportGradebook")}
             title={t("admin.exams.exportGradebook")}
@@ -283,24 +283,27 @@ export function ExamsAdmin() {
             <span className="hidden md:inline">{t("admin.exams.exportGradebook")}</span>
           </Button>
           {pendingGradingTotal > 0 && (
-            <Button variant="outline" size="sm" className="gap-1.5 border-warning/40 text-warning" onClick={() => { haptic("selection"); setShowGrading(true); }}>
+            <Button variant="outline" size="sm" className="min-h-11 gap-1.5 border-warning/40 text-warning sm:min-h-8" onClick={() => { haptic("selection"); setShowGrading(true); }}>
               <ClipboardCheck className="size-3.5" />
               {t("admin.exams.gradingQueue", { n: String(pendingGradingTotal) })}
             </Button>
           )}
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setFolderDialog({ mode: "create", parentId: null }); }}
+          <Button variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-8" onClick={() => { haptic("selection"); setFolderDialog({ mode: "create", parentId: null }); }}
             aria-label={t("admin.exams.folders.newFolder")} title={t("admin.exams.folders.newFolder")}>
             <FolderPlus className="size-3.5" />
             <span className="hidden md:inline">{t("admin.exams.folders.newFolder")}</span>
           </Button>
-          <Button size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setCreateOpen(true); }}>
+          <Button size="sm" className="min-h-11 gap-1.5 sm:min-h-8" onClick={() => { haptic("selection"); setCreateOpen(true); }}>
             <Plus className="size-3.5" />
             {t("admin.exams.new")}
           </Button>
         </div>
       }
     >
-      <div className="p-4 lg:p-6">
+      {/* No extra padding: AdminPageFrame already pads the page; the
+          old p-4 lg:p-6 inset exams twice as deep as every other admin
+          surface and misaligned stats/empty state with the header. */}
+      <div>
         {!loading && scopedExams.length > 0 && (
           // Even grid at every width — md:flex shrink-wrapped each tile to its
           // content, jamming the label against the icon on short labels.
@@ -342,7 +345,7 @@ export function ExamsAdmin() {
             title={t("admin.exams.emptyTitle")}
             description={t("admin.exams.emptyBody")}
             actions={
-              <Button size="sm" className="gap-1.5" onClick={() => setCreateOpen(true)}>
+              <Button size="sm" className="min-h-11 gap-1.5 sm:min-h-9" onClick={() => setCreateOpen(true)}>
                 <Plus className="size-3.5" />
                 {t("admin.exams.new")}
               </Button>

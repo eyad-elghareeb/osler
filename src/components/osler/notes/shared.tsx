@@ -51,6 +51,7 @@ import { useI18n } from "../i18n-provider";
 import { MilkdownEditor } from "@/components/osler/lazy-tools";
 import { downloadBlob } from "@/lib/osler/download";
 import { dateLocale, type UiLang } from "@/lib/osler/i18n";
+import { PluginActionMenu } from "@plugins/_host/action-menu";
 
 /* ── Time-ago formatter ─────────────────────────────────────────────── */
 
@@ -1036,6 +1037,7 @@ export function EditorView({
       )}
       {/* Title input + folder + tags */}
       <div className={cn("border-b border-border space-y-2.5 shrink-0", wide ? "px-5 py-4" : "px-4 py-3")}>
+        <div className="flex items-center gap-1.5">
         <input aria-label={t("qbank.notes.editor.titlePlaceholder")}
           autoFocus={autoFocusTitle}
           value={note.title}
@@ -1082,10 +1084,16 @@ export function EditorView({
           }}
           placeholder={t("qbank.notes.editor.titlePlaceholder")}
           className={cn(
-            "w-full min-h-9 bg-transparent outline-none placeholder:text-muted-foreground/60",
+            "min-w-0 flex-1 min-h-9 bg-transparent outline-none placeholder:text-muted-foreground/60",
             wide ? "text-lg font-bold tracking-tight" : "text-base font-semibold",
           )}
         />
+        {/* Generic notes-editor plugin actions (ui.notesActions): the
+            menu renders nothing without a consented action, carries
+            only the note id, and hides in restricted sessions. The
+            official drawing widget keeps its own New-note entry. */}
+        <PluginActionMenu surface="notes" context={{ noteId: note.id }} />
+        </div>
         {/* Folder picker */}
         <div className="flex items-center gap-1.5">
           <Folder className="size-3 text-muted-foreground shrink-0" />

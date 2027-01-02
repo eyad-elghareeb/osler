@@ -250,6 +250,9 @@ advance(61_000); // past the announcements throttle window
 announcementsDoc = [
   { id: "a1", title: "Exam week", body: "Good luck everyone" },
   { id: "a2", title: "Just for you", body: "Private note", targetUsername: "someone-else" },
+  // A present-but-unreadable audience (the array a JSON import sends)
+  // is a targeted entry, not a broadcast: it must alert nobody.
+  { id: "a3", title: "Malformed target", body: "Private too", targetUsername: ["someone-else"] },
 ];
 notifications.invalidateAccountFetchThrottle();
 await notifications.refreshNotifications();
@@ -259,6 +262,7 @@ eq(announcements.length, 1, "one alert for the broadcast announcement");
 eq(announcements[0]?.id, "ann-a1", "announcement id is deterministic");
 eq(announcements[0]?.body, "Good luck everyone", "body is carried through");
 ok(announcements.every((n) => n.id !== "ann-a2"), "an announcement targeted at another user never alerts");
+ok(announcements.every((n) => n.id !== "ann-a3"), "an announcement with an unreadable target never alerts as a broadcast");
 eq(fetchCalls.filter((u) => u.endsWith("/notifications/settings.json")).length, 1, "the admin settings file is fetched once, then cached");
 
 // A second poll with the same file adds nothing.

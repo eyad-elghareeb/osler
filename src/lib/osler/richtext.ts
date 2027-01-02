@@ -241,6 +241,12 @@ export function renderRichText(
   const imageSrc = opts?.imageSrc;
   const resolve = opts?.resolveAsset ?? ((src: string) => resolveContentAsset(src, category, packPath));
   if (!text) return "";
+  // The IMG/FENCE token sentinels are NUL-wrapped; authored text carrying
+  // one (`\u0000IMG0\u0000`) would forge a token and duplicate the rendered
+  // image/fence at restore time. Strip forged tokens from the source —
+  // only these two shapes, because callers legitimately pass their own
+  // NUL tokens (flashcard CLZ) through this renderer.
+  text = text.replace(/\u0000(?:IMG|FENCE)\d+\u0000/g, "");
   // Pull inline markdown and HTML images out first so the escaping pass doesn't mangle them.
   const imgTokens: string[] = [];
   let src = (opts?.plainFallback ? stripUnrenderedMarkup(text) : text).replace(

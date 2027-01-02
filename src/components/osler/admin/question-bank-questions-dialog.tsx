@@ -297,8 +297,8 @@ function QuestionEditor({
               onClick={() => toggleCorrect(i)}
               aria-pressed={correct.includes(i)}
               aria-label={t("admin.banks.questions.markCorrect", { n: String(i + 1) })}
-              className={`grid size-6 shrink-0 place-items-center rounded-xs border text-2xs ${
-                correct.includes(i) ? "border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "border-border text-muted-foreground"
+              className={`grid size-7 shrink-0 place-items-center rounded-md border text-2xs font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
+                correct.includes(i) ? "border-success/50 bg-success-soft text-success" : "border-border text-muted-foreground hover:text-foreground"
               }`}
             >
               {String.fromCharCode(65 + i)}

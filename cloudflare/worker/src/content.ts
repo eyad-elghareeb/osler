@@ -843,6 +843,31 @@ export const DAILY_ROLLUP_CRON = "17 3 * * *";
 export const ANNOUNCEMENTS_R2_KEY = "content-files/notifications/announcements.json";
 
 /**
+ * The audience one announcement entry names.
+ *
+ * Absent, null and blank are the broadcast spelling (the panel omits
+ * the field; older files carry a blank). A present value of any
+ * other shape — the array a JSON-importing client sends, a number,
+ * an object — is a targeted announcement whose audience cannot be
+ * read, and it must never fall through to broadcast: that served a
+ * message meant for one student to every reader, and queued its
+ * push the same way. An over-long name refuses too, rather than
+ * clipping onto the account whose username is its prefix.
+ * One parser for the file filter below and the push route
+ * (admin.ts), so the two doors cannot disagree about the audience.
+ */
+export function parseAnnouncementTarget(
+  raw: unknown,
+): { ok: true; target: string | null } | { ok: false } {
+  if (raw === undefined || raw === null) return { ok: true, target: null };
+  if (typeof raw !== "string") return { ok: false };
+  const target = raw.trim();
+  if (!target) return { ok: true, target: null };
+  if (target.length > 80) return { ok: false };
+  return { ok: true, target };
+}
+
+/**
  * The announcements file as one reader may see it.
  *
  * The file mixes broadcasts with single-user entries (`targetUsername`, the
@@ -868,9 +893,14 @@ export function announcementsForReader(fileText: string, username: string | null
   const me = username?.trim().toLowerCase() ?? "";
   const visible = entries.filter((entry) => {
     if (!entry || typeof entry !== "object") return false;
-    const target = (entry as { targetUsername?: unknown }).targetUsername;
-    if (typeof target !== "string" || !target.trim()) return true;
-    return me !== "" && target.trim().toLowerCase() === me;
+    const audience = parseAnnouncementTarget(
+      (entry as { targetUsername?: unknown }).targetUsername,
+    );
+    // An unreadable audience is dropped for every reader, the named
+    // one included: guessing who it meant is how it leaked.
+    if (!audience.ok) return false;
+    if (!audience.target) return true;
+    return me !== "" && audience.target.toLowerCase() === me;
   });
   return JSON.stringify({ announcements: visible });
 }

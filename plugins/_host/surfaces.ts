@@ -132,7 +132,7 @@ export function usePluginSurfaces(): PluginSurfaces {
  * The live contextual action surfaces, mirroring the Worker's
  * PLUGIN_ACTION_SURFACES registry: surface key -> manifest slot, the
  * consented permission, and the student's per-surface toggle. Host
- * mounts (question/flashcard/article toolbars, command palette) read
+ * mounts (question/flashcard/article/notes toolbars, command palette) read
  * this one table; the server re-checks all three on dispatch.
  */
 export const ACTION_SURFACES = {
@@ -140,6 +140,8 @@ export const ACTION_SURFACES = {
   flashcard: { slot: "flashcard.actions", permission: "ui.flashcardActions", toggle: "flashcardActions" },
   lesson: { slot: "lesson.toolbar", permission: "ui.lessonToolbar", toggle: "lessonToolbar" },
   commandPalette: { slot: "command.palette", permission: "ui.commandPalette", toggle: "commandPalette" },
+  notes: { slot: "notes.actions", permission: "ui.notesActions", toggle: "notesActions" },
+  video: { slot: "video.toolbar", permission: "ui.videoToolbar", toggle: "videoToolbar" },
 } as const;
 export type ActionSurface = keyof typeof ACTION_SURFACES;
 
@@ -254,6 +256,8 @@ export async function runSurfaceAction(
     questionRef?: string;
     cardId?: string;
     articleRef?: string;
+    noteId?: string;
+    videoRef?: string;
     confirm?: boolean;
     confirmAction?: (info: SurfaceConfirmInfo) => Promise<boolean>;
   },
@@ -298,6 +302,8 @@ export async function runSurfaceAction(
     ...(options.questionRef ? { questionRef: options.questionRef } : {}),
     ...(options.cardId ? { cardId: options.cardId } : {}),
     ...(options.articleRef ? { articleRef: options.articleRef } : {}),
+    ...(options.noteId ? { noteId: options.noteId } : {}),
+    ...(options.videoRef ? { videoRef: options.videoRef } : {}),
   }, confirm);
   if (result?.kind === "widget" && typeof result.target === "string") {
     if (typeof window !== "undefined") {

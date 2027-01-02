@@ -268,7 +268,7 @@ function AdminSettingsView() {
                           idx > 0 && "border-t border-border",
                         )}
                       >
-                        <span className="size-8 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                        <span className="size-8 rounded-md bg-primary-soft text-primary-bright flex items-center justify-center shrink-0">
                           <I className="size-4" />
                         </span>
                         <span className="flex-1 min-w-0">
@@ -390,7 +390,7 @@ function BehaviorSettingsSection() {
 
   return (
     <SettingsCard icon={RotateCcw} title={t("admin.settings.section.behavior")}>
-      <div className="space-y-3">
+      <div className="divide-y divide-border">
         <ToggleRow
           label={t("admin.settings.behavior.reducedMotion")}
           desc={t("admin.settings.behavior.reducedMotionDesc")}
@@ -415,7 +415,7 @@ function BehaviorSettingsSection() {
           checked={settings.showAdvancedFields}
           onChange={(v) => update("showAdvancedFields", v, t("admin.settings.behavior.advanced"))}
         />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4">
           <div>
             <Label htmlFor="admin-settings-page-size" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.settings.behavior.pageSize")}
@@ -486,7 +486,7 @@ function DangerZoneSection() {
     >
       <AlertDialog>
         <AlertDialogTrigger asChild>
-          <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive">
+          <Button variant="outline" size="sm" className="min-h-11 text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive sm:min-h-9">
             <RotateCcw className="size-3.5 me-1.5" />
             {t("admin.settings.danger.reset")}
           </Button>
@@ -567,19 +567,19 @@ function ToggleRow({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 py-1">
+    <div className="flex min-h-11 items-center justify-between gap-3 py-2.5 first:pt-0">
       <div className="min-w-0">
         <div className="text-sm font-medium">{label}</div>
         <div className="text-xs text-muted-foreground">{desc}</div>
       </div>
-      <Switch checked={checked} onCheckedChange={onChange} aria-label={label} className="mt-0.5" />
+      <Switch checked={checked} onCheckedChange={onChange} aria-label={label} className="shrink-0" />
     </div>
   );
 }
 
 function Field({ label, value }: { label: string; value: string }) {
   return (
-    <div className="border border-border rounded-lg px-3 py-2 bg-muted/30">
+    <div className="border border-border rounded-xl px-3.5 py-2.5 bg-muted/30">
       <dt className="text-xs uppercase tracking-wider text-muted-foreground">{label}</dt>
       <dd className="text-sm font-medium truncate">{value}</dd>
     </div>

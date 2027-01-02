@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The one host menu for contextual plugin actions (question, flashcard
- * and article toolbars). It renders only declarative actions the
+ * The one host menu for contextual plugin actions (question, flashcard,
+ * article and notes-editor toolbars). It renders only declarative actions the
  * student consented to for that surface — plugin name beside every
  * label, an explicit confirm naming the destination before anything
  * leaves Osler or writes progress, and nothing at all while a
@@ -37,7 +37,7 @@ export function PluginActionMenu({
 }: {
   surface: ActionSurface;
   /** Identifiers only — the server keeps just the keys this surface owns. */
-  context: { packUid?: string; questionRef?: string; cardId?: string; articleRef?: string };
+  context: { packUid?: string; questionRef?: string; cardId?: string; articleRef?: string; noteId?: string; videoRef?: string };
   disabled?: boolean;
   disabledTitle?: string;
   placement?: "bottom" | "top";

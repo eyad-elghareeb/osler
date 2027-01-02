@@ -55,6 +55,8 @@ export const PLUGIN_PERMISSIONS = [
   "ui.flashcardActions",
   "ui.lessonToolbar",
   "ui.commandPalette",
+  "ui.notesActions",
+  "ui.videoToolbar",
   "network.declared",
   "webhooks.send",
   "notifications.send",
@@ -73,6 +75,7 @@ export const PLUGIN_SLOTS = [
   "admin.cohortTabs",
   "floating.widgets",
   "notes.actions",
+  "video.toolbar",
   "context.menu",
 ] as const;
 
@@ -96,8 +99,14 @@ export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
  * content bodies, titles or selections (selection stays context-menu
  * only, behind ui.contextSelection). Remaining declared-only slots
  * (dashboard.widgets, navigation, admin.cohortTabs) and the
- * official-widget-only slots (floating.widgets, notes.actions) are
- * deliberately absent: they never execute through this table.
+ * official-widget-only slot (floating.widgets) is deliberately absent:
+ * it never executes through this table. notes.actions is both: generic
+ * declarative actions run through this table (note id only — never the
+ * note title/body), while the official drawing host widget keeps its
+ * own first-party door and needs no ui.notesActions consent.
+ * video.toolbar context is the authored video id + its node uid only —
+ * never the title, description, stream URL or source id, so a paid or
+ * signed stream address cannot ride to a plugin service.
  */
 export const PLUGIN_ACTION_SURFACES = {
   question: {
@@ -123,6 +132,18 @@ export const PLUGIN_ACTION_SURFACES = {
     permission: "ui.commandPalette",
     toggle: "commandPalette",
     contextKeys: [],
+  },
+  notes: {
+    slot: "notes.actions",
+    permission: "ui.notesActions",
+    toggle: "notesActions",
+    contextKeys: ["noteId"],
+  },
+  video: {
+    slot: "video.toolbar",
+    permission: "ui.videoToolbar",
+    toggle: "videoToolbar",
+    contextKeys: ["videoRef", "packUid"],
   },
 } as const;
 export type PluginActionSurface = keyof typeof PLUGIN_ACTION_SURFACES;
@@ -1271,22 +1292,24 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
     }
   }
   // Contextual action surfaces (question/flashcard/article/command
-  // palette): each slot needs its own consented permission on the card
+  // palette/notes editor): each slot needs its own consented permission on the card
   // before the host may render or run it, capped like the context
   // menu. A stored manifest from before these surfaces went live may
   // name a slot without the permission (allowDeclaredOnly read path):
   // it stays valid, but the action is neither advertised nor
   // executable until an update adds the permission and the student
-  // re-consents. The export kind is the one exception: it is the
-  // dedicated official export door, rendered by its own host button,
-  // never by the generic action menu.
+  // re-consents. Two kinds are exempt: the export kind (the dedicated
+    // official export door, rendered by its own host button, never by
+    // the generic action menu) and the host-widget kind (first-party
+    // only, e.g. the drawing pages in notes.actions — existing installs
+    // must not park for a permission their widget never needed).
   for (const surface of Object.values(PLUGIN_ACTION_SURFACES)) {
     const inSlot = actions.filter((a) => a.slot === surface.slot);
     if (inSlot.length > MAX_ACTIONS_PER_CONTEXTUAL_SLOT) {
       errors.push(`contributes.actions may place at most ${MAX_ACTIONS_PER_CONTEXTUAL_SLOT} actions in ${surface.slot}`);
     }
     if (!options.allowDeclaredOnly
-      && inSlot.some((a) => a.kind !== EXPORT_ACTION_KIND)
+      && inSlot.some((a) => a.kind !== EXPORT_ACTION_KIND && a.kind !== "widget")
       && !permissions.includes(surface.permission)) {
       errors.push(`${surface.slot} actions require the ${surface.permission} permission`);
     }

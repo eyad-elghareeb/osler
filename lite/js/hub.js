@@ -8,7 +8,7 @@
 
 import { icon } from "./icons.js";
 import { engineMeta } from "./config.js";
-import { escapeHtml, relativeTime, haptic } from "./util.js";
+import { escapeHtml, relativeTime, haptic, safeCount } from "./util.js";
 import { packProgressForUids, listSessions, clearProgress } from "./store.js";
 
 /**
@@ -39,7 +39,7 @@ export function createHub({ tree, onOpenPack, onOpenSession, onClearCache }) {
 
   function packCard(node, index) {
     const meta = engineMeta(node.type);
-    const count = node.questionCount ?? 0;
+    const count = safeCount(node.questionCount);
     const progress = packProgressForUids([node.uid]).get(node.uid);
     const attempted = progress?.attempted ?? 0;
     const pct = count > 0 ? Math.round((attempted / count) * 100) : 0;
@@ -75,8 +75,8 @@ export function createHub({ tree, onOpenPack, onOpenSession, onClearCache }) {
 
   function folderCard(node, index) {
     const meta = engineMeta(node.type);
-    const packs = node.packCount ?? childrenOf(node).filter(isPack).length;
-    const count = node.questionCount ?? 0;
+    const packs = node.packCount == null ? childrenOf(node).filter(isPack).length : safeCount(node.packCount);
+    const count = safeCount(node.questionCount);
     const uids = [];
     const collect = (n) => {
       if ((n.items?.length ?? 0) === 0) {
@@ -152,7 +152,7 @@ export function createHub({ tree, onOpenPack, onOpenSession, onClearCache }) {
              <span style="color:${engineMeta(folder.type).color}">${escapeHtml(engineMeta(folder.type).label)}</span>
            </div>
            <h1 class="folder-head__title">${escapeHtml(folder.title)}</h1>
-           <p class="folder-head__sub">${folder.questionCount ?? 0} question${folder.questionCount === 1 ? "" : "s"}</p>
+           <p class="folder-head__sub">${safeCount(folder.questionCount)} question${safeCount(folder.questionCount) === 1 ? "" : "s"}</p>
          </div>`
       : "";
 
@@ -218,7 +218,7 @@ export function createHub({ tree, onOpenPack, onOpenSession, onClearCache }) {
           </span>
           <span class="session-row__body">
             <span class="session-row__title">${escapeHtml(s.packTitle)}</span>
-            <span class="session-row__meta">${s.correctCount}/${s.totalQuestions} correct · ${relativeTime(s.startedAt)}</span>
+            <span class="session-row__meta">${safeCount(s.correctCount)}/${safeCount(s.totalQuestions)} correct · ${relativeTime(s.startedAt)}</span>
           </span>
           ${icon("chevron-right", 16)}
         </button>`,

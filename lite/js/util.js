@@ -11,6 +11,18 @@ export function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * A count that is safe to interpolate into HTML. Manifest fields are
+ * authored/imported data, not numbers the client computed: a
+ * `questionCount` carrying markup (`<img onerror=…>`) reached the hub's
+ * innerHTML unescaped because it was "numeric". Anything that is not a
+ * finite non-negative number reads as 0.
+ */
+export function safeCount(value) {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
 /** `mm:ss`, or `h:mm:ss` past an hour. */
 export function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds));
