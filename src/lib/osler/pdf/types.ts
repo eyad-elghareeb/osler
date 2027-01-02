@@ -52,7 +52,6 @@ export interface ScoreSummaryData {
   answered: number;
   incorrect: number;
   flagged: number;
-  percentile: number;
   totalTime: string;
   avgTime: string;
 }

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Admin analytics answers are private, the edge copy stays public
+
+Admin analytics answers now carry `cache-control: private` to the
+admin — on a miss, on a hit, and on a 304 either way — so no shared
+cache between the edge and the tab keeps an aggregate from behind the
+admin gate. The copy stored in the edge cache stays public and
+cacheable, so dashboard polls still share one computed response.
+
 ### Offline readiness is declared by the worker, not assumed
 
 Background precaching used to mark itself complete the moment it posted
@@ -26,6 +34,7 @@ waits for the worker's acknowledgement (clears the registry, and stops
 pre-clear downloads from repopulating the cache), and cache-size
 reporting sizes entries in bounded parallel so a large library no longer
 outlives the Settings stats window.
+
 
 ### Paid no-select now covers choices and the alternate player
 
@@ -77,6 +86,17 @@ Article text now stays selectable under the swipe-back layer (the
 gesture itself is unchanged), except where a paid pack's no-select
 policy applies. Desktop selection was restored in the previous round;
 this closes the phone half of the same fault.
+### Results no longer invent a peer percentile
+
+The results hero claimed "You scored higher than {n}% of users" where n was
+computed from the learner's own score, and the PDF score card carried the
+same number as a percentile column. No peer data stood behind either. The
+hero now shows the learner's best score on the pack so far beside the
+previous-attempt delta, the PDF card's middle column is pace (total and
+average time), and a new `audit:score-claims` gate in the prebuild chain
+fails if a score-derived peer claim returns. Per-question peer choice
+percentages are unchanged: they already render only from real peer data
+above a minimum sample.
 
 ### Metadata text gets its own 11px step
 

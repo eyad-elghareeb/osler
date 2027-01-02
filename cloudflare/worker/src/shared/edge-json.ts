@@ -8,7 +8,7 @@
  * request URL.
  */
 import type { Logger } from "../env";
-import { json, stampServerTiming } from "../http";
+import { json, recastCacheScope, stampServerTiming } from "../http";
 import { etagMatches, notModifiedIfMatches, weakEtagFor } from "../caching";
 
 /* ── Shared edge cache for admin aggregate JSON ─────────────────────────
@@ -43,9 +43,12 @@ export async function matchCachedAdminJson(request: Request, origin: string, log
     if (hit) {
       // A dashboard poll that already holds this aggregate revalidates with
       // If-None-Match: answer 304 from the cached headers instead of
-      // transferring the whole body again on every poll.
+      // transferring the whole body again on every poll. The stored copy
+      // says public so the edge may keep it; the copy handed to the admin
+      // says private, because an aggregate behind the admin gate must not
+      // be kept by any shared cache between the edge and the tab.
       const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), hit);
-      return stampServerTiming(notModified ?? hit, log.startedAt, "HIT", origin);
+      return stampServerTiming(recastCacheScope(notModified ?? hit, "private"), log.startedAt, "HIT", origin);
     }
   } catch {}
   return null;
@@ -71,15 +74,17 @@ export function putCachedAdminJson(
       headers: { ...Object.fromEntries(fresh.headers.entries()), "cache-control": `public, max-age=${ttlSeconds}`, etag } as any,
     });
     // Clone synchronously: the cached entry must never carry this request's
-    // Server-Timing duration (same discipline as the content path).
+    // Server-Timing duration (same discipline as the content path). Only
+    // the stored copy is public; the admin's copy is recast private for
+    // the same reason as on a hit.
     ctx.waitUntil(caches.default.put(new Request(request.url, { method: "GET" }), storable.clone()).catch(() => {}));
     // The edge entry had expired but the aggregate did not change: the
     // client's tag still matches, so this MISS also answers 304.
     if (etagMatches(request.headers.get("if-none-match"), etag)) {
       const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), storable);
-      if (notModified) return stampServerTiming(notModified, log.startedAt, "MISS", origin);
+      if (notModified) return stampServerTiming(recastCacheScope(notModified, "private"), log.startedAt, "MISS", origin);
     }
-    return stampServerTiming(storable, log.startedAt, "MISS", origin);
+    return stampServerTiming(recastCacheScope(storable, "private"), log.startedAt, "MISS", origin);
   } catch {
     return fresh;
   }

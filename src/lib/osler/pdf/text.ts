@@ -116,18 +116,6 @@ export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-/** English ordinal suffix — 1st / 2nd / 3rd / 4th / 11th-13th → "th". */
-export function ordinalSuffix(n: number): string {
-  const v = n % 100;
-  if (v >= 11 && v <= 13) return "th";
-  switch (n % 10) {
-    case 1: return "st";
-    case 2: return "nd";
-    case 3: return "rd";
-    default: return "th";
-  }
-}
-
 /** Small-caps tracking via inter-character spacing (no kerning API in core PDF text). */
 export function tracked(text: string): string {
   return text.split("").join(" ");

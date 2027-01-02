@@ -33,6 +33,13 @@ describe("admin JSON edge cache conditional requests", () => {
     const first = await serveCachedAdminJson(new Request(url), ctx, "https://app.example", log, 60, producer);
     await settle();
     expect(first.status).toBe(200);
+    // The edge copy may be public; the admin's copy must not invite a
+    // shared cache to keep an aggregate from behind the admin gate.
+    expect(first.headers.get("cache-control")).toBe("private, max-age=60");
+    // Only the admin's copy is recast: the stored edge entry itself stays
+    // public, or cache.put would refuse it and no hit would ever land.
+    const stored = await caches.default.match(new Request(url));
+    expect(stored?.headers.get("cache-control")).toBe("public, max-age=60");
     const etag = first.headers.get("etag");
     expect(etag).toBeTruthy();
     expect(await first.json()).toEqual({ total: 42, rows: [1, 2, 3] });
@@ -51,13 +58,18 @@ describe("admin JSON edge cache conditional requests", () => {
     expect(revalidated.status).toBe(304);
     expect(await revalidated.text()).toBe("");
     expect(revalidated.headers.get("etag")).toBe(etag);
+    expect(revalidated.headers.get("cache-control")).toBe("private, max-age=60");
     expect(revalidated.headers.get("x-osler-cache")).toBe("HIT");
     expect(computes).toBe(1);
 
     // Without the tag the hit still serves the body.
     const plain = await matchCachedAdminJson(new Request(url), "https://app.example", log);
     expect(plain?.status).toBe(200);
+    expect(plain?.headers.get("cache-control")).toBe("private, max-age=60");
     expect(await plain!.json()).toEqual({ total: 42, rows: [1, 2, 3] });
+    // Recasting the hit must not mutate the stored entry either.
+    const storedAfterHit = await caches.default.match(new Request(url));
+    expect(storedAfterHit?.headers.get("cache-control")).toBe("public, max-age=60");
   });
 
   it("a changed aggregate gets a new tag and never 304s against the old one", async () => {
@@ -95,5 +107,8 @@ describe("admin JSON edge cache conditional requests", () => {
     await settle();
     expect(third.status).toBe(304);
     expect(await third.text()).toBe("");
+    // The miss-304 is recast private too, like the hit-304.
+    expect(third.headers.get("cache-control")).toBe("private, max-age=60");
+    expect(third.headers.get("x-osler-cache")).toBe("MISS");
   });
 });
