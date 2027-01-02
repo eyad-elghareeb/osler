@@ -1268,7 +1268,7 @@ function InstalledPlugin(props: {
   onTestWebhook: (webhookId: string) => void;
   onReplay: (deliveryId: string) => void;
   onRunAction: (action: { id: string; kind: string; target?: string; destructive?: boolean }, confirm: boolean) => void;
-  onSurfaceToggle: (surface: "search" | "contextMenu" | "dashboard" | "navigation" | "quizTheme" | "questionActions" | "flashcardActions" | "lessonToolbar" | "commandPalette", enabled: boolean) => void;
+  onSurfaceToggle: (surface: "search" | "contextMenu" | "dashboard" | "navigation" | "quizTheme" | "questionActions" | "flashcardActions" | "lessonToolbar" | "commandPalette" | "notesActions", enabled: boolean) => void;
   onUndoProgress: () => void;
 }) {
   const { t } = useI18n();
@@ -1330,7 +1330,7 @@ function InstalledPlugin(props: {
     ["dashboard", "ui.dashboard"], ["navigation", "ui.navigation"],
     ["quizTheme", "ui.quizTheme"], ["questionActions", "ui.questionActions"],
     ["flashcardActions", "ui.flashcardActions"], ["lessonToolbar", "ui.lessonToolbar"],
-    ["commandPalette", "ui.commandPalette"],
+    ["commandPalette", "ui.commandPalette"], ["notesActions", "ui.notesActions"],
   ] as const).filter(([, permission]) => install.permissions.includes(permission));
   return (
     <div className="space-y-3">

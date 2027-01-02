@@ -119,7 +119,7 @@ export interface PluginSurfaceToggles {
   search: boolean; contextMenu: boolean; dashboard: boolean;
   navigation: boolean; quizTheme: boolean;
   questionActions: boolean; flashcardActions: boolean;
-  lessonToolbar: boolean; commandPalette: boolean;
+  lessonToolbar: boolean; commandPalette: boolean; notesActions: boolean;
 }
 export function surfaceToggles(settingsJson: string): PluginSurfaceToggles {
   const stored = parseJson<Record<string, unknown>>(settingsJson, {});
@@ -135,6 +135,7 @@ export function surfaceToggles(settingsJson: string): PluginSurfaceToggles {
     flashcardActions: raw.flashcardActions !== false,
     lessonToolbar: raw.lessonToolbar !== false,
     commandPalette: raw.commandPalette !== false,
+    notesActions: raw.notesActions !== false,
   };
 }
 export function localFileName(sourceUrl: string | null): string | null {
@@ -928,7 +929,11 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
         const contextual = Object.values(PLUGIN_ACTION_SURFACES);
         return view.manifest!.contributes.actions
           .filter((action) => referenced.has(action.id)
-            || ["settings.sections", "floating.widgets", "notes.actions"].includes(action.slot)
+            || ["settings.sections", "floating.widgets"].includes(action.slot)
+            // The official drawing host widget in notes.actions keeps
+            // its own door (no ui.notesActions consent); generic notes
+            // actions advertise only via the contextual check below.
+            || (action.slot === "notes.actions" && action.kind === "widget")
             || (action.slot === "context.menu"
               && view.permissions.includes("ui.contextMenu") && view.surfaces.contextMenu)
             || contextual.some((surface) => action.slot === surface.slot
@@ -1545,7 +1550,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     const stored = parseJson<Record<string, unknown>>(row.settings_json, {});
     const next = { ...surfaceToggles(row.settings_json) };
     for (const key of ["search", "contextMenu", "dashboard", "navigation", "quizTheme",
-      "questionActions", "flashcardActions", "lessonToolbar", "commandPalette"] as const) {
+      "questionActions", "flashcardActions", "lessonToolbar", "commandPalette", "notesActions"] as const) {
       if (input?.[key] !== undefined) {
         if (typeof input[key] !== "boolean") return json({ error: `${key} must be true or false` }, 400, origin, log);
         next[key] = input[key] as boolean;
@@ -2057,9 +2062,14 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
         && toggles[contextual.toggle]
         && action.slot === contextual.slot;
     } else if (surface === "settings" || surface === "") {
+      // Official host widgets run from the Settings card only in their
+      // dedicated slots; a widget parked in a contextual slot (e.g.
+      // a quiz widget in question.actions) must not bypass that surface's
+      // permission/toggle. notes.actions is the drawing widget's own
+      // slot, so it stays reachable here without ui.notesActions.
       surfaceAllowed = action.slot === "settings.sections"
-        || (isOfficialWidget && action.slot !== "context.menu"
-          && !Object.values(PLUGIN_ACTION_SURFACES).some((s) => s.slot === action.slot));
+        || (isOfficialWidget
+          && ["floating.widgets", "notes.actions"].includes(action.slot));
     }
     if (!surfaceAllowed) return json({ error: "Not found" }, 404, origin, log);
     // Kind-level consent, re-checked at execution against what the
@@ -2094,7 +2104,8 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     // Context is identifiers only, and only the keys the invoking
     // surface owns: a question action may carry questionRef/packUid,
     // a flashcard action cardId/packUid, an article action the
-    // articleRef path, the command palette nothing. Cohort/semester
+    // articleRef path, a notes action the noteId (never title/body),
+    // the command palette nothing. Cohort/semester
     // are never taken from the client (the session scope is the
     // server's own), so a plugin cannot be handed another cohort's
     // identifiers by a crafted call. Article paths may be

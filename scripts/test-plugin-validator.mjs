@@ -75,7 +75,7 @@ refuses((m) => { m.id = "osler.excalidraw"; m.contributes.actions.push({ id: "os
   assert.deepEqual(validateManifest(m), []); }
 // Contextual action surfaces: each slot needs its own permission,
 // capped at 3, progress only from question.actions.
-for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette"]) {
+for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions"]) {
   refuses((m) => { m.permissions = m.permissions.filter((p) => p !== permission); },
     new RegExp(permission.replace(".", "\\.")));
 }
