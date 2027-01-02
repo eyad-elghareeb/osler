@@ -89,6 +89,7 @@
           "ui.flashcardActions",
           "ui.lessonToolbar",
           "ui.commandPalette",
+          "ui.notesActions",
           "network.declared",
           "webhooks.send",
           "notifications.send",
@@ -163,7 +164,7 @@
                   "notes.actions",
                   "context.menu"
                 ],
-                "description": "Live generic slots: settings.sections, context.menu (max 3, ui.contextMenu), question.actions (max 3, ui.questionActions; shown only after the answer is revealed, never in timed/official exams), flashcard.actions (max 3, ui.flashcardActions; after the card is flipped), lesson.toolbar (max 3, ui.lessonToolbar; article reader toolbar) and command.palette (max 3, ui.commandPalette; global search command rows). floating.widgets/notes.actions are official host widgets. dashboard.widgets/navigation/admin.cohortTabs are declared-only."
+                "description": "Live generic slots: settings.sections, context.menu (max 3, ui.contextMenu), question.actions (max 3, ui.questionActions; shown only after the answer is revealed, never in timed/official exams), flashcard.actions (max 3, ui.flashcardActions; after the card is flipped), lesson.toolbar (max 3, ui.lessonToolbar; article reader toolbar) command.palette (max 3, ui.commandPalette; global search command rows) and notes.actions (max 3, ui.notesActions; notes editor menu, note id only — never title/body). floating.widgets is official host widgets only; notes.actions also hosts the official drawing widget, which needs no ui.notesActions. dashboard.widgets/navigation/admin.cohortTabs are declared-only."
               },
               "label": {
                 "$ref": "#/$defs/localized"

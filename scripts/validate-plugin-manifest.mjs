@@ -31,7 +31,7 @@ export const PERMISSIONS = [
   "import.content", "plugin.data", "plugin.settings", "ui.action",
   "ui.page", "ui.search", "ui.contextMenu", "ui.dashboard", "ui.navigation",
   "progress.read", "progress.write", "ui.quizTheme", "ui.contextSelection",
-  "ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette",
+  "ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions",
   "network.declared", "webhooks.send", "notifications.send", "ai.provider",
 ];
 // Live contextual action surfaces: slot -> the permission its actions
@@ -42,6 +42,7 @@ export const ACTION_SURFACE_PERMISSIONS = {
   "flashcard.actions": "ui.flashcardActions",
   "lesson.toolbar": "ui.lessonToolbar",
   "command.palette": "ui.commandPalette",
+  "notes.actions": "ui.notesActions",
 };
 export const SLOTS = [
   "question.actions", "flashcard.actions", "dashboard.widgets",
@@ -482,7 +483,9 @@ export function validateManifest(m) {
     if (inSlot.length > 3) {
       errors.push(`contributes.actions may place at most 3 actions in ${slot}`);
     }
-    if (inSlot.some((a) => a.kind !== EXPORT_ACTION_KIND) && !permissions.includes(permission)) {
+    // Export and host-widget kinds are exempt (dedicated official
+    // doors; the drawing widget in notes.actions needs no consent).
+    if (inSlot.some((a) => a.kind !== EXPORT_ACTION_KIND && a.kind !== "widget") && !permissions.includes(permission)) {
       errors.push(`${slot} actions require the ${permission} permission`);
     }
     for (const action of inSlot) {
