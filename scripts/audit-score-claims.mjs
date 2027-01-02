@@ -11,12 +11,13 @@
  * without real peer data above a minimum sample; this gate exists so the
  * fabricated variant cannot quietly return beside it.
  *
- * Scope: `src/` TypeScript sources. A real peer percentile (computed
+ * Scope: `src/` and `plugins/` TypeScript sources (official plugins are
+ * student-facing surfaces too, so the claim must not return through one). A real peer percentile (computed
  * server-side from a cohort distribution, reported with its sample size) is
  * not what this bans — it bans deriving a peer claim from the learner's own
  * score and the copy keys that carried it.
  */
-const CLAIM = "source: src ts/tsx scanned for score-derived peer-comparison claims (the pct*0.9+5 formula, scoredHigher/higherThan copy keys, and a percentile field on the PDF score summary)";
+const CLAIM = "source: src and plugins ts/tsx scanned for score-derived peer-comparison claims (the pct*0.9+5 formula, scoredHigher/higherThan copy keys, and a percentile field on the PDF score summary)";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,13 +32,17 @@ function walk(dir) {
   }
 }
 walk(join(ROOT, "src"));
+walk(join(ROOT, "plugins"));
 
 const BANNED = [
   ["score-derived percentile formula", /\*\s*0\.9\s*\+\s*5\b/],
   ["scoredHigher copy key", /scoredHigher/],
   ["pdf higherThan copy key", /pdf\.tpl\.higherThan/],
   ["percentileRank copy key", /percentileRank/],
+  ["percentileSuffix copy key", /percentileSuffix/],
+  ["pdf percentile copy key", /pdf\.tpl\.percentile/],
   ["peer-comparison claim copy", /scored higher than|higher than \{n\}% of users/i],
+  ["peer-comparison claim copy (Arabic)", /نتيجتك أعلى من|أعلى من[^"]*من المستخدمين/],
 ];
 
 const hits = [];
@@ -65,4 +70,4 @@ if (hits.length > 0) {
   console.error("Show a personal signal (previous/best score, pace, weakest topic) or real peer data with its sample size instead.");
   process.exit(1);
 }
-console.log(`audit:score-claims OK — no score-derived peer claim in ${files.length} src files`);
+console.log(`audit:score-claims OK — no score-derived peer claim in ${files.length} src+plugins files`);
