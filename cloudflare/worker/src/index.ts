@@ -4783,30 +4783,35 @@ export default {
         if (!validEmail(address)) return json({ error: "No email address on this account" }, 400, origin, log);
         if (emailProviderReady(emailEnv(env)) && env.APP_ORIGIN) {
           const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
-          // Same single-active-link invariant as the unauthenticated request:
-          // a fresh link revokes earlier outstanding ones.
+          const tokenId = id();
+          // The unauthenticated request's shape, whole: the per-account
+          // cooldown rides in the INSERT (this door had none, so a loop
+          // mailed on every call and revoked the owner's outstanding
+          // link each time), earlier links are revoked only after the
+          // fresh one is delivered, and an undelivered token is deleted
+          // instead of sitting live beside a dead old link.
           const resetHash = await sha256(token);
-          const mintReset = (guard: boolean) => env.DB.batch([
-            // Guard the revoke too: a refused mint must not kill the
-            // still-working old link and send nothing in its place.
-            env.DB.prepare(`UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL${guard ? deletionGuardSql("?") : ""}`)
-              .bind(...(guard ? [now(), session.user.id, session.user.id] : [now(), session.user.id])),
-            env.DB.prepare(
-              `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at) SELECT ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
-            ).bind(...(guard
-              ? [id(), session.user.id, resetHash, expiresAt, now(), session.user.id]
-              : [id(), session.user.id, resetHash, expiresAt, now()])),
-          ]);
-          let mintResults;
-          try { mintResults = await mintReset(true); }
-          catch (error) { if (!deletionTableMissing(error)) throw error; mintResults = await mintReset(false); }
-          if (Number((mintResults[1] as any)?.meta?.changes ?? 0) === 0) return json({ ok: true }, 200, origin, log);
-          const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?reset=${encodeURIComponent(token)}`;
-          try {
-            const { html, text } = passwordResetEmail(link);
-            await sendEmail(emailEnv(env), env.DB, { to: address, subject: "Reset your Osler password", text, html });
-          } catch (error) {
-            console.error("account password-reset email send failed:", error);
+          const inserted = await insertUnlessDeleting((guard) => env.DB.prepare(
+            `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at)
+             SELECT ?, ?, ?, ?, ?
+             WHERE NOT EXISTS (
+               SELECT 1 FROM password_reset_tokens WHERE user_id = ? AND created_at > ?
+             )${guard ? deletionGuardSql("?") : ""}`,
+          ).bind(...(guard
+            ? [tokenId, session.user.id, resetHash, expiresAt, now(), session.user.id, now() - EMAIL_RESEND_COOLDOWN_MS, session.user.id]
+            : [tokenId, session.user.id, resetHash, expiresAt, now(), session.user.id, now() - EMAIL_RESEND_COOLDOWN_MS])).run());
+          if (inserted) {
+            const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?reset=${encodeURIComponent(token)}`;
+            try {
+              const { html, text } = passwordResetEmail(link);
+              const sent = await sendEmail(emailEnv(env), env.DB, { to: address, subject: "Reset your Osler password", text, html });
+              if (!sent.ok) throw new Error(`reset email rejected (HTTP ${sent.status})`);
+              await env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL AND id != ?")
+                .bind(now(), session.user.id, tokenId).run().catch(() => {});
+            } catch (error) {
+              await env.DB.prepare("DELETE FROM password_reset_tokens WHERE id = ?").bind(tokenId).run().catch(() => {});
+              console.error("account password-reset email send failed:", error);
+            }
           }
         }
         return json({ ok: true }, 200, origin, log);
