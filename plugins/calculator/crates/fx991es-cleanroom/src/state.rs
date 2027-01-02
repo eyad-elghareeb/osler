@@ -1478,6 +1478,46 @@ impl Calc {
         Some((kind, slots, index))
     }
 
+    /// The calculus template containing the cursor, even when a
+    /// fraction/exponent inside a slot is the innermost box:
+    /// kind, its slots in order, and the index of the slot the
+    /// cursor is in. ▼/▲/▶ out of a template filling the
+    /// integrand still step between the calculus slots
+    /// (black-box `∫(1/2` ▼/▶▶ fills the lower bound).
+    fn calculus_context(&self) -> Option<(char, Vec<Slot>, usize)> {
+        let all = template_slots(&self.expr);
+        let mut best: Option<(char, Vec<Slot>, usize)> = None;
+        for slot in all.iter().filter(|s| {
+            s.kind == SlotKind::Arg && s.start <= self.cursor && self.cursor <= s.end
+        }) {
+            let rest = &self.expr[slot.outer_start..];
+            let kind = if rest.starts_with("∫(") {
+                '∫'
+            } else if rest.starts_with("Σ(") {
+                'Σ'
+            } else if rest.starts_with("d/dx(") {
+                'd'
+            } else {
+                continue;
+            };
+            let mut slots: Vec<Slot> = all.iter().copied().filter(|s| {
+                s.kind == SlotKind::Arg
+                    && s.outer_start == slot.outer_start
+                    && s.outer_end == slot.outer_end
+            }).collect();
+            slots.sort_by_key(|s| s.start);
+            if let Some(index) = slots.iter().position(|s| s == slot) {
+                let span = slot.outer_end - slot.outer_start;
+                if best.as_ref().map_or(true, |(_, b, _)| {
+                    span <= b[0].outer_end - b[0].outer_start
+                }) {
+                    best = Some((kind, slots, index));
+                }
+            }
+        }
+        best
+    }
+
     /// Group `start..end` in the expression, keeping the cursor on
     /// the same logical character. This is how a flat string
     /// records "this much is one template box" once typing would
@@ -2554,7 +2594,16 @@ impl Calc {
                 });
                 if calculus_end {
                     self.exited.clear();
-                    if self.expr[self.cursor..].starts_with(',')
+                    // A grouped fraction filling the slot
+                    // (`∫({1/2},,)`) sits before the separator:
+                    // step over its group close too, landing in
+                    // the next slot, not back in the denominator.
+                    if self.expr[self.cursor..].starts_with(GROUP_CLOSE)
+                        && (self.expr[self.cursor + 1..].starts_with(',')
+                            || self.expr[self.cursor + 1..].starts_with(')'))
+                    {
+                        self.cursor += 2;
+                    } else if self.expr[self.cursor..].starts_with(',')
                         || self.expr[self.cursor..].starts_with(')')
                     {
                         self.cursor += 1;
@@ -2975,6 +3024,18 @@ impl Calc {
         self.before_fraction = None;
         self.before_fraction_den = false;
         if self.result.is_none() {
+            // ▲ out of an exited template inside the integrand
+            // or lower bound goes to the upper bound, not back
+            // into the template (black-box `∫(1/2` ▶ ▲).
+            if self.math_io && !self.exited.is_empty() {
+                if let Some((kind, slots, index)) = self.calculus_context() {
+                    if kind != 'd' && index < 2 {
+                        self.exited.clear();
+                        self.cursor = slots[2].start;
+                        return;
+                    }
+                }
+            }
             if self.math_io && self.exited.pop().is_some() {
                 return;
             }
@@ -3064,6 +3125,27 @@ impl Calc {
         self.before_fraction = None;
         self.before_fraction_den = false;
         if self.result.is_none() {
+            // ▼ from a denominator/exponent filling (part of)
+            // the integrand drops to the lower bound, instead
+            // of only exiting the template (black-box
+            // `∫(1/2` ▼, and
+            // `∫(X+1/2` ▼ likewise). A numerator ▼ still drops
+            // to its own denominator first.
+            if self.math_io {
+                if let Some((kind, slots, index)) = self.calculus_context() {
+                    let inner = self.slots_at_cursor().into_iter().next();
+                    let at_box_end = !self.exited.is_empty()
+                        || inner.map_or(false, |s| {
+                            matches!(s.kind, SlotKind::FracDen | SlotKind::Exponent)
+                                && self.cursor == s.end
+                        });
+                    if kind != 'd' && index == 0 && at_box_end {
+                        self.exited.clear();
+                        self.cursor = slots[1].end;
+                        return;
+                    }
+                }
+            }
             if let Some((kind, slots, index)) = self.calculus_slot() {
                 // ▼: integrand/argument or upper → lower (landing
                 // at its end); in the lower slot, and anywhere in
@@ -6574,16 +6656,46 @@ impl Calc {
             self.screen = Screen::Prompt { label, input, kind };
             return true;
         }
-        // ▶ at the end of an unclosed template stays (it leaves
-        // the box); the recorded wrap-to-start is for a plain
-        // finished function.
-        if cur >= input.len()
-            && (input.matches('(').count() > input.matches(')').count()
-                || ((input.contains('/') || input.contains('^'))
-                    && !input.ends_with(['/', '^'])))
-        {
-            self.screen = Screen::Prompt { label, input, kind };
-            return true;
+        // ▶ at the end of the function leaves the innermost
+        // template, as in COMP (black-box): a plain function /
+        // parenthesis argument wraps to the start (`log(X` ▶
+        // then `5` is `5log(X`), a radicand / Abs / log-base
+        // argument closes with `)` (`√(X` ▶ `5` is `√(X)5`),
+        // and a fraction denominator / exponent is grouped so
+        // following input binds outside it (`1/2` ▶ `5`,
+        // `X^2` ▶ `5`). A second ▶ then wraps from the plain
+        // end to the start.
+        if cur >= input.len() && !input.is_empty() {
+            let slot = template_slots(&input).into_iter()
+                .filter(|s| s.end == cur)
+                .min_by_key(|s| s.outer_end - s.outer_start);
+            if let Some(slot) = slot {
+                match slot.kind {
+                    SlotKind::FracDen | SlotKind::Exponent => {
+                        input.insert(slot.outer_end, GROUP_CLOSE);
+                        input.insert(slot.outer_start, GROUP_OPEN);
+                        self.prompt_cursor = slot.outer_end + 2;
+                        self.screen = Screen::Prompt { label, input, kind };
+                        return true;
+                    }
+                    SlotKind::Arg | SlotKind::RootBody => {
+                        let delimited = slot.kind == SlotKind::RootBody
+                            || slot.op.map_or(false, |op| {
+                                input[..op].ends_with(']')
+                                    || input[..op].ends_with("Abs")
+                            });
+                        if delimited {
+                            input.insert(cur, ')');
+                            self.prompt_cursor = cur + 1;
+                        } else {
+                            self.prompt_cursor = 0;
+                        }
+                        self.screen = Screen::Prompt { label, input, kind };
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
         }
         false
     }

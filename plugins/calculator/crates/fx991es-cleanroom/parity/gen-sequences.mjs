@@ -649,5 +649,30 @@ for (const [id, keys, note] of [
   ["lineio-ans-roundtrip", "S:MODE 2 1 / 2 = MODE 2 MODE 1 Ans =", "Ans survives mode roundtrip"],
 ]) add(8, "round8-lane-c", id, keys, note);
 
+// Round 9 lane A: render faces (2027-01-02): the log-base
+// argument bracket always draws, TABLE prompt ▶ leaves/wraps
+// templates as in COMP, and a fraction integrand steps to the
+// integral/sigma bounds with the dx spacing of its ending.
+for (const [id, keys, note] of [
+  ["logbase-arg-bracket", "logbase 2 right 8", "log-base argument bracket draws unclosed"],
+  ["logbase-frac-arg-bracket", "logbase 2 right frac 1 down 2", "tall log-base argument bracket"],
+  ["table-logbase-frac-arg", "MODE 7 logbase 2 right frac 1 down 2", "TABLE log-base fraction argument"],
+  ["table-log-right-wrap", "MODE 7 log A:X right", "TABLE log argument right wraps"],
+  ["table-log-right-type", "MODE 7 log A:X right 5", "TABLE log right then type at start"],
+  ["table-sin-right-type", "MODE 7 sin A:X right 5", "TABLE sin right then type at start"],
+  ["table-sqrt-right-type", "MODE 7 sqrt A:X right 5", "TABLE radicand right closes"],
+  ["table-abs-right-type", "MODE 7 S:hyp A:X right 5", "TABLE Abs right closes"],
+  ["table-logbase-right-type", "MODE 7 logbase 2 right A:X right 5", "TABLE log-base argument right closes"],
+  ["table-frac-right-type", "MODE 7 frac 1 down 2 right 5", "TABLE fraction right exits"],
+  ["table-pow-right-type", "MODE 7 A:X pow 2 right 5", "TABLE exponent right exits"],
+  ["table-sin-pow-right", "MODE 7 sin A:X pow 2 right 5", "TABLE nested exponent right exits"],
+  ["int-frac-bounds", "int frac 1 down 2 right right 0 right 1", "fraction integrand to bounds"],
+  ["int-frac-down-bounds", "int frac 1 down 2 down 0 up 1", "fraction integrand down to lower bound"],
+  ["int-paren-frac-bounds", "int ( frac 1 down 2 right ) right 0 right 1", "tall-bracket integrand dx spacing"],
+  ["int-sin-frac-bounds", "int sin frac 1 down 2 down 0 up 1", "sin-of-fraction integrand bounds"],
+  ["int-logbase-frac-bounds", "int logbase 2 right frac 1 down 2 down 0 up 1", "log-base fraction integrand dx spacing"],
+  ["sigma-frac-bounds", "S:logbase frac 1 down 2 right right 0 right 1", "sigma fraction argument tall brackets"],
+]) add(9, "round9-laneA", id, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

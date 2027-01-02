@@ -2232,3 +2232,32 @@ denominator 518). WASM rebuilt under its content-hashed name
 residuals are the per-lane lists above (a handful of render faces
 per lane) plus AC-Break computes pinning no settled frame; still
 not whole-device 100% parity.
+
+## Round 9 lane A: render faces (2027-01-02)
+
+The three round-8 lane A residuals, probed by class (32 core
+sequences before: 4 exact, 12 blink-masked settled faces, 15
+diff, 1 big; after: 30 exact, 2 blink. 21 neighbour sequences
+after: 17 exact, 3 blink, 1 diff). Fixes: the `log_[base](arg)` argument
+bracket is a template bracket and always draws, tall with a
+fraction argument, in COMP and TABLE alike (a plain function
+argument still draws no `)` until typed); TABLE f(X)= ▶ leaves
+the innermost template as in COMP — a plain function/paren
+argument wraps to the start (`log(X` ▶ `5` is `5log(X`, the
+cursor face that was the residual), a radicand/Abs/log-base
+argument closes with `)`, a fraction denominator/exponent is
+grouped so following input binds outside it; a fraction (or
+exponent) integrand steps to the integral/sigma bounds with
+▶▶/▼/▲ instead of re-entering the denominator, the trailing
+dx sits three dots after an integrand ending in a tall closing
+bracket/bar and one dot otherwise, and a tall sigma argument
+gets tall brackets. 18 representative sequences entered the
+denominator as round 9 lane A (17 exact, 1 blink): **630 total,
+503 exact, 33 blink-only, 94 AC Break, 0 settled diffs**
+(settled denominator 536). Frame corpus 1130. Residual from
+the neighbour probes, documented not hidden: ▼ from a
+derivative fraction function (`d/dx(1/2` ▼ `3`, diff 75) and
+the tall-Abs/sqrt-fraction integrand vertical faces. Still not
+whole-device 100% parity. WASM rebuilt under its
+content-hashed name (sha256 b02aec70520c...), plugin version
+1.3.9.

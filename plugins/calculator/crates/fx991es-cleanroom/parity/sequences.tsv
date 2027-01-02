@@ -611,3 +611,21 @@
 8	round8-lane-c	matrix-solve-inert	MODE 6 1 5 1 = 2 = 3 = 4 = AC A:X sq - 2 S:CALC	SOLVE inert in MATRIX, linear entry
 8	round8-lane-c	stat-linear-frac	MODE 3 1 1 = AC 1 frac 2	STAT entry is linear
 8	round8-lane-c	lineio-ans-roundtrip	S:MODE 2 1 / 2 = MODE 2 MODE 1 Ans =	Ans survives mode roundtrip
+9	round9-laneA	logbase-arg-bracket	logbase 2 right 8	log-base argument bracket draws unclosed
+9	round9-laneA	logbase-frac-arg-bracket	logbase 2 right frac 1 down 2	tall log-base argument bracket
+9	round9-laneA	table-logbase-frac-arg	MODE 7 logbase 2 right frac 1 down 2	TABLE log-base fraction argument
+9	round9-laneA	table-log-right-wrap	MODE 7 log A:X right	TABLE log argument right wraps
+9	round9-laneA	table-log-right-type	MODE 7 log A:X right 5	TABLE log right then type at start
+9	round9-laneA	table-sin-right-type	MODE 7 sin A:X right 5	TABLE sin right then type at start
+9	round9-laneA	table-sqrt-right-type	MODE 7 sqrt A:X right 5	TABLE radicand right closes
+9	round9-laneA	table-abs-right-type	MODE 7 S:hyp A:X right 5	TABLE Abs right closes
+9	round9-laneA	table-logbase-right-type	MODE 7 logbase 2 right A:X right 5	TABLE log-base argument right closes
+9	round9-laneA	table-frac-right-type	MODE 7 frac 1 down 2 right 5	TABLE fraction right exits
+9	round9-laneA	table-pow-right-type	MODE 7 A:X pow 2 right 5	TABLE exponent right exits
+9	round9-laneA	table-sin-pow-right	MODE 7 sin A:X pow 2 right 5	TABLE nested exponent right exits
+9	round9-laneA	int-frac-bounds	int frac 1 down 2 right right 0 right 1	fraction integrand to bounds
+9	round9-laneA	int-frac-down-bounds	int frac 1 down 2 down 0 up 1	fraction integrand down to lower bound
+9	round9-laneA	int-paren-frac-bounds	int ( frac 1 down 2 right ) right 0 right 1	tall-bracket integrand dx spacing
+9	round9-laneA	int-sin-frac-bounds	int sin frac 1 down 2 down 0 up 1	sin-of-fraction integrand bounds
+9	round9-laneA	int-logbase-frac-bounds	int logbase 2 right frac 1 down 2 down 0 up 1	log-base fraction integrand dx spacing
+9	round9-laneA	sigma-frac-bounds	S:logbase frac 1 down 2 right right 0 right 1	sigma fraction argument tall brackets
