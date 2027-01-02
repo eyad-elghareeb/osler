@@ -244,7 +244,7 @@ export function Profile({
               animate={{ opacity: 1, y: 0 }}
               className="osler-card--roomy mb-6 flex items-center gap-3 sm:gap-4"
             >
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-2xl font-bold text-primary-foreground shrink-0 shadow-e1">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-primary flex items-center justify-center text-2xl font-bold text-primary-foreground shrink-0">
                 {(cloudSession?.user.displayName || username).slice(0, 2).toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
