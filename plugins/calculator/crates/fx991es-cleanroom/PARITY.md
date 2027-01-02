@@ -2423,3 +2423,32 @@ dots; semantics correct, template width/axis off), the
 derivative power-function point-slot face differs by one cell
 (104-110 dots), PreAns in LineIO, and AC-Break sequences pin
 no settled frame. Still not whole-device 100% parity.
+
+## Round 11 Abs template width (2027-01-02)
+
+The round-10 residual "derivative/sigma Abs-of-fraction face"
+probed by class: any Abs as the derivative function or the
+Sigma/product argument was 26-120 dots off, plain and fraction
+bodies alike, nested Abs doubling the error. The device Abs
+template reserves two trailing dots after its closing bar; ours
+carried that spacing only as a row gap before a following token,
+so the derivative evaluation bar and the Sigma/product closing
+bracket sat two dots too far left per Abs. The template width
+now reserves the dots (bars and body unmoved), the row gap and
+the superscript-after-Abs gap normalize onto them, the integral
+dx gap for an Abs integrand drops to the plain gap, and the
+derivative closing paren sits one dot into the reserved dots.
+Standalone, integral and Abs-squared faces keep their recorded
+positions. 10 sequences entered the denominator as round 11
+(1 exact, 9 blink-only): full run **713 total, 572 exact,
+47 blink-only, 94 AC Break, 0 settled diffs** (settled
+denominator 619). The parity-framework guard now covers rounds
+10-11 (it still asserted rounds 1-9). WASM rebuilt under its
+content-hashed name (sha256 a9cdad5560a2...), plugin version
+1.4.3. Residuals, documented not hidden: a tall integrand
+(Abs/root of a fraction) with a filled lower bound shifts dx
+six dots on the device (61 dots; semantics correct), the
+derivative log-base closing paren sits two dots left and an
+Abs-then-operator derivative paren one dot left, PreAns in
+LineIO after `=` differs by 14 dots, and AC-Break sequences
+pin no settled frame. Still not whole-device 100% parity.

@@ -1710,13 +1710,12 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                     }
                 }
                 // Function name hugs its parenthesis: `sin(`, not `sin (`.
-                // A following token sits two dots further right
-                // after an Abs template and one after a 10^/e^
-                // box (black-box Abs(-3)3 / 10^3 4 faces).
+                // A following token sits one dot further right
+                // after a 10^/e^ box (black-box 10^3 4 face); the
+                // Abs template's own trailing dots already carry
+                // the recorded Abs(-3)3 spacing.
                 let gap = if i == 0 {
                     0
-                } else if matches!(children.last().map(|(c, _)| &c.node), Some(LNode::Abs { .. })) {
-                    3
                 } else if matches!(children.last().map(|(c, _)| &c.node), Some(LNode::PowBox { .. })) {
                     2
                 } else {
@@ -1879,9 +1878,9 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             // nested power (h=8) four. Measured black-box
             // (8^(2/3), 2^2^2^2).
             let shift = (exp.h - 4).max(2);
-            // The superscript after an Abs base sits two dots
-            // further right, like a following row token.
-            let exp_gap = if matches!(base.node, LNode::Abs { .. }) { 4 } else { 2 };
+            // The superscript after an Abs base sits in the
+            // template's reserved trailing dots.
+            let exp_gap = 2;
             Layout {
                 w: base.w + exp_gap + exp.w,
                 h: (shift + base.h).max(exp.h),
@@ -2016,9 +2015,14 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
         Ast::Abs { body, open, close } => {
             // Bars at both ends, body six dots in from the left
             // edge of the template (recorded Abs(□) / Abs(2 faces).
+            // The template reserves two trailing dots after the
+            // closing bar (black-box: the Σ/∏ closing bracket and
+            // the derivative evaluation bar sit two dots further
+            // right per Abs, nested Abs included, while a following
+            // row token keeps its recorded position).
             let body = layout(body, size, sci_result);
             Layout {
-                w: body.w + 10,
+                w: body.w + 12,
                 // Bars span the body plus one row: a plain body
                 // is the recorded 10-row bar (h 11, axis 5), a
                 // fraction body a 16-row bar (h 17, axis 8), so
@@ -2065,7 +2069,11 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                     _ => false,
                 }
             }
-            let dx_gap = if ends_tall_bracket(integrand, size, sci_result) {
+            // An Abs integrand already reserves its trailing
+            // dots in its width, so dx keeps the plain gap.
+            let dx_gap = if matches!(&**integrand, Ast::Abs { .. }) {
+                1
+            } else if ends_tall_bracket(integrand, size, sci_result) {
                 3
             } else {
                 1
@@ -2630,7 +2638,7 @@ fn draw(
                 cursor
             };
             draw(base, screen, x, y + shift, base_cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
-            let exp_x = x + base.w + 1 + if matches!(base.node, LNode::Abs { .. }) { 2 } else { 0 };
+            let exp_x = x + base.w + 1;
             let exp_y = y;
             draw(exp, screen, exp_x, exp_y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if let (Some(cur), Some(op)) = (cursor, op) {
@@ -2854,7 +2862,8 @@ fn draw(
         LNode::Abs { body, open, close } => {
             for by in y..y + lay.h - 1 {
                 plot(screen, x + 2, by, false);
-                plot(screen, x + lay.w - 1, by, false);
+                // Closing bar before the two reserved trailing dots.
+                plot(screen, x + lay.w - 3, by, false);
             }
             draw(body, screen, x + 6, y + 1, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if let Some(cur) = cursor {
@@ -3261,8 +3270,21 @@ fn draw(
                 };
                 plot(screen, x + 15 + inset, y + paren_top + dy, false);
             }
+            // An Abs-ending function reserves trailing dots in
+            // its width; the closing paren sits one dot into
+            // them (black-box d/dx(Abs(2 / Abs(1/2) faces),
+            // while the evaluation bar keeps the full width.
+            let ends_abs = match &func.node {
+                LNode::Abs { .. } => true,
+                LNode::Row(children) => matches!(
+                    children.last().map(|(c, _)| &c.node),
+                    Some(LNode::Abs { .. })
+                ),
+                _ => false,
+            };
             let effective_w = match func.node {
                 LNode::Sup { .. } | LNode::Frac { .. } | LNode::Root { .. } => func.w + 1,
+                _ if ends_abs => func.w + 1,
                 _ => func.w + 2,
             };
             if let LNode::Placeholder(_, pos) = func.node {

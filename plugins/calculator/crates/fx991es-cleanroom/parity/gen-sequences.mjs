@@ -764,5 +764,24 @@ for (const [id, keys, note] of [
   ["int-logbase-rr", "int logbase 2 right 8 right right 3", "integral log-base right right to lower bound"],
 ]) add(10, "round10-render", id, keys, note);
 
+// Round 11 Abs template width: the Abs template reserves two
+// trailing dots, so the derivative evaluation bar and the
+// Sigma/product closing bracket sit two dots further right per
+// Abs (nested included); standalone and integral faces keep
+// their recorded positions (2027-01-02).
+for (const [id, keys, note] of [
+  ["deriv-abs", "S:int S:hyp 2", "derivative Abs function bar position"],
+  ["deriv-abs-frac", "S:int S:hyp frac 1 down 2", "derivative Abs fraction function"],
+  ["deriv-abs-sum", "S:int S:hyp 2 + 3", "derivative Abs sum function"],
+  ["deriv-2abs", "S:int 2 + S:hyp 3", "derivative trailing Abs"],
+  ["deriv-absabs", "S:int S:hyp S:hyp 2", "derivative nested Abs"],
+  ["sigma-abs", "S:logbase S:hyp 2", "sigma Abs argument bracket"],
+  ["sigma-abs-frac", "S:logbase S:hyp frac 1 2 down 3", "sigma Abs fraction argument"],
+  ["sigma-absabs", "S:logbase S:hyp S:hyp 2", "sigma nested Abs"],
+  ["prod-abs", "A:logbase S:hyp 2", "product Abs argument bracket"],
+  ["abs-follow-digit", "S:hyp 2 right 3", "standalone Abs then digit spacing"],
+]) add(11, "round11-abs-width", id, keys, note);
+
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));
