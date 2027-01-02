@@ -2221,3 +2221,14 @@ fraction geometry, and SETUP Fix/Norm result faces (outside
 this lane). Still not whole-device 100% parity. WASM rebuilt
 under its content-hashed name (sha256 ae5cece9ea9f...), plugin
 version 1.3.8.
+
+## Round 8 integration (2027-01-02)
+
+The three lane sections above were integrated onto current `dev`
+and re-measured as one build: denominator **612 total, 482 exact,
+36 blink-only, 94 AC Break, 0 settled diffs** (settled
+denominator 518). WASM rebuilt under its content-hashed name
+(sha256 d49ea1b74318...), plugin version 1.3.8. Remaining honest
+residuals are the per-lane lists above (a handful of render faces
+per lane) plus AC-Break computes pinning no settled frame; still
+not whole-device 100% parity.
