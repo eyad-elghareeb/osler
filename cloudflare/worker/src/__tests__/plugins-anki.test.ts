@@ -1214,7 +1214,7 @@ describe("plugin security hardening", () => {
     name: L("Timer", "مؤقت"), description: L("D", "وصف"),
     author: "Example", license: "MIT", trust: "community",
     permissions: ["ui.page", "ui.action", "ui.search", "ui.contextMenu", "ui.dashboard",
-      "plugin.settings", "plugin.data", "webhooks.send", "network.declared"],
+      "ui.questionActions", "plugin.settings", "plugin.data", "webhooks.send", "network.declared"],
     networkDomains: ["example.com"], offline: { mode: "online-only" }, storageQuotaBytes: 65536,
     contributes: {
       actions: [
@@ -1456,9 +1456,9 @@ describe("plugin security hardening", () => {
     let state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
     const actionIds = state.body.actions.map((a: any) => a.id);
     expect(actionIds).toContain("com.example.timer.send");
-    expect(actionIds).not.toContain("com.example.timer.question");
-    // Declared-only slot never executes, whatever surface it claims.
-    for (const surface of [undefined, "search", "contextMenu", "dashboard"]) {
+    expect(actionIds).toContain("com.example.timer.question");
+    // A contextual action executes only from its own surface.
+    for (const surface of [undefined, "search", "contextMenu", "dashboard", "flashcard", "lesson", "commandPalette"]) {
       const res = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/actions/com.example.timer.question", {
         method: "POST", body: JSON.stringify({ context: surface ? { surface } : {} }),
       })));
@@ -1788,5 +1788,187 @@ describe("plugin security hardening", () => {
     const again = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
     expect(again.body.installs.find((i: any) => i.pluginId === "osler.urworld").effectiveEnabled).toBe(false);
     expect(again.body.installs.some((i: any) => i.pluginId === "osler.nbme")).toBe(false);
+  });
+});
+
+describe("contextual action surfaces", () => {
+  const L = (en: string, ar: string) => ({ en, ar });
+  function contextualManifest(version = "1.0.0") {
+    return {
+      id: "com.example.contextual", version, apiVersion: 1,
+      name: L("Contextual", "سياقي"), description: L("Contextual actions", "أكشنز سياقية"),
+      author: "Example", license: "MIT", trust: "community",
+      permissions: ["ui.page", "ui.action", "ui.questionActions", "ui.flashcardActions",
+        "ui.lessonToolbar", "ui.commandPalette", "progress.write", "webhooks.send", "network.declared"],
+      networkDomains: ["example.com"],
+      offline: { mode: "online-only" }, storageQuotaBytes: 0,
+      contributes: {
+        actions: [
+          { id: "com.example.contextual.question", slot: "question.actions", label: L("Send question", "ابعت السؤال"), kind: "webhook", target: "plugin.action" },
+          { id: "com.example.contextual.flag", slot: "question.actions", label: L("Flag", "علّم"), kind: "progress", target: "flag" },
+          { id: "com.example.contextual.flashcard", slot: "flashcard.actions", label: L("Open", "افتح"), kind: "page", target: "com.example.contextual.page" },
+          { id: "com.example.contextual.article", slot: "lesson.toolbar", label: L("Send article", "ابعت المقال"), kind: "webhook", target: "plugin.action" },
+          { id: "com.example.contextual.command", slot: "command.palette", label: L("Open", "افتح"), kind: "page", target: "com.example.contextual.page" },
+        ],
+        pages: [{ id: "com.example.contextual.page", path: "home", label: L("Home", "الرئيسية"), blocks: [{ type: "text", body: L("Hi", "أهلًا") }] }],
+        exporters: [], settings: [], webhookEvents: ["plugin.action"],
+        searchItems: [], dashboardCards: [], quizThemes: [],
+      },
+    };
+  }
+  async function installContextual(manifest: any = contextualManifest(), extra: any = {}) {
+    const preview = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/local/preview", {
+      method: "POST", body: JSON.stringify({ fileName: "contextual.zip", manifest }),
+    })));
+    expect(preview.status).toBe(200);
+    const installed = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/local/install", {
+      method: "POST",
+      body: JSON.stringify({
+        fileName: "contextual.zip", manifest,
+        manifestHash: preview.body.manifestHash,
+        acceptedPermissions: preview.body.manifest.permissions,
+        confirmProgressWrite: true, ...extra,
+      }),
+    })));
+    expect(installed.status).toBe(201);
+    return preview.body;
+  }
+  const runAction = async (actionId: string, context: any, confirm = false) =>
+    jsonOf(await handlePluginRoutes(ctx(`/v1/plugins/com.example.contextual/actions/${actionId}`, {
+      method: "POST", body: JSON.stringify({ confirm, context }),
+    })));
+
+  it("validator requires each slot's own permission and caps/kinds per slot", () => {
+    expect(validatePluginManifest(contextualManifest()).ok).toBe(true);
+    for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette"]) {
+      const m: any = contextualManifest();
+      m.permissions = m.permissions.filter((p: string) => p !== permission);
+      const verdict = validatePluginManifest(m);
+      expect(verdict.ok, permission).toBe(false);
+      if (!verdict.ok) expect(verdict.errors.join(" ")).toContain(permission);
+    }
+    // A stored manifest from before these surfaces went live may name
+    // a slot without its permission: valid on the legacy read path,
+    // refused for a new install (and never advertised/executable).
+    const legacy: any = contextualManifest();
+    legacy.permissions = legacy.permissions.filter((p: string) => p !== "ui.questionActions");
+    expect(validatePluginManifest(legacy).ok).toBe(false);
+    expect(validatePluginManifest(legacy, { allowDeclaredOnly: true }).ok).toBe(true);
+    const crowded: any = contextualManifest();
+    for (let i = 0; i < 3; i += 1) {
+      crowded.contributes.actions.push({
+        id: `com.example.contextual.extra-${i}`, slot: "command.palette",
+        label: L("Extra", "زيادة"), kind: "page", target: "com.example.contextual.page",
+      });
+    }
+    expect(validatePluginManifest(crowded).ok).toBe(false);
+    const progressOnCard: any = contextualManifest();
+    progressOnCard.contributes.actions.push({
+      id: "com.example.contextual.card-flag", slot: "flashcard.actions",
+      label: L("Flag", "علّم"), kind: "progress", target: "flag",
+    });
+    expect(validatePluginManifest(progressOnCard).ok).toBe(false);
+    const exportOnArticle: any = contextualManifest();
+    exportOnArticle.permissions.push("export.anki");
+    exportOnArticle.contributes.actions.push({
+      id: "com.example.contextual.article-export", slot: "lesson.toolbar",
+      label: L("Export", "صدّر"), kind: "anki-export",
+    });
+    expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
+  });
+
+  it("advertises and dispatches each surface bound to slot, permission and toggle", async () => {
+    await installContextual();
+    const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    const ids = state.body.actions.map((a: any) => a.id);
+    for (const id of ["question", "flag", "flashcard", "article", "command"]) {
+      expect(ids).toContain(`com.example.contextual.${id}`);
+    }
+    expect((await runAction("com.example.contextual.flashcard", { surface: "flashcard", cardId: "c1", packUid: "deck-1" })).status).toBe(200);
+    expect((await runAction("com.example.contextual.command", { surface: "commandPalette" })).status).toBe(200);
+    // Wrong surface, settings card and search never run a contextual action.
+    for (const surface of ["lesson", "settings", "search", "contextMenu", undefined]) {
+      const res = await runAction("com.example.contextual.flashcard", surface ? { surface } : {});
+      expect(res.status, String(surface)).toBe(404);
+    }
+    // Toggle off hides it from state and dispatch; back on restores it.
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
+      method: "PATCH", body: JSON.stringify({ flashcardActions: false }),
+    })));
+    const off = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(off.body.actions.map((a: any) => a.id)).not.toContain("com.example.contextual.flashcard");
+    expect((await runAction("com.example.contextual.flashcard", { surface: "flashcard" })).status).toBe(404);
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
+      method: "PATCH", body: JSON.stringify({ flashcardActions: true }),
+    })));
+    expect((await runAction("com.example.contextual.flashcard", { surface: "flashcard" })).status).toBe(200);
+    // Consented permissions are the ceiling, not the manifest's claims.
+    const row = await db().prepare("SELECT permissions_json FROM plugin_installs WHERE plugin_id = 'com.example.contextual'").first<any>();
+    const consented = JSON.parse(row.permissions_json).filter((p: string) => p !== "ui.lessonToolbar");
+    await db().prepare("UPDATE plugin_installs SET permissions_json = ? WHERE plugin_id = 'com.example.contextual'")
+      .bind(JSON.stringify(consented)).run();
+    expect((await runAction("com.example.contextual.article", { surface: "lesson", articleRef: "cardio%2Fecg.md" })).status).toBe(404);
+  });
+
+  it("webhook context carries only the invoking surface's identifiers", async () => {
+    await installContextual();
+    const hook = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/webhooks", {
+      method: "POST",
+      body: JSON.stringify({ url: "https://hooks.example.com/x", events: ["plugin.action"] }),
+    })));
+    expect(hook.status).toBe(201);
+    const sent = await runAction("com.example.contextual.question", {
+      surface: "question", questionRef: "q7", packUid: "cardio-ecg",
+      cardId: "c9", articleRef: "secret.md", cohortId: "other-cohort", semesterId: "s9",
+      selection: "protected text",
+    });
+    expect(sent.status).toBe(200);
+    const deliveries = await db().prepare(
+      "SELECT payload_json FROM plugin_deliveries WHERE plugin_id = 'com.example.contextual'",
+    ).all<any>();
+    const payloads = (deliveries.results as any[]).map((r) => JSON.parse(r.payload_json));
+    const actionPayload = payloads.find((p) => p.actionId === "com.example.contextual.question");
+    expect(actionPayload).toMatchObject({ questionRef: "q7", packUid: "cardio-ecg" });
+    expect(actionPayload.cardId).toBeUndefined();
+    expect(actionPayload.articleRef).toBeUndefined();
+    expect(actionPayload.cohortId).toBeUndefined();
+    expect(actionPayload.semesterId).toBeUndefined();
+    expect(actionPayload.selection).toBeUndefined();
+  });
+
+  it("question progress action confirms, needs context, and writes the flag", async () => {
+    await installContextual();
+    const unconfirmed = await runAction("com.example.contextual.flag",
+      { surface: "question", packUid: "cardio-ecg", questionRef: "q3" });
+    expect(unconfirmed.status).toBe(400);
+    expect(unconfirmed.body.code).toBe("confirm_required");
+    const noCtx = await runAction("com.example.contextual.flag", { surface: "question" }, true);
+    expect(noCtx.status).toBe(400);
+    const ok = await runAction("com.example.contextual.flag",
+      { surface: "question", packUid: "cardio-ecg", questionRef: "q3" }, true);
+    expect(ok.status).toBe(200);
+    expect(ok.body.written).toBe(1);
+  });
+
+  it("adding a contextual permission in an update parks for re-consent", async () => {
+    const before: any = contextualManifest();
+    before.permissions = before.permissions.filter((p: string) => p !== "ui.commandPalette");
+    before.contributes.actions = before.contributes.actions.filter((a: any) => a.slot !== "command.palette");
+    await installContextual(before);
+    const preview = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/local/preview", {
+      method: "POST",
+      body: JSON.stringify({ fileName: "contextual.zip", manifest: contextualManifest("1.1.0") }),
+    })));
+    expect(preview.status).toBe(200);
+    expect(preview.body.addedPermissions).toContain("ui.commandPalette");
+    expect(preview.body.updateReasons.length).toBeGreaterThan(0);
+  });
+
+  it("an official plugin ships a command-palette action with its permission", () => {
+    const official = OFFICIAL_PLUGINS.find((m) =>
+      m.contributes.actions.some((a) => a.slot === "command.palette"));
+    expect(official).toBeTruthy();
+    expect(official!.permissions).toContain("ui.commandPalette");
+    expect(validatePluginManifest(official).ok).toBe(true);
   });
 });

@@ -51,6 +51,10 @@ export const PLUGIN_PERMISSIONS = [
   "progress.write",
   "ui.quizTheme",
   "ui.contextSelection",
+  "ui.questionActions",
+  "ui.flashcardActions",
+  "ui.lessonToolbar",
+  "ui.commandPalette",
   "network.declared",
   "webhooks.send",
   "notifications.send",
@@ -80,6 +84,50 @@ export const PLUGIN_SLOTS = [
 export const HOST_WIDGET_SLOTS: Record<string, readonly string[]> = hostWidgetSlots;
 export type HostWidgetTarget = keyof typeof hostWidgetSlots;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
+
+/**
+ * The live contextual action surfaces: one registry binding each host
+ * surface to its manifest slot, the permission the student consents to
+ * for it, and the per-student toggle that hides it. Validation, the
+ * state route's advertising and action dispatch all read this table —
+ * a new surface is one row here plus its host mount, never a second
+ * hand-rolled check. `contextKeys` is the whole context that surface
+ * may carry into a webhook/audit record: identifiers only, never
+ * content bodies, titles or selections (selection stays context-menu
+ * only, behind ui.contextSelection). Remaining declared-only slots
+ * (dashboard.widgets, navigation, admin.cohortTabs) and the
+ * official-widget-only slots (floating.widgets, notes.actions) are
+ * deliberately absent: they never execute through this table.
+ */
+export const PLUGIN_ACTION_SURFACES = {
+  question: {
+    slot: "question.actions",
+    permission: "ui.questionActions",
+    toggle: "questionActions",
+    contextKeys: ["questionRef", "packUid"],
+  },
+  flashcard: {
+    slot: "flashcard.actions",
+    permission: "ui.flashcardActions",
+    toggle: "flashcardActions",
+    contextKeys: ["cardId", "packUid"],
+  },
+  lesson: {
+    slot: "lesson.toolbar",
+    permission: "ui.lessonToolbar",
+    toggle: "lessonToolbar",
+    contextKeys: ["articleRef"],
+  },
+  commandPalette: {
+    slot: "command.palette",
+    permission: "ui.commandPalette",
+    toggle: "commandPalette",
+    contextKeys: [],
+  },
+} as const;
+export type PluginActionSurface = keyof typeof PLUGIN_ACTION_SURFACES;
+/** Per-plugin cap per contextual slot, mirroring the context menu. */
+export const MAX_ACTIONS_PER_CONTEXTUAL_SLOT = 3;
 
 export const PLUGIN_EVENTS = [
   "plugin.installed",
@@ -1215,6 +1263,38 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
   for (const action of actions) {
     if (action.slot === "context.menu" && !["page", "link", "webhook", "progress", "widget"].includes(action.kind)) {
       errors.push(`action ${action.id} is in the context menu; only page, link, webhook, progress and host-widget actions can run there`);
+    }
+  }
+  // Contextual action surfaces (question/flashcard/article/command
+  // palette): each slot needs its own consented permission on the card
+  // before the host may render or run it, capped like the context
+  // menu. A stored manifest from before these surfaces went live may
+  // name a slot without the permission (allowDeclaredOnly read path):
+  // it stays valid, but the action is neither advertised nor
+  // executable until an update adds the permission and the student
+  // re-consents. The anki-export kind is the one exception: it is the
+  // dedicated official export door (consent is export.anki), rendered
+  // by its own host button, never by the generic action menu.
+  for (const surface of Object.values(PLUGIN_ACTION_SURFACES)) {
+    const inSlot = actions.filter((a) => a.slot === surface.slot);
+    if (inSlot.length > MAX_ACTIONS_PER_CONTEXTUAL_SLOT) {
+      errors.push(`contributes.actions may place at most ${MAX_ACTIONS_PER_CONTEXTUAL_SLOT} actions in ${surface.slot}`);
+    }
+    if (!options.allowDeclaredOnly
+      && inSlot.some((a) => a.kind !== "anki-export")
+      && !permissions.includes(surface.permission)) {
+      errors.push(`${surface.slot} actions require the ${surface.permission} permission`);
+    }
+    for (const action of inSlot) {
+      if (!["page", "link", "webhook", "progress", "widget", "anki-export"].includes(action.kind)) {
+        errors.push(`action ${action.id} is in ${surface.slot}; only page, link, webhook, progress, host-widget and anki-export actions can run there`);
+      }
+      if (action.kind === "progress" && surface.slot !== "question.actions") {
+        errors.push(`action ${action.id} writes progress; progress actions run only from question.actions (or the context menu), where a question is in context`);
+      }
+      if (action.kind === "anki-export" && surface.slot !== "question.actions" && surface.slot !== "flashcard.actions") {
+        errors.push(`action ${action.id} is an anki-export action; it belongs in question.actions or flashcard.actions`);
+      }
     }
   }
   // Search/dashboard entries run a declared action through the host, so the

@@ -31,8 +31,17 @@ export const PERMISSIONS = [
   "import.content", "plugin.data", "plugin.settings", "ui.action",
   "ui.page", "ui.search", "ui.contextMenu", "ui.dashboard", "ui.navigation",
   "progress.read", "progress.write", "ui.quizTheme", "ui.contextSelection",
+  "ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette",
   "network.declared", "webhooks.send", "notifications.send", "ai.provider",
 ];
+// Live contextual action surfaces: slot -> the permission its actions
+// require (mirrors PLUGIN_ACTION_SURFACES in the Worker).
+export const ACTION_SURFACE_PERMISSIONS = {
+  "question.actions": "ui.questionActions",
+  "flashcard.actions": "ui.flashcardActions",
+  "lesson.toolbar": "ui.lessonToolbar",
+  "command.palette": "ui.commandPalette",
+};
 export const SLOTS = [
   "question.actions", "flashcard.actions", "dashboard.widgets",
   "navigation", "settings.sections", "command.palette",
@@ -462,6 +471,26 @@ export function validateManifest(m) {
     }
     if (action.kind === "progress" && !permissions.includes("progress.write")) {
       errors.push(`action ${action.id} writes progress and requires the progress.write permission`);
+    }
+  }
+  // Contextual surfaces: own permission per slot, max 3 per slot,
+  // progress only where a question is in context, anki-export only
+  // on question/flashcard (its consent is export.anki, dedicated door).
+  for (const [slot, permission] of Object.entries(ACTION_SURFACE_PERMISSIONS)) {
+    const inSlot = actions.filter((a) => a.slot === slot);
+    if (inSlot.length > 3) {
+      errors.push(`contributes.actions may place at most 3 actions in ${slot}`);
+    }
+    if (inSlot.some((a) => a.kind !== "anki-export") && !permissions.includes(permission)) {
+      errors.push(`${slot} actions require the ${permission} permission`);
+    }
+    for (const action of inSlot) {
+      if (action.kind === "progress" && slot !== "question.actions") {
+        errors.push(`action ${action.id} writes progress; progress actions run only from question.actions (or the context menu), where a question is in context`);
+      }
+      if (action.kind === "anki-export" && slot !== "question.actions" && slot !== "flashcard.actions") {
+        errors.push(`action ${action.id} is an anki-export action; it belongs in question.actions or flashcard.actions`);
+      }
     }
   }
   const exportersRaw = Array.isArray(c.exporters) ? c.exporters : [];
