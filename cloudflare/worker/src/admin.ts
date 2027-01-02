@@ -10,7 +10,7 @@
 import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } from "./access";
 import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan, userSnapshotGuard } from "./roles";
-import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
+import { clearLegacyGlobalTier, setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope, cohortParamHonoured, cohortParamValid } from "./admin-cohort";
 import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
@@ -1102,6 +1102,12 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const claimed = await env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL")
         .bind(now(), session.user.id, grantId).run();
       if (Number(claimed?.meta?.changes ?? 0) === 0) return json({ error: "No such grant", code: "grant_unknown" }, 404, origin, log);
+      // A global grant's legacy mirror is the same power spelled the old
+      // way; leaving it re-added the tier on the next request and the
+      // revoke changed nothing (scope-sync.ts).
+      if (row.cohort_id === null) {
+        await clearLegacyGlobalTier(env.DB, { userId: row.user_id, role: row.role, nowMs: now() });
+      }
       await auditLog(env, session.user.id, "revoke_staff", row.user_id, { role: row.role, cohortId: row.cohort_id, semesterId: row.semester_id ?? null }, log);
       return json({ ok: true }, 200, origin, log);
     }
@@ -2286,9 +2292,20 @@ function parseAuditDetail(raw: unknown): unknown {
           await env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ?").bind(targetId).run().catch(() => undefined);
         }
         // The seam reads memberships and grants, not the legacy mirrors
-        // above — keep both halves of the account in step (scope-sync.ts).
-        await syncMembership(env.DB, { userId: targetId, cohortId, source: "manual", grantedBy: session.user.id, nowMs: now() });
-        await syncStaffGrant(env.DB, { userId: targetId, role: newRole, grantedBy: session.user.id, nowMs: now() });
+        // above — keep both halves of the account in step (scope-sync.ts),
+        // but only for what this edit actually decided. Syncing on every
+        // edit let a name-only PATCH by a scoped batch_admin strip staff
+        // power held only as a staff_grants row: the absent role filled
+        // from the legacy tier reads such an account as "student", and
+        // the sync revoked its global grant. A cohort sync on an edit
+        // that named no move likewise re-asserted the mirror as primary
+        // (resurrecting a left membership) outside the actor's batches.
+        if (cohortChanged) {
+          await syncMembership(env.DB, { userId: targetId, cohortId, source: "manual", grantedBy: session.user.id, nowMs: now() });
+        }
+        if (newRole !== currentRole) {
+          await syncStaffGrant(env.DB, { userId: targetId, role: newRole, grantedBy: session.user.id, nowMs: now() });
+        }
         await auditLog(env, session.user.id, "change_role", targetId, cohortChanged
           ? { from: currentRole, to: newRole, displayName: newName, cohortId, cohortFrom: fromCohort, cohortTo: cohortId, reason, entitlements: cohortMove }
           : { from: currentRole, to: newRole, displayName: newName, cohortId }, log);

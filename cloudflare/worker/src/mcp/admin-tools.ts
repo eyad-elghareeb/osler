@@ -24,7 +24,7 @@
 import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, userSnapshotGuard, type Role } from "../roles";
-import { syncMembership, syncStaffGrant } from "../scope-sync";
+import { clearLegacyGlobalTier, syncMembership, syncStaffGrant } from "../scope-sync";
 import { approvalFingerprint, namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens, revokePendingCredentials } from "./auth";
@@ -457,8 +457,18 @@ export const ADMIN_TOOLS: ToolDef[] = [
       } else {
         await ctx.env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ?").bind(id).run();
       }
-      await syncMembership(ctx.env.DB, { userId: id, cohortId, source: "manual", grantedBy: ctx.userId, nowMs: Date.now() });
-      await syncStaffGrant(ctx.env.DB, { userId: id, role: newRole as Role, grantedBy: ctx.userId, nowMs: Date.now() });
+      // Sync only what this edit decided (the panel twin's rule): a
+      // rename filling the absent role from the legacy tier reads a
+      // grant-only staff account as "student", and syncing that tier
+      // revoked its global staff_grants row — a scoped token stripping
+      // power it may not touch. Same for the membership mirror on an
+      // edit that named no move.
+      if (cohortId !== (user.cohort_id?.trim() || "default")) {
+        await syncMembership(ctx.env.DB, { userId: id, cohortId, source: "manual", grantedBy: ctx.userId, nowMs: Date.now() });
+      }
+      if (newRole !== currentRole) {
+        await syncStaffGrant(ctx.env.DB, { userId: id, role: newRole as Role, grantedBy: ctx.userId, nowMs: Date.now() });
+      }
       await ctx.audit("mcp_change_role", id, { from: currentRole, to: newRole, displayName, cohortId, via: "mcp" });
       const updated = await ctx.env.DB.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`).bind(id).first<any>();
       return { ok: true, user: publicUser(updated), changed: { role: newRole !== currentRole, displayName: displayName !== user.display_name, cohortId: cohortId !== (user.cohort_id?.trim() || "default") } };
@@ -1126,6 +1136,11 @@ export const ADMIN_TOOLS: ToolDef[] = [
       // the removal to a caller who removed nothing.
       const claimed: any = await ctx.env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), ctx.userId, id).run();
       if (Number(claimed?.meta?.changes ?? 0) === 0) throw new ToolError("No such grant");
+      // The panel twin's mirror rule: a global grant revoked here must
+      // not leave the legacy tier re-adding the power (scope-sync.ts).
+      if (row.cohort_id === null) {
+        await clearLegacyGlobalTier(ctx.env.DB, { userId: row.user_id, role: row.role, nowMs: Date.now() });
+      }
       await ctx.audit("mcp_revoke_staff", row.user_id, { role: row.role, cohortId: row.cohort_id, semesterId: row.semester_id ?? null, via: "mcp" });
       return { ok: true, id };
     },
