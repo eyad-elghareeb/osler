@@ -3,7 +3,18 @@
 import * as React from "react";
 import { Archive, ArchiveRestore, GraduationCap, Loader2, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -163,6 +174,16 @@ export function CohortsPanel() {
   const publishBatches = new Set(manageGrants.map((g) => g.cohortId as string));
   const wholeBatches = new Set(manageGrants.filter((g) => !g.semesterId).map((g) => g.cohortId as string));
   const canManageBatch = (id: string) => isInstance || publishBatches.has(id);
+  // The Worker confines writes to the slice a grant covers
+  // (canManageBatch(cohort) for cohort flags, canManageBatch(cohort,
+  // semester) for a semester): a semester-bound batch admin offered the
+  // whole-cohort switches, a sibling semester's switches, or the
+  // add-semester form only ever met a 403 toast. Mirror the slice here
+  // so a control that cannot land is not offered as if it could.
+  const canManageCohort = (id: string) => isInstance || wholeBatches.has(id);
+  const canManageSemester = (cohortId: string, semesterId: string) =>
+    canManageCohort(cohortId) ||
+    manageGrants.some((g) => g.cohortId === cohortId && g.semesterId === semesterId);
   const canGrant = isInstance || publishBatches.size > 0;
   const grantableBatches = batches.filter((c) => canManageBatch(c.id));
   const effectiveGrantCohort = grantCohort || grantableBatches[0]?.id || "";
@@ -275,13 +296,13 @@ export function CohortsPanel() {
               <FlagSwitch
                 label={t("admin.cohorts.listed")}
                 checked={cohort.listed}
-                disabled={busy === cohort.id}
+                disabled={busy === cohort.id || !canManageCohort(cohort.id)}
                 onChange={(listed) => void run(cohort.id, async () => { await adminApi.updateCohort(cohort.id, { listed }); }, "admin.cohorts.updated")}
               />
               <FlagSwitch
                 label={t("admin.cohorts.guestOpen")}
                 checked={cohort.guestOpen}
-                disabled={busy === cohort.id}
+                disabled={busy === cohort.id || !canManageCohort(cohort.id)}
                 onChange={(guestOpen) => void run(cohort.id, async () => { await adminApi.updateCohort(cohort.id, { guestOpen }); }, "admin.cohorts.updated")}
               />
               {isInstance ? (
@@ -328,13 +349,13 @@ export function CohortsPanel() {
                       <FlagSwitch
                         label={t("admin.cohorts.listed")}
                         checked={semester.listed}
-                        disabled={busy === semester.id}
+                        disabled={busy === semester.id || !canManageSemester(cohort.id, semester.id)}
                         onChange={(listed) => void run(semester.id, async () => { await adminApi.updateSemester(semester.id, { listed }); }, "admin.cohorts.updated")}
                       />
                       <FlagSwitch
                         label={t("admin.cohorts.guestOpen")}
                         checked={semester.guestOpen}
-                        disabled={busy === semester.id}
+                        disabled={busy === semester.id || !canManageSemester(cohort.id, semester.id)}
                         onChange={(guestOpen) => void run(semester.id, async () => { await adminApi.updateSemester(semester.id, { guestOpen }); }, "admin.cohorts.updated")}
                       />
                       <Button
@@ -342,7 +363,7 @@ export function CohortsPanel() {
                         variant="ghost"
                         size="sm"
                         className="min-h-11 gap-1.5"
-                        disabled={busy === semester.id}
+                        disabled={busy === semester.id || !canManageSemester(cohort.id, semester.id)}
                         onClick={() =>
                           void run(
                             semester.id,
@@ -362,7 +383,7 @@ export function CohortsPanel() {
               )}
             </div>
 
-            {canManageBatch(cohort.id) ? (
+            {canManageCohort(cohort.id) ? (
             <div className="mt-4 grid gap-3 border-t border-border pt-4 sm:grid-cols-[10rem_1fr_auto] sm:items-end">
               <div className="space-y-1.5">
                 <Label htmlFor={`semester-slug-${cohort.id}`}>{t("admin.cohorts.semesterSlug")}</Label>
@@ -468,10 +489,31 @@ export function CohortsPanel() {
                 <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{grant.cohortId ?? t("admin.staff.global")}</Badge>
                 {grant.semesterId ? <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{grant.semesterId}</Badge> : null}
                 {canGrant && (isInstance || (grant.cohortId && (wholeBatches.has(grant.cohortId) || (grant.semesterId && manageGrants.some((g) => g.cohortId === grant.cohortId && g.semesterId === grant.semesterId))))) ? (
-                  <Button type="button" variant="ghost" size="sm" className="ms-auto min-h-11 gap-1.5" disabled={busy === grant.id}
-                    onClick={() => void run(grant.id, async () => { await adminApi.revokeStaffGrant(grant.id); }, "admin.staff.revoked")}>
-                    <Trash2 className="size-4" aria-hidden />{t("admin.staff.revoke")}
-                  </Button>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button type="button" variant="ghost" size="sm" className="ms-auto min-h-11 gap-1.5" disabled={busy === grant.id}>
+                        <Trash2 className="size-4" aria-hidden />{t("admin.staff.revoke")}
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>{t("admin.staff.revokeConfirmTitle")}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {t("admin.staff.revokeConfirmDesc", { name: grant.displayName || grant.username || grant.userId })}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+                        <AlertDialogAction
+                          className={cn(buttonVariants({ variant: "destructive" }))}
+                          disabled={busy === grant.id}
+                          onClick={() => void run(grant.id, async () => { await adminApi.revokeStaffGrant(grant.id); }, "admin.staff.revoked")}
+                        >
+                          {t("admin.staff.revoke")}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
                 ) : null}
               </div>
             ))

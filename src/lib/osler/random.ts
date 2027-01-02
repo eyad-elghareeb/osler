@@ -41,3 +41,18 @@ export function randomId(): string {
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/**
+ * Unguessable nonce for security bindings (e.g. the Google handoff).
+ * Unlike randomId there is no Math.random fallback: if the platform
+ * has no cryptographic randomness this throws, so the caller fails
+ * closed instead of minting a predictable nonce.
+ */
+export function randomNonce(): string {
+  const bytes = new Uint8Array(32);
+  if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {
+    throw new Error("crypto.getRandomValues unavailable");
+  }
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}

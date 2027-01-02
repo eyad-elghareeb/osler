@@ -511,15 +511,20 @@ impl Decimal15 {
     /// digits, Norm1/Norm2 thresholds, Fix and Sci modes, and the
     /// ENG exponent steps. Display rounding is half-up on the
     /// 15-digit internal value, so the 11th digit decides the 10th.
-    pub fn format_display(&self, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: i32) -> String {
+    pub fn format_display(&self, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: Option<i32>) -> String {
         self.format_display_sig(fix, sci, norm2, eng, 10)
     }
 
     /// As `format_display`, with a different significant-digit
     /// count: LineIO displays 12 significant digits where MathIO
     /// displays 10 (1/3 is 0.33333333333 in LineIO, measured).
-    pub fn format_display_sig(&self, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: i32, sig: usize) -> String {
+    pub fn format_display_sig(&self, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: Option<i32>, sig: usize) -> String {
         if self.is_zero() {
+            // ENG on zero still shows the engineering suffix
+            // (`0×10^0`, then `0×10^-3`, black-box).
+            if let Some(exp) = eng {
+                return format!("0×10^{exp}");
+            }
             return match fix {
                 Some(f) => self.to_fixed_string(f.max(0) as usize),
                 None => "0".into(),
@@ -534,13 +539,9 @@ impl Decimal15 {
         if let Some(s) = sci {
             return self.sci_string_trailing((s.max(0) + 1) as usize, true);
         }
-        if eng != 0 {
-            // First ENG press shows the engineering form; each
-            // further press drops the exponent by 3, SHIFT+ENG
-            // raises it by 3 from that form.
-            let q = self.exp.div_euclid(3);
-            let steps = if eng > 0 { eng - 1 } else { eng };
-            let exp = (q - steps) * 3;
+        if let Some(exp) = eng {
+            // `eng` is the explicit engineering exponent the ENG
+            // key state tracks (see Calc::eng_step).
             let mantissa = Self { exp: self.exp - exp, ..*self };
             return format!("{}×10^{}", mantissa.round_to_sig(10).to_plain_string(), exp);
         }
@@ -738,21 +739,21 @@ mod tests {
 
     #[test]
     fn display_formatting() {
-        let norm = |s: &str| d(s).format_display(None, None, false, 0);
+        let norm = |s: &str| d(s).format_display(None, None, false, None);
         assert_eq!(norm("0.333333333333333"), "0.3333333333");
         assert_eq!(norm("0.666666666666667"), "0.6666666667");
         assert_eq!(norm("123456789012346"), "1.23456789×10^14");
         assert_eq!(norm("999999999999999"), "1×10^15");
         assert_eq!(norm("0.009"), "9×10^-3");
         assert_eq!(norm("0.01"), "0.01");
-        assert_eq!(d("0.000000001").format_display(None, None, true, 0), "0.000000001");
-        assert_eq!(d("0.0000000001").format_display(None, None, true, 0), "1×10^-10");
-        assert_eq!(d("2.675").format_display(Some(2), None, false, 0), "2.68");
-        assert_eq!(d("2.5").format_display(Some(2), None, false, 0), "2.50");
-        assert_eq!(d("12345").format_display(None, Some(2), false, 0), "1.23×10^4");
-        assert_eq!(d("9999").format_display(None, Some(2), false, 0), "1.00×10^4");
-        assert_eq!(d("10000").format_display(None, Some(2), false, 0), "1.00×10^4");
-        assert_eq!(d("12345").format_display(None, None, false, 1), "12.345×10^3");
+        assert_eq!(d("0.000000001").format_display(None, None, true, None), "0.000000001");
+        assert_eq!(d("0.0000000001").format_display(None, None, true, None), "1×10^-10");
+        assert_eq!(d("2.675").format_display(Some(2), None, false, None), "2.68");
+        assert_eq!(d("2.5").format_display(Some(2), None, false, None), "2.50");
+        assert_eq!(d("12345").format_display(None, Some(2), false, None), "1.23×10^4");
+        assert_eq!(d("9999").format_display(None, Some(2), false, None), "1.00×10^4");
+        assert_eq!(d("10000").format_display(None, Some(2), false, None), "1.00×10^4");
+        assert_eq!(d("12345").format_display(None, None, false, Some(3)), "12.345×10^3");
         assert_eq!(norm("-0.000000000000001"), "-1×10^-15");
         assert_eq!(norm("0"), "0");
     }

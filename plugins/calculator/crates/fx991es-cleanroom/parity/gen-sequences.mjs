@@ -581,5 +581,19 @@ for (const [id, keys, note] of [
   ["basen-prefix-b-hex", "MODE 4 pow S:3 down 3 1 0 1 + 1 =", "b prefix in HEX"],
 ]) add(6, "button-combos", id, keys, note);
 
+// Round 7: remaining-diff fixes (lanes A/B/C, 2027-01-02).
+for (const [id, keys, note] of [
+  ["eng-shift-small", "0 . 0 0 1 2 3 = S:ENG", "ENG small exponent"],
+  ["eng-zero", "0 = ENG", "ENG zero"],
+  ["basen-solve-inert", "MODE 4 S:CALC", "SOLVE inert in BASE-N"],
+  ["basen-oct-invalid8", "MODE 4 ln 1 7 8", "invalid digit accepted in entry"],
+  ["sd-pure-real-frac", "MODE 2 frac 1 down 3 right = SD", "no recurring form in CMPLX"],
+  ["fix2-cmplx-frac", "MODE 2 S:MODE 6 2 0 . 1 2 5 + 0 . 3 7 5 ENG =", "Fix keeps exact fractions in CMPLX"],
+  ["nest-logbase-frac-base", "logbase frac 1 down 2 right right 8 right =", "fraction in log base"],
+  ["nest-logbase-frac-arg", "logbase 2 right frac 1 down 2 right right =", "fraction in log argument"],
+  ["matrix-entry-ac", "MODE 6 1 5 1 2 AC", "AC clears cell edit, stays in grid"],
+  ["eng-calc-prompt", "A:X + 1 CALC ENG", "ENG at CALC prompt"],
+]) add(7, "round7", id, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

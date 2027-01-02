@@ -28,7 +28,7 @@ import { ledgerFrom } from "../backfill-scope";
 import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
 import { handleAuthorizeGet, handleAuthorizePost, handleConsentInfo, type McpOAuthHost } from "../mcp/oauth";
 import {
-  consentOwnHost, consentRedirectHost, needsTypedHostConfirmation,
+  consentOwnOrigin, consentRedirectHost, needsTypedHostConfirmation,
 } from "@/lib/osler/mcp-consent";
 
 const db = () => env.DB as any;
@@ -299,9 +299,9 @@ describe("OAuth consent spoofing", () => {
   it("the page derives host and own-host from the redirect URI, never from params", () => {
     expect(consentRedirectHost("https://evil.example/cb")).toBe("evil.example");
     expect(consentRedirectHost("https://claude.ai@evil.example/cb")).toBe("evil.example");
-    expect(consentOwnHost("https://evil.example/cb", "osler.example")).toBe(false);
-    expect(consentOwnHost("https://osler.example/cb", "osler.example")).toBe(true);
-    expect(consentOwnHost("cursor://callback", "osler.example")).toBe(false);
+    expect(consentOwnOrigin("https://evil.example/cb", "https://osler.example")).toBe(false);
+    expect(consentOwnOrigin("https://osler.example/cb", "https://osler.example")).toBe(true);
+    expect(consentOwnOrigin("cursor://callback", "https://osler.example")).toBe(false);
   });
 
   it("student scope to a foreign host needs the typed confirmation too", async () => {

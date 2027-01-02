@@ -1,7 +1,7 @@
 "use client";
 
 import { isAdminRole, isStaffRole } from "@/lib/osler/roles";
-import { consentOwnHost, consentRedirectHost, needsTypedHostConfirmation, type McpGrantScope } from "@/lib/osler/mcp-consent";
+import { consentOwnOrigin, consentRedirectHost, consentRedirectLabel, needsTypedHostConfirmation, type McpGrantScope } from "@/lib/osler/mcp-consent";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Bot, GraduationCap, PenLine, ShieldCheck, TriangleAlert } from "lucide-react";
@@ -142,7 +142,11 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   // site" over a callback to somewhere else, typed confirmation
   // suppressed). Own-host compares against this page's own host.
   const redirectHost = consentRedirectHost(redirectUri);
-  const ownHost = consentOwnHost(redirectUri, typeof window !== "undefined" ? window.location.host : "");
+  // Origin, not host: a custom scheme can spell our hostname
+  // (`evilapp://app.example/cb`) and still deliver the code to that
+  // app, so only a same-origin redirect reads as this site.
+  const ownHost = consentOwnOrigin(redirectUri, typeof window !== "undefined" ? window.location.origin : "");
+  const redirectLabel = consentRedirectLabel(redirectUri);
   // From the worker's consent-info answer only (see above); until it
   // lands the loading card below stands in for the consent form.
   const firstTime = consentInfo?.firstTime ?? true;
@@ -238,7 +242,7 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
       <div className={cn("mt-5 rounded-xl border p-4", ownHost ? "border-border bg-muted/30" : "border-warning/40 bg-warning-soft")}>
         <p className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">{t("mcp.auth.whereTitle")}</p>
         <p className={cn("mt-1 font-mono text-base font-bold break-all", ownHost ? "text-foreground" : "text-warning")} dir="ltr">
-          {redirectHost || t("mcp.auth.error.invalid")}
+          {redirectLabel || t("mcp.auth.error.invalid")}
         </p>
         <p className={cn("text-xs mt-1 font-medium", ownHost ? "text-muted-foreground" : "text-warning")}>
           {ownHost ? t("mcp.auth.whereOwn") : t("mcp.auth.whereOther")}

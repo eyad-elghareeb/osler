@@ -717,7 +717,7 @@ impl<'a> P<'a> {
     fn mul(&mut self) -> Result<Value, String> {
         let mut v = self.polar()?;
         loop {
-            if self.eat_sym('×') || self.eat_sym('*') { v = v.mul(self.polar()?)?; }
+            if self.eat_sym('×') || self.eat_sym('\u{E051}') || self.eat_sym('*') { v = v.mul(self.polar()?)?; }
             else if self.eat_sym('÷') || self.eat_sym('/') { v = v.div(self.polar()?)?; }
             else if self.eat_sym('\u{E040}') {
                 // \u{f7}R remainder division: quotient in an
@@ -2158,7 +2158,7 @@ impl EP {
     fn mul(&mut self) -> Option<ExactCx> {
         let mut v = self.polar()?;
         loop {
-            if self.eat('×') || self.eat('*') { v = v.mul(self.polar()?)?; }
+            if self.eat('×') || self.eat('\u{E051}') || self.eat('*') { v = v.mul(self.polar()?)?; }
             else if self.eat('÷') || self.eat('/') { v = v.div(self.polar()?)?; }
             else if self.eat('\u{E040}') {
                 let b = self.polar()?;
@@ -2594,14 +2594,14 @@ fn sin_exact_deg(k: i64) -> Option<Exact> {
 /// Formatting rounds the 15-digit decimal value half-up; the float
 /// path below remains only for values outside the decimal range
 /// (which evaluation normally rejects before display).
-pub fn format_value(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: i32) -> String {
+pub fn format_value(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: Option<i32>) -> String {
     match Decimal15::from_f64(v) {
         Ok(d) => d.format_display(fix, sci, norm2, eng),
         Err(_) => format_value_f64(v, fix, sci, norm2, eng),
     }
 }
-fn format_value_f64(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: i32) -> String {
-    if v == 0.0 { return match fix { Some(f) => format!("{:.*}", f as usize, 0.0), None => "0".into() }; }
+fn format_value_f64(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: Option<i32>) -> String {
+    if v == 0.0 { if let Some(exp) = eng { return format!("0×10^{exp}"); } return match fix { Some(f) => format!("{:.*}", f as usize, 0.0), None => "0".into() }; }
     if let Some(f) = fix {
         if v.abs() >= 1e10 { return sci_format(v, 9); }
         return format!("{:.*}", f as usize, v);
@@ -2609,13 +2609,7 @@ fn format_value_f64(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng
     if let Some(s) = sci {
         return sci_format(v, s as usize);
     }
-    if eng != 0 {
-        // First ENG press shows the engineering form (12.345×10^3);
-        // each further press drops the exponent by 3, SHIFT+ENG
-        // raises it by 3 from that form.
-        let q = (v.abs().log10().floor() as i32).div_euclid(3);
-        let steps = if eng > 0 { eng - 1 } else { eng };
-        let exp = (q - steps) * 3;
+    if let Some(exp) = eng {
         let mant = v / 10f64.powi(exp);
         return format!("{}×10^{}", trim_num(mant, 9), exp);
     }
@@ -2827,8 +2821,8 @@ mod tests {
         assert!(eval_cx("10^100").is_err());
         assert_eq!(dec("2^-1000"), "0");
         // Formatting rounds half-up from the 15-digit value.
-        assert_eq!(format_value(2.675, Some(2), None, false, 0), "2.68");
-        assert_eq!(format_value(0.666666666666667, None, None, false, 0), "0.6666666667");
+        assert_eq!(format_value(2.675, Some(2), None, false, None), "2.68");
+        assert_eq!(format_value(0.666666666666667, None, None, false, None), "0.6666666667");
     }
 
     #[test]

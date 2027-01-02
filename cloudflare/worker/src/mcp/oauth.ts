@@ -400,10 +400,16 @@ export function redirectHostOf(raw: string): string {
   }
 }
 
-/** True when the redirect target is this deployment's own site. */
-function isOwnRedirectHost(env: McpOAuthEnv, raw: string): boolean {
+/** True when the redirect target is this deployment's own site: same
+ *  ORIGIN, not merely the same host. A custom app scheme can spell our
+ *  hostname (`evilapp://app.example/cb`) and the code is delivered to
+ *  that app's handler, not to this site — comparing hosts alone let it
+ *  skip the typed-host confirmation and read as our own callback. A
+ *  custom scheme's origin is opaque ("null"), so it is never ours. */
+function isOwnRedirectOrigin(env: McpOAuthEnv, raw: string): boolean {
   try {
-    return new URL(raw).host === new URL(env.ALLOWED_ORIGIN || "").host;
+    const redirect = new URL(raw);
+    return redirect.origin !== "null" && redirect.origin === new URL(env.ALLOWED_ORIGIN || "").origin;
   } catch {
     return false;
   }
@@ -550,7 +556,7 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
   // single click made the cheaper-looking consent the one worth
   // phishing for, with a spoofed client name doing the persuading.
   const redirectHost = redirectHostOf(params.redirectUri);
-  if (!isOwnRedirectHost(env, params.redirectUri)) {
+  if (!isOwnRedirectOrigin(env, params.redirectUri)) {
     const typed = (body.get("confirm_host") ?? "").trim().toLowerCase();
     if (!redirectHost || typed !== redirectHost.toLowerCase()) {
       const label = scope === "admin" ? "full admin access"

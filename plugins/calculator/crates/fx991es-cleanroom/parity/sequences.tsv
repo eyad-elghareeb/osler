@@ -560,3 +560,13 @@
 6	button-combos	stat-editor-eq-stay	MODE 3 1 1 0 = 2 0 = 3 0 = up =	STAT editor = stays
 6	button-combos	basen-prefix-d-hex	MODE 4 pow S:3 down 1 9 9 + 1 =	d prefix in HEX
 6	button-combos	basen-prefix-b-hex	MODE 4 pow S:3 down 3 1 0 1 + 1 =	b prefix in HEX
+7	round7	eng-shift-small	0 . 0 0 1 2 3 = S:ENG	ENG small exponent
+7	round7	eng-zero	0 = ENG	ENG zero
+7	round7	basen-solve-inert	MODE 4 S:CALC	SOLVE inert in BASE-N
+7	round7	basen-oct-invalid8	MODE 4 ln 1 7 8	invalid digit accepted in entry
+7	round7	sd-pure-real-frac	MODE 2 frac 1 down 3 right = SD	no recurring form in CMPLX
+7	round7	fix2-cmplx-frac	MODE 2 S:MODE 6 2 0 . 1 2 5 + 0 . 3 7 5 ENG =	Fix keeps exact fractions in CMPLX
+7	round7	nest-logbase-frac-base	logbase frac 1 down 2 right right 8 right =	fraction in log base
+7	round7	nest-logbase-frac-arg	logbase 2 right frac 1 down 2 right right =	fraction in log argument
+7	round7	matrix-entry-ac	MODE 6 1 5 1 2 AC	AC clears cell edit, stays in grid
+7	round7	eng-calc-prompt	A:X + 1 CALC ENG	ENG at CALC prompt

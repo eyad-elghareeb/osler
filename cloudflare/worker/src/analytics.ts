@@ -136,6 +136,11 @@ const PII_PATTERNS: Array<{ re: RegExp; replacement: string }> = [
   { re: /\b(password|passwd|pwd|secret|token|api[_-]?key|authorization)\b(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi, replacement: "$1$2[redacted]" },
   // Known credential prefixes (OpenAI-style, GitHub, AWS, Slack, Google).
   { re: /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g, replacement: "[redacted:key]" },
+  // Osler's own credentials: MCP API tokens and OAuth codes/clients.
+  // The generic base64url pattern above needs mixed case and a digit,
+  // so a token whose random part is lowercase+digits only survived it
+  // whole — the prefix is the reliable signal, as with the vendors.
+  { re: /\bosler_(?:mcp|ac|mc)_[A-Za-z0-9_-]{8,}\b/g, replacement: "[redacted:key]" },
   // UUIDs in paths/details are row ids (reset links, user ids) — grouping
   // by them is de-anonymisation, not analytics.
   { re: /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, replacement: "[redacted:id]" },

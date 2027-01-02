@@ -335,6 +335,12 @@ export function useNoteDraft() {
   const saveGenerationRef = React.useRef(0);
   const activeNoteRef = React.useRef<NoteRecord | null>(null);
   activeNoteRef.current = activeNote;
+  // The last version this editor loaded or saved itself - the baseline the
+  // external-change watch compares storage against. The store stamps a
+  // fresh updatedAt on every save, so without this the editor's own
+  // autosave + continued typing reads as another device's edit and the
+  // conflict banner stops autosave mid-sentence (QC flows r2).
+  const baselineRef = React.useRef<NoteRecord | null>(null);
 
   const updateActive = React.useCallback(
     (patch: Partial<NoteRecord>) => {
@@ -354,7 +360,7 @@ export function useNoteDraft() {
         const holder: { run?: Promise<boolean> } = {};
         const run = (async (): Promise<boolean> => {
           try {
-            await notesStore.save(next);
+            baselineRef.current = await notesStore.save(next);
             if (generation === saveGenerationRef.current) setSaveFailed(false);
             return true;
           } catch {
@@ -393,7 +399,7 @@ export function useNoteDraft() {
     if (!note) return true;
     setSaving(true);
     try {
-      await notesStore.save(note);
+      baselineRef.current = await notesStore.save(note);
       setSaveFailed(false);
       return true;
     } catch {
@@ -411,7 +417,7 @@ export function useNoteDraft() {
     if (!note) return;
     setSaving(true);
     try {
-      await notesStore.save(note);
+      baselineRef.current = await notesStore.save(note);
       setSaveFailed(false);
     } catch {
       setSaveFailed(true);
@@ -429,13 +435,17 @@ export function useNoteDraft() {
       setExternalChange(null);
       return;
     }
+    // A newly opened note resets the baseline to the version just loaded;
+    // from then on only this editor's own saves move it.
+    if (baselineRef.current?.id !== id) baselineRef.current = activeNoteRef.current;
     const check = async () => {
       const stored = await notesStore.get(id).catch(() => null);
       const open = activeNoteRef.current;
       if (!open || open.id !== id) return;
-      // Compare against the version this editor loaded, not the typing: the
-      // editor's own debounced save moves updatedAt too, and that is not news.
-      if (!stored || !isExternalNoteChange(open, stored)) return;
+      // Compare against the baseline (loaded / last own save), not the
+      // typing: the editor's own debounced save moves updatedAt too, and
+      // that is not news.
+      if (!stored || !isExternalNoteChange(open, stored, baselineRef.current)) return;
       setExternalChange((prev) => (prev && prev.updatedAt >= stored.updatedAt ? prev : stored));
     };
     void check();
@@ -448,7 +458,7 @@ export function useNoteDraft() {
     const stored = externalChange;
     if (!stored) return;
     await cancelPendingSave();
-    await notesStore.save(stored).catch(() => {});
+    baselineRef.current = await notesStore.save(stored).catch(() => stored);
     setActiveNote(stored);
     activeNoteRef.current = stored;
     setExternalChange(null);
@@ -472,6 +482,7 @@ export function useNoteDraft() {
       updatedAt: stored.updatedAt,
     };
     await notesStore.save(copy).catch(() => {});
+    baselineRef.current = stored;
     setActiveNote(stored);
     activeNoteRef.current = stored;
     setExternalChange(null);

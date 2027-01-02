@@ -224,7 +224,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("hex or", "MODE 4 pow hexF 0 S:3 2 0 hexF =", "000000FF"),
     ("dec not", "MODE 4 S:3 5 0 ) =", "-1"),
     ("dec neg", "MODE 4 S:3 6 1 ) =", "-1"),
-    ("bin digit rejected", "MODE 4 log 1 2 1 =", "0000000000000011"),
+    ("bin invalid digit entry", "MODE 4 log 1 2 1", "121"),
     ("hex prefix in dec", "MODE 4 S:3 down 2 hexF hexF + 1 =", "256"),
     ("dec prefix in bin", "MODE 4 log S:3 down 1 1 0 + 1 =", "0000000000001011"),
     ("bin prefix in dec", "MODE 4 S:3 down 3 1 0 1 0 =", "10"),

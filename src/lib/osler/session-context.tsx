@@ -30,6 +30,11 @@ import {
 } from "@/lib/osler/cloud";
 import { bootCanRevive } from "@/lib/osler/cloud/boot-restore";
 import { cloudAuthTicketFromHash } from "@/lib/osler/deep-link";
+import {
+  GOOGLE_HANDOFF_BIND_KEY,
+  cloudAuthBindFromHash,
+  googleHandoffBindMatches,
+} from "@/lib/osler/google-handoff";
 import { flushPendingTickets } from "@/lib/osler/support";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
 import { getConfig, isConfigCached, loadBootConfig, loadConfig } from "@/lib/osler/config";
@@ -349,8 +354,33 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     if (consumedTicketRef.current === ticket) return;
     consumedTicketRef.current = ticket;
 
+    // Only auto-consume a ticket this browser asked for: starting the
+    // flow stored a nonce (cloud.ts) and the callback echoes it in the
+    // fragment. A ticket link minted in someone else's browser carries
+    // their nonce or none — consuming it would sign this browser into
+    // their account (login CSRF). Refuse unspent, with the same error
+    // a burned ticket gets. The stored nonce is one-time either way.
+    const bind = cloudAuthBindFromHash(window.location.hash);
+    const bindOk = googleHandoffBindMatches(readLocal(GOOGLE_HANDOFF_BIND_KEY), bind, Date.now());
+    removeLocal(GOOGLE_HANDOFF_BIND_KEY);
+    if (!bindOk) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("cloudAuthError", "google");
+        history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}`);
+      } catch {
+        // ignore
+      }
+      try {
+        window.dispatchEvent(new CustomEvent("osler-cloud-auth-error", { detail: "expired" }));
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     let cancelled = false;
-    void consumeGoogleLogin(ticket)
+    void consumeGoogleLogin(ticket, bind)
       .then((session) => {
         if (cancelled) return;
         // Clear any stale guest identity on every cloud sign-in route,

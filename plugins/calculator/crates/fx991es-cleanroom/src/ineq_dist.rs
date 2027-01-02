@@ -508,7 +508,7 @@ mod tests {
     use crate::eval::format_value;
 
     fn solve(coeffs: &[f64], rel: Rel) -> Vec<String> {
-        solve_inequality(coeffs, rel, &|v| format_value(v, None, None, false, 0))
+        solve_inequality(coeffs, rel, &|v| format_value(v, None, None, false, None))
     }
     fn close(actual: f64, expected: f64) {
         assert!(
