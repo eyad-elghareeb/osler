@@ -32,12 +32,18 @@ const eq = (actual, expected, label) => {
   if (actual !== expected) failures.push(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 };
 
-for (const formula of ["=2+2", "+2+2", "-2+2", "@SUM(A1:A9)", " =2+2", "\t=2+2", "  -2+2"]) {
+for (const formula of ["=2+2", "+2+2", "-2+2", "@SUM(A1:A9)", "|2+2", "%2+2", " =2+2", "  -2+2", "\v=2+2", "\f+2+2", "\u00A0-2+2", "\uFEFF|2+2"]) {
   eq(csvCell(formula), `'${formula}`, `formula cell ${JSON.stringify(formula)} is inert`);
 }
-// A CR-leading cell is also quoted (it holds a line break); the apostrophe
-// still has to be the first character inside the quotes.
+// A CR/LF/tab-leading cell is also quoted (line break / tab separator);
+// the apostrophe still has to be the first character inside the quotes.
 eq(csvCell("\r@SUM(A1:A9)"), "\"'\r@SUM(A1:A9)\"", "CR-leading formula cell is inert");
+eq(csvCell("\n@SUM(A1:A9)"), "\"'\n@SUM(A1:A9)\"", "LF-leading formula cell is inert");
+eq(csvCell("\t=2+2"), "\"'\t=2+2\"", "tab-leading formula cell is inert and quoted");
+// Semicolon is the list separator in other Excel locales: unquoted,
+// `a;=2+2` would split into a second, live formula cell there.
+eq(csvCell("a;=2+2"), '"a;=2+2"', "semicolon cell is quoted, no separator split");
+eq(csvCell("a\t=2+2"), '"a\t=2+2"', "tab cell is quoted, no separator split");
 // Ordinary clinical text is untouched, and quoting still works.
 eq(csvCell("-5 mmHg"), "'-5 mmHg", "leading minus is text, not a formula (apostrophe is Excel's text marker)");
 eq(csvCell("What is 2+2?"), "What is 2+2?", "plain stem untouched");

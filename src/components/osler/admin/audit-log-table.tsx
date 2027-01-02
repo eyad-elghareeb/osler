@@ -152,7 +152,9 @@ export function AuditLogTable() {
         // Prefix spreadsheet formula starters so a crafted actor name or
         // detail string cannot execute when the CSV is opened in Excel/Sheets.
         const raw = String(v ?? "");
-        const safe = /^[ \t\r\n]*[=+\-@|%]/.test(raw) && !/^-\d+(\.\d+)?$/.test(raw) ? `'${raw}` : raw;
+        // Same starter/blank rule as the other CSV writers (\s covers
+        // CR/LF, VT, FF, NBSP, BOM — all trimmed by some reader).
+        const safe = /^\s*[=+\-@|%]/.test(raw) && !/^-\d+(\.\d+)?$/.test(raw) ? `'${raw}` : raw;
         return `"${safe.replace(/"/g, '""')}"`;
       };
       const lines = ["when,actor,action,target,detail"];

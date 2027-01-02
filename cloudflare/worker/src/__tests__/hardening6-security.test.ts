@@ -25,6 +25,16 @@ describe("exam CSV exports cannot carry spreadsheet formulas", () => {
     expect(csvEscape("%2+2")).toBe(`"'%2+2"`);
     expect(csvEscape("\r=2+2")).toBe(`"'\n=2+2"`);
     expect(csvEscape("\n@SUM(A1:A9)")).toBe(`"'\n@SUM(A1:A9)"`);
+    // The whole whitespace class counts as the blank run, not just
+    // space/tab/CR/LF: VT, FF, NBSP and BOM are trimmed by some reader
+    // before it decides a cell is a formula.
+    expect(csvEscape("\v=2+2")).toBe(`"'\v=2+2"`);
+    expect(csvEscape("\f+2+2")).toBe(`"'\f+2+2"`);
+    expect(csvEscape("\u00A0-2+2")).toBe(`"'\u00A0-2+2"`);
+    expect(csvEscape("\uFEFF|2+2")).toBe(`"'\uFEFF|2+2"`);
+    expect(csvEscape(" \t\n%2+2")).toBe(`"' \t\n%2+2"`);
+    // Whitespace in front of ordinary text is not a formula.
+    expect(csvEscape("\u00A0plain")).toBe(`"\u00A0plain"`);
     // Ordinary text and real numbers are untouched.
     expect(csvEscape("plain answer")).toBe(`"plain answer"`);
     expect(csvEscape(-5)).toBe(`"-5"`);

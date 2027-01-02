@@ -44,14 +44,21 @@ export interface CsvQuestion {
  *      as itself, the apostrophe is not displayed. This is the same rule
  *      the worker's exam CSV escape applies (exams.ts csvEscape) — the two
  *      formatters must not disagree about what a formula is.
+ *      The blank run is every whitespace character (`\s`), matching the
+ *      worker: CR/LF, vertical tab, form feed, NBSP and a BOM are all
+ *      trimmed by some spreadsheet reader before it decides a cell is a
+ *      formula.
  *   2. Quoting — a cell holding a comma, a quote or a newline is wrapped,
- *      with its quotes doubled.
+ *      with its quotes doubled. Semicolon and tab are quoted too: they are
+ *      the list/tab separators in other Excel locales and import modes, so
+ *      an unquoted `a;=2+2` would split into a second, live formula cell
+ *      there even though the comma never splits.
  */
 export function csvCell(value: string): string {
   if (value == null) return "";
   let str = String(value);
-  if (/^[ \t\r\n]*[=+\-@|%]/.test(str)) str = `'${str}`;
-  if (!/[",\n\r]/.test(str)) return str;
+  if (/^\s*[=+\-@|%]/.test(str)) str = `'${str}`;
+  if (!/[",\n\r;\t]/.test(str)) return str;
   return `"${str.replace(/"/g, '""')}"`;
 }
 

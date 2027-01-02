@@ -2564,12 +2564,14 @@ export async function sweepExpiredExamAttempts(env: ExamEnv): Promise<void> {
  *  with an apostrophe: written answers and display names are
  *  student-controlled text landing in an admin's spreadsheet, where a
  *  leading one of those can be read as a formula, not text (spreadsheet
- *  formula safety). The blank run includes CR/LF, which the newline
- *  normalisation above would otherwise turn into a clean line break in
- *  front of the starter. Real numbers stay numeric. */
+ *  formula safety). The blank run is every whitespace character (\s), not
+ *  just space/tab: CR/LF (which the newline normalisation above turns into
+ *  a clean line break in front of the starter), vertical tab, form feed,
+ *  NBSP and a BOM are all trimmed by some spreadsheet reader before it
+ *  decides a cell is a formula. Real numbers stay numeric. */
 export function csvEscape(value: unknown): string {
   const text = String(value ?? "").replaceAll('"', '""').replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-  const formula = typeof value === "string" && /^[ \t\r\n]*[=+\-@|%]/.test(text);
+  const formula = typeof value === "string" && /^\s*[=+\-@|%]/.test(text);
   return `"${formula ? "'" : ""}${text}"`;
 }
 
