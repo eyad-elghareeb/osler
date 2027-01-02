@@ -171,7 +171,10 @@ export function installLocalPlugin(
 }
 export function setPluginSurfaces(
   pluginId: string,
-  surfaces: Partial<{ search: boolean; contextMenu: boolean; dashboard: boolean; navigation: boolean; quizTheme: boolean }>,
+  surfaces: Partial<{
+    search: boolean; contextMenu: boolean; dashboard: boolean; navigation: boolean; quizTheme: boolean;
+    questionActions: boolean; flashcardActions: boolean; lessonToolbar: boolean; commandPalette: boolean;
+  }>,
 ): Promise<{ install: unknown }> {
   return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/surfaces`,
     jsonInit("PATCH", surfaces)));

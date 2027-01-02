@@ -41,6 +41,7 @@ import {
   warmRoute,
   servedMisses,
 } from "./lib/harness.mjs";
+import { failNoChrome } from "./lib/chrome.mjs";
 import { apiMisses, callBursts, makeWorld } from "./lib/world.mjs";
 import { dialogOrigins, resetDialogOrigins } from "./lib/dialogs.mjs";
 // Loaded dynamically, not statically: a spec that throws at import time - a
@@ -145,10 +146,7 @@ if (flag("--list")) {
   process.exit(0);
 }
 
-if (!chromeAvailable()) {
-  console.log("ui: no Chrome. Set CHROME_PATH to a Chrome binary.");
-  process.exit(0);
-}
+if (!chromeAvailable()) failNoChrome("ui");
 
 const ctx = {
   assertNoErrors,

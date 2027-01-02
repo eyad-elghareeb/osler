@@ -2,7 +2,7 @@
 /**
  * Scaffold and pack an Osler plugin source (offline, local files only).
  *
- *   node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]
+ *   node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook|question|flashcard|article|command-palette]
  *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --index <index.json> --manifest-url <github-raw-url>
  *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
  *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --print-sha
@@ -33,7 +33,7 @@ function help() {
   console.log(`Scaffold and pack an Osler plugin source (offline).
 
 Usage:
-  node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]
+  node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook|question|flashcard|article|command-palette]
   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --index <index.json> --manifest-url <github-raw-url>
   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --print-sha
@@ -152,6 +152,23 @@ function init(dir, id, name, surfaces = ["all"]) {
       id: `${id}.flag-question`, slot: "context.menu",
       label: L("Flag this question", "علّم على السؤال ده"),
       kind: "progress", target: "flag",
+    });
+  }
+  // Contextual action surfaces: one page action per slot, each with
+  // its own permission. Question/flashcard actions render only after
+  // the answer is revealed / the card is flipped, never in exams.
+  for (const [surface, slot, permission] of [
+    ["question", "question.actions", "ui.questionActions"],
+    ["flashcard", "flashcard.actions", "ui.flashcardActions"],
+    ["article", "lesson.toolbar", "ui.lessonToolbar"],
+    ["command-palette", "command.palette", "ui.commandPalette"],
+  ]) {
+    if (!want(surface)) continue;
+    permissions.add(permission);
+    actions.push({
+      id: `${id}.${surface}`, slot,
+      label: L(`Open ${name}`, `افتح ${name}`),
+      kind: "page", target: `${id}.page`,
     });
   }
   if (want("quiz-theme")) {
@@ -339,7 +356,7 @@ function main(argv) {
     // (contains a slash) is used as given, for scaffolding elsewhere.
     const dir = argv[1].includes("/") ? argv[1] : join("plugins", argv[1]);
     const surface = opt("--surface") ?? "all";
-    const known = ["all", "page", "search", "context-menu", "dashboard", "navigation", "quiz-theme", "progress", "webhook"];
+    const known = ["all", "page", "search", "context-menu", "dashboard", "navigation", "quiz-theme", "progress", "webhook", "question", "flashcard", "article", "command-palette"];
     if (!known.includes(surface)) {
       console.error(`--surface must be one of ${known.join(", ")}`);
       return 2;

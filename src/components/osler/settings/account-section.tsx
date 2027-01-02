@@ -487,7 +487,7 @@ export function AccountSettingsSection() {
       {/* Account Overview Header */}
       <Card className="p-5">
         <div className="flex items-center gap-3 sm:gap-4">
-          <div className="size-12 sm:size-14 rounded-full bg-gradient-to-br from-primary to-primary/60 flex items-center justify-center text-xl font-bold text-primary-foreground shrink-0 shadow-e1">
+          <div className="size-12 sm:size-14 rounded-full bg-primary flex items-center justify-center text-xl font-bold text-primary-foreground shrink-0">
             {account.user.displayName.slice(0, 2).toUpperCase()}
           </div>
           <div className="flex-1 min-w-0">

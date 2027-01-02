@@ -10,7 +10,7 @@ the machine-readable schemas is the whole surface:
   (study-timer page + settings + webhook action + `receiver.mjs`)
 - Offline validator: `node scripts/validate-plugin-manifest.mjs <manifest> --index <index>`
 - Step-by-step authoring guide (templates per surface): [`plugin-authoring.md`](plugin-authoring.md)
-- Scaffold/pack: `npm run plugin:init -- <name> [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]` (scaffolds `plugins/<name>/`) · `npm run plugin:pack -- plugins/<name> --zip <plugin.zip>` (local file; the folder root is the package) · `npm run plugin:pack -- plugins/<name> --index <index> --manifest-url <raw-url>` (GitHub source)
+- Scaffold/pack: `npm run plugin:init -- <name> [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook|question|flashcard|article|command-palette]` (scaffolds `plugins/<name>/`) · `npm run plugin:pack -- plugins/<name> --zip <plugin.zip>` (local file; the folder root is the package) · `npm run plugin:pack -- plugins/<name> --index <index> --manifest-url <raw-url>` (GitHub source)
 - Skill: [`../skills/osler-plugin-authoring/SKILL.md`](../skills/osler-plugin-authoring/SKILL.md)
 - Worker source of truth: `cloudflare/worker/src/plugin-platform.ts`
   (validation) and `cloudflare/worker/src/plugins.ts` + `anki.ts` (routes).
@@ -128,6 +128,10 @@ never emit.)
 | `ui.dashboard` | live | ≤1 host-rendered card; opt-in extra, starts hidden, student shows/reorders in Settings → Dashboard |
 | `ui.navigation` | live | ≤1 page in navigation (desktop Plugins group, mobile Learn hub; never a 5th mobile tab; ≤3 shown across plugins) |
 | `ui.quizTheme` | live | ≤5 declarative quiz themes (numeric OKLCH tokens + layout enums, contrast-validated); student selects in quiz settings, snapshot pinned at session start, install never auto-applies |
+| `ui.questionActions` | live | ≤3 actions beside a question, rendered only after the answer is revealed (tutor/review), never in a timed or official exam; context is question/pack ids only |
+| `ui.flashcardActions` | live | ≤3 actions beside a flashcard, rendered only after the card is flipped; context is card/pack ids only |
+| `ui.lessonToolbar` | live | ≤3 actions in the article reader toolbar; context is the article path (percent-encoded) only |
+| `ui.commandPalette` | live | ≤3 command rows in global search, matched locally by label; no context |
 | `progress.read` | live | Aggregate-first QBank progress (totals, then ≤50 scoped records); no content bodies |
 | `progress.write` | live, separate consent | Semantic ops only (`setFlagged`/`setDismissed`/`recordReview`), student-confirmed, capped, audited, undoable; never correctness/attempts/timestamps/exam |
 | `network.declared` | live (allowlist) | Gates link actions, page link blocks and webhook hosts. **No Osler proxy and no client fetch helper** |
@@ -141,8 +145,11 @@ never emit.)
 | --- | --- |
 | `settings.sections` | live — buttons in the plugin's settings modal |
 | `context.menu` | live — ≤3 items below a separator; page/link/webhook/progress kinds (plus a host `widget` action for official plugins, e.g. the calculator opens its floating surface; no selection is passed); selection only with `ui.contextSelection` + per-send preview |
-| `question.actions`, `flashcard.actions` | **declared-only for community plugins** — the only in-context action is the hardcoded official Anki export; generic plugin actions are not rendered in quiz/flashcard context and receive no question/card context from those surfaces |
-| `dashboard.widgets`, `navigation`, `command.palette`, `lesson.toolbar`, `admin.cohortTabs` | **declared-only** action slots — dashboard/navigation surfaces are `contributes.dashboardCards` / `pages[].navigation`, not these slots |
+| `question.actions` | live — ≤3 per plugin in the question toolbar menu, **only after the answer is revealed** (tutor mode or review; the button stays disabled before that) and never while a restricted (timed/official exam) session runs; page/link/event/progress kinds plus official host widgets; context is `{questionRef, packUid}` ids only, and link/event/progress actions confirm first naming the plugin and destination |
+| `flashcard.actions` | live — ≤3 per plugin in the flashcard study header, **only after the card is flipped**; page/link/event kinds plus official host widgets (progress writes belong to questions); context is `{cardId, packUid}` ids only |
+| `lesson.toolbar` | live — ≤3 per plugin in the article reader toolbar (desktop header, mobile floating toolbar, floating article modal); page/link/event kinds; context is `{articleRef}` (percent-encoded article path) only — never the article body or a selection |
+| `command.palette` | live — ≤3 per plugin as command rows in global search (including the Spotlight variant, same panel), matched locally by label/description/plugin name, ≤4 rows shown; page/link/event kinds plus official host widgets; no context |
+| `dashboard.widgets`, `navigation`, `admin.cohortTabs` | **declared-only** action slots — dashboard/navigation surfaces are `contributes.dashboardCards` / `pages[].navigation`, not these slots |
 | `floating.widgets` | live for official plugins only — a `widget` action naming a host widget (`target: "pomodoro"` floating timer, `target: "calculator"` floating scientific calculator, also reachable from `context.menu` and `settings.sections`), rendered by Osler's own surfaces when the student installs and enables it. Community manifests cannot claim the `osler.` namespace or a `widget` action (validation refuses both), and no third-party code runs in the page |
 | `notes.actions` | live for the official drawing plugin only — a `widget` action naming the host surface (`target: "excalidraw"`), rendered by Osler's own lazy Excalidraw editor as drawing pages inside Notes when the student installs and enables it. Same first-party-only validation as `floating.widgets`; the scene lives in `plugin.data` (1 MiB total, chunked under the 64 KiB per-value cap), images/embeds/libraries are off, and uninstalling deletes the drawings. See [`plugins/excalidraw/NOTES-SPIKE.md`](../plugins/excalidraw/NOTES-SPIKE.md) |
 
@@ -153,11 +160,23 @@ that plugin's own webhooks, `progress` runs one semantic progress op
 question in context), `anki-export` scrolls to the Anki link card.
 `destructive: true` and every `progress` action require an explicit
 in-UI confirmation; the server refuses `confirm` ≠ true. Surface
-invocations carry `context.surface` (`search|dashboard|contextMenu`)
+invocations carry `context.surface`
+(`search|dashboard|contextMenu|question|flashcard|lesson|commandPalette`)
 and the server re-checks that surface's permission, the student's
 per-surface toggle, **and that the action lives on that surface**
 (search/dashboard actions are bound by the item/card referencing them;
-context-menu actions by their slot). An omitted surface means the
+context-menu and contextual actions by their slot, via the one
+`PLUGIN_ACTION_SURFACES` registry). Context is identifiers only and
+only the keys the invoking surface owns (question: `questionRef` +
+`packUid`; flashcard: `cardId` + `packUid`; article: `articleRef`;
+command palette: none); cohort/semester ids are never taken from the
+client. The restricted-session gate is client-side (the host never
+renders contextual surfaces during a timed/official attempt, and
+re-checks at tap time); progress writes additionally refuse exam
+records server-side. There is still no server-side active-exam
+signal, so a crafted API call by the student themself is bounded by
+consent, toggles and kind checks, not by exam state — the same
+documented residual as the context menu. An omitted surface means the
 Settings card: only `settings.sections` actions (and official host
 widgets) run that way. Declared-only slots never execute through the
 API, and every action kind re-checks its consented permission
@@ -173,7 +192,7 @@ selection or render.
 | `plugin.installed` | live, scoped to the installed plugin | `{pluginId, version}` |
 | `plugin.updated` | live, scoped | `{pluginId, version}` |
 | `plugin.enabled` / `plugin.disabled` | live, scoped | `{pluginId}` |
-| `plugin.action` | live, scoped (webhook-kind actions emit their declared target event instead) | `{pluginId, actionId, …context}` — context is an allowlist (`questionRef`, `packUid`, `cardId`, `cohortId`, `semesterId`, charset/length-checked); from the Settings card it is empty |
+| `plugin.action` | live, scoped (webhook-kind actions emit their declared target event instead) | `{pluginId, actionId, …context}` — context is a per-surface allowlist (`questionRef`/`packUid`, `cardId`/`packUid`, or `articleRef`; charset/length-checked, never cohort/semester from the client); from the Settings card and command palette it is empty |
 | `anki.exported` | live, broadcast to every enabled plugin declaring it | `{reservationId, created, copy, updated, skipped, failed, free, paid}` or `{reservationId, apkg, free, paid}` — counts only |
 | `content.published` | **never emitted to plugins** | — |
 | `user.registered` | **never emitted to plugins** | — |
@@ -274,7 +293,7 @@ allowed and ignored by the Worker. Full field rules are in
   closed) — a dedicated field-encryption secret with re-encryption is
   the remaining migration.
 - `storageQuotaBytes`: 0–1 MiB, default 256 KiB (`plugin.data` total).
-- `contributes.actions` ≤50 (context-menu ≤3), `pages` ≤20 (blocks ≤50,
+- `contributes.actions` ≤50 (context-menu and each contextual slot ≤3), `pages` ≤20 (blocks ≤50,
   navigation ≤1), `settings` ≤50 (stored values ≤32 KiB total; labels
   asking for passwords/one-time codes/payment or ID credentials refuse),
   `searchItems` ≤10, `dashboardCards` ≤1, `quizThemes` ≤5,
@@ -298,7 +317,12 @@ allowed and ignored by the Worker. Full field rules are in
   must be unique.
 - Permission requirements: actions→`ui.action`, pages→`ui.page`,
   navigation pages→`ui.navigation`, searchItems→`ui.search`,
-  context-menu actions→`ui.contextMenu`, dashboardCards→`ui.dashboard`,
+  context-menu actions→`ui.contextMenu`, question/flashcard/article/
+  command-palette actions→`ui.questionActions`/`ui.flashcardActions`/
+  `ui.lessonToolbar`/`ui.commandPalette` (the export kind is the
+  exception: its consent is the export permission and it keeps its dedicated
+  host button, never the generic menu; progress actions run only from
+  `question.actions` or the context menu), dashboardCards→`ui.dashboard`,
   quizThemes→`ui.quizTheme`, progress actions→`progress.write`,
   settings→`plugin.settings`, webhookEvents→`webhooks.send`,
   domains→`network.declared`, `anki` exporter / `anki-export` action→
@@ -393,7 +417,7 @@ audit-logged (settings audit records keys only, never values/secrets).
 | `POST /v1/plugins/preview` | `{sourceId, pluginId}` → catalog entry + `trustAllowed`, `revoked`, `updateReasons[]`, `addedPermissions[]`, `requiresProgressWriteConfirm`, `existingInstall{sourceId,sourceUrl,version,enabled,sameSource}` |
 | `POST /v1/plugins/local/preview` | `{fileName, manifest}` → consent entry (`sourceKind:"local"`, `updateReasons`, `addedPermissions`, `existingInstall`); `400 invalid_manifest/reserved_plugin_id/invalid_local_file` |
 | `POST /v1/plugins/local/install` | `{fileName, manifest, manifestHash, acceptedPermissions[], confirmCarryover?, confirmUpdate?, confirmProgressWrite?}` → install; carry-over confirmation required over any existing install, update confirmation on any security diff, progress-write confirmation when declared |
-| `PATCH /v1/plugins/:id/surfaces` | `{search?, contextMenu?, dashboard?, navigation?, quizTheme?}` → `{install}` (per-surface toggles) |
+| `PATCH /v1/plugins/:id/surfaces` | `{search?, contextMenu?, dashboard?, navigation?, quizTheme?, questionActions?, flashcardActions?, lessonToolbar?, commandPalette?}` → `{install}` (per-surface toggles) |
 | `GET /v1/plugins/:id/progress` | `progress.read` → `{summary}`; `?records=1&limit≤50` adds scoped records |
 | `POST /v1/plugins/:id/progress/write` | `progress.write`, `{ops:[{op,uid,qid,value?}], confirm:true}` ≤50 ops (exact duplicates deduped; ops on one record accumulate) → `{written, writeId}`; extra fields (correct/attempts/…) refuse; exam records refuse; scoped records match only their own cohort/semester |
 | `POST /v1/plugins/:id/progress/undo` | Restores the newest write snapshot (≤20 kept) → `{restored, skipped}`; a key is restored only while it still equals what the plugin wrote (newer student progress is skipped, never clobbered); corrupt snapshot `409 progress_undo_corrupt` |
@@ -517,9 +541,13 @@ per-student revoke picker — revocation is by plugin id for everyone.
 - Known limits: sources are GitHub-raw or a local file (no other remote
   host, no local auto-update, package files beyond the manifest are not
   installed); no plugin code/UI sandbox; no token/MCP door; settings/data
-  have no maker-side consumer; generic question/flashcard-context actions
-  and the remaining declared-only slots stay declared-only (and never
-  execute through the API); `content.published` / `user.registered`
+  have no maker-side consumer; the remaining declared-only slots
+  (`dashboard.widgets`, `navigation`, `admin.cohortTabs`, #1179) and
+  generic notes-editor actions (#1177) stay declared-only (and never
+  execute through the API); share/export/import hooks are likewise
+  deferred (#1178); contextual surfaces never render before the
+  answer/card is revealed or during a restricted session, but that
+  gate is client-side (no server-side active-exam signal yet); `content.published` / `user.registered`
   never emit and community manifests declaring them — or the four
   declared-only permissions — are refused at validation; offline modes
   are labels; catalog cache up to 60 s;

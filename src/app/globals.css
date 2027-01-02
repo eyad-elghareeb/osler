@@ -2069,8 +2069,8 @@ button.osler-stretched-link::after {
   /* --tap stands alone: it sizes the target without forcing opacity, so a
    * disabled action can carry it and stay hidden. */
   .osler-hover-reveal--tap {
-    min-width: 2.25rem;
-    min-height: 2.25rem;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
   }
 }
 

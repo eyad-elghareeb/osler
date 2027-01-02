@@ -102,6 +102,10 @@ export function manifestSurfaces(manifest: PluginManifest): string[] {
   if (perms.has("ui.dashboard") && (c.dashboardCards?.length ?? 0)) surfaces.push("dashboard");
   if (perms.has("ui.navigation") && c.pages.some((page) => page.navigation)) surfaces.push("navigation");
   if (perms.has("ui.quizTheme") && (c.quizThemes?.length ?? 0)) surfaces.push("quizTheme");
+  if (perms.has("ui.questionActions") && c.actions.some((a) => a.slot === "question.actions")) surfaces.push("questionActions");
+  if (perms.has("ui.flashcardActions") && c.actions.some((a) => a.slot === "flashcard.actions")) surfaces.push("flashcardActions");
+  if (perms.has("ui.lessonToolbar") && c.actions.some((a) => a.slot === "lesson.toolbar")) surfaces.push("lessonToolbar");
+  if (perms.has("ui.commandPalette") && c.actions.some((a) => a.slot === "command.palette")) surfaces.push("commandPalette");
   if (perms.has("plugin.settings") && c.settings.length) surfaces.push("settings");
   return surfaces;
 }

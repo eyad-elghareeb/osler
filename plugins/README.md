@@ -144,8 +144,9 @@ bypass:
   are Osler's own UI, so only `osler.*` manifests may declare them,
   each in its fixed slot (`HOST_WIDGET_SLOTS`). A community plugin
   gets every declarative surface instead (pages, actions, search,
-  context menu, dashboard, navigation, quiz theme, progress,
-  webhooks, settings, data).
+  context menu, dashboard, navigation, quiz theme, question/
+  flashcard/article/command-palette actions, progress, webhooks,
+  settings, data).
 - A few host endpoints/UI sections exist for a specific official
   surface (Anki content export, calculator firmware settings, upsilon embed settings,
   excalidraw drawing data, my-content local library page/session/search) and are gated on that plugin being
@@ -155,7 +156,7 @@ bypass:
 
 `_host/` is the code that renders and runs **any** plugin: manifest
 types, the client API, surface dispatch (search/context-menu/
-dashboard/navigation/actions), the local ZIP reader, the plugin page
+dashboard/navigation/contextual actions), the local ZIP reader, the plugin page
 and dashboard card. It lives beside the plugins so the whole plugin
 system is in one place, but it is site code — it has no manifest and
 cannot be installed, packed or uninstalled. Site code imports it as

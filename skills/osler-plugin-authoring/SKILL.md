@@ -24,14 +24,21 @@ runtime in `plugins/_host/`, not a plugin).
   no JS/HTML/CSS/SVG/iframe/font/image URL/selector/template anywhere.
   Live surfaces: settings modal + pages, navigation page (≤1), search
   items (≤10), context menu (≤3; selection needs `ui.contextSelection` +
-  per-send preview), dashboard card (≤1, opt-in hidden), quiz theme
+  per-send preview), contextual actions (≤3 per slot:
+  `question.actions`/`ui.questionActions` only after the answer is
+  revealed and never in timed/official exams,
+  `flashcard.actions`/`ui.flashcardActions` only after flip,
+  `lesson.toolbar`/`ui.lessonToolbar` in the article toolbar,
+  `command.palette`/`ui.commandPalette` as global-search commands;
+  context is ids only, link/event/progress confirm first),
+  dashboard card (≤1, opt-in hidden), quiz theme
   (≤5, numeric OKLCH + layout enums, contrast-validated, never
   auto-applied), progress read (aggregate-first) and progress write
   (separate permission/checkbox, semantic ops only, audited/undoable,
   never correctness/exam). Do not promise declared-only surfaces:
   `export.content`, `import.content`, `notifications.send`,
-  `ai.provider`; action slots other than `settings.sections` /
-  `context.menu` (question/flashcard context is Anki-only);
+  `ai.provider`; action slots `dashboard.widgets` / `navigation` /
+  `admin.cohortTabs` and generic notes-editor actions;
   `content.published` / `user.registered` events; offline
   cache/queue/crdt; settings/data consumption by the maker (no token
   API, session-only routes, no MCP).
@@ -46,7 +53,7 @@ runtime in `plugins/_host/`, not a plugin).
 
 ```bash
 npm run plugin:init -- my-plugin --id com.example.my-plugin --name "My plugin"
-#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page
+#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page|question|flashcard|article|command-palette
 # edit manifest.json (EN+AR, real domains, minimal permissions)
 node scripts/validate-plugin-manifest.mjs plugins/my-plugin/manifest.json
 # local ZIP (manifest.json + README + LICENSE only, <=512 KiB):
@@ -71,7 +78,8 @@ Validator green on manifest+index; receiver verifies HMAC over
 consent card matches the manifest (permissions/domains/license/source/
 surfaces, progress-write checkbox); every declared surface checked as a
 student (search, context menu, dashboard settings, navigation, quiz
-settings, settings modal toggles); test webhook + action deliver;
+settings, revealed question, flipped flashcard, article toolbar,
+search command, settings modal toggles); test webhook + action deliver;
 update parks or applies as documented in
 `docs/plugins.md` §Source index. Never touch `main`/production or the
 live student instance for plugin testing — local/TEST only.

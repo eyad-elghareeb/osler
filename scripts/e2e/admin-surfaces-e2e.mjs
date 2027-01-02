@@ -30,6 +30,7 @@
  *      direction is rtl — not merely that Arabic strings are present.
  */
 import { mkdirSync } from "node:fs";
+import { failNoChrome, resolveChrome } from "./lib/chrome.mjs";
 import { chromium } from "playwright-core";
 
 const BASE = process.env.BASE_URL;
@@ -74,7 +75,7 @@ async function firstVisible(scope, selectors, timeout = 4000) {
 
 const browser = await chromium.launch({
   headless: !process.env.HEADED,
-  executablePath: process.env.CHROME_PATH || undefined,
+  executablePath: resolveChrome() ?? failNoChrome("admin-surfaces"),
 });
 
 try {

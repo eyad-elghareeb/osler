@@ -25,10 +25,11 @@
  * than the whole window.
  */
 import { spawn } from "node:child_process";
+import { failNoChrome, resolveChrome } from "./lib/chrome.mjs";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const CHROME = process.env.CHROME_PATH || "/usr/bin/google-chrome";
+const CHROME = resolveChrome();
 const PORT = Number(process.env.E2E_PORT || 3100);
 const BASE = process.env.E2E_BASE_URL || `http://localhost:${PORT}`;
 const args = process.argv.slice(2);
@@ -41,10 +42,7 @@ const limit = limitArg >= 0 ? Number(args[limitArg + 1]) : null;
 const timeoutArg = args.indexOf("--route-timeout");
 const routeTimeout = timeoutArg >= 0 ? Number(args[timeoutArg + 1]) : 60_000;
 
-if (!existsSync(CHROME)) {
-  console.log(`routes: no Chrome at ${CHROME}. Set CHROME_PATH to a Chrome binary.`);
-  process.exit(0);
-}
+if (!CHROME) failNoChrome("routes");
 
 const config = {
   cloud: { enabled: true, apiUrl: "same-origin", syncQbank: true, syncFlashcards: true, syncContent: true, turnstileSiteKey: "" },

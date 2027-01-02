@@ -83,7 +83,7 @@ export interface SearchResult {
     | { type: "video"; id: string; nodeUid: string }
     | { type: "note"; id: string }
     | { type: "setting"; section: string }
-    | { type: "plugin"; pluginId: string; actionId: string }
+    | { type: "plugin"; pluginId: string; actionId: string; surface?: "search" | "commandPalette" }
     | { type: "my-content"; itemId: string; itemKind: "question" | "article" }
     | { type: "nav"; view: string };
   /** The question's site-wide number, when the hit carries one. The panel

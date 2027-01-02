@@ -125,6 +125,7 @@ import {
 } from "./constants";
 import { AnkiExportDialog } from "@plugins/anki/src/deck-export-dialog";
 import { AnkiExportDialog as PluginAnkiExportDialog } from "@plugins/anki/src/export-dialog";
+import { PluginActionMenu } from "@plugins/_host/action-menu";
 import { ankiExportVisible, getAnkiStatus, type AnkiRef } from "@plugins/_host";
 import { RateButton } from "./rate-button";
 import { useDeckDueCounts, useReviewTick } from "./hooks";
@@ -2310,6 +2311,12 @@ function FlashcardStudioInner({
               <Download className="size-3.5" />
             </button>
           ) : null}
+          <PluginActionMenu
+            surface="flashcard"
+            disabled={!flipped}
+            disabledTitle={t("plugins.actionsAfterReveal")}
+            context={{ packUid: currentDeckUid || studyNode?.uid, cardId: currentCard.reviewId }}
+          />
           {/* Card settings — typography, layout and the repeat algorithm. Icon-only
               below `sm` because the header row is tight on a phone; the label
               appears once there is room. */}

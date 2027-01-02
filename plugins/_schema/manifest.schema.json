@@ -85,6 +85,10 @@
           "progress.write",
           "ui.quizTheme",
           "ui.contextSelection",
+          "ui.questionActions",
+          "ui.flashcardActions",
+          "ui.lessonToolbar",
+          "ui.commandPalette",
           "network.declared",
           "webhooks.send",
           "notifications.send",
@@ -159,7 +163,7 @@
                   "notes.actions",
                   "context.menu"
                 ],
-                "description": "Live generic slots: settings.sections and context.menu (max 3, ui.contextMenu). floating.widgets/notes.actions are official host widgets. Others declared-only."
+                "description": "Live generic slots: settings.sections, context.menu (max 3, ui.contextMenu), question.actions (max 3, ui.questionActions; shown only after the answer is revealed, never in timed/official exams), flashcard.actions (max 3, ui.flashcardActions; after the card is flipped), lesson.toolbar (max 3, ui.lessonToolbar; article reader toolbar) and command.palette (max 3, ui.commandPalette; global search command rows). floating.widgets/notes.actions are official host widgets. dashboard.widgets/navigation/admin.cohortTabs are declared-only."
               },
               "label": {
                 "$ref": "#/$defs/localized"
