@@ -37,6 +37,21 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 has("src/app/globals.css", "width: 32px;\n  height: 32px;", "toolbar item size");
 
+/* Milkdown's own labels (QC r7): Crepe's heading selector, slash-menu
+ * groups, link placeholder and image caption shipped English inside the
+ * Arabic notes editor. They are named through t() now, in both dicts. */
+has("src/components/osler/milkdown-editor.tsx", "headingOptions: [", "heading selector labelled");
+has("src/components/osler/milkdown-editor.tsx", 't("editor.toolbar.paragraph")', "paragraph label translated");
+has("src/components/osler/milkdown-editor.tsx", "textGroup: {", "slash text group labelled");
+has("src/components/osler/milkdown-editor.tsx", "advancedGroup: {", "slash advanced group labelled");
+has("src/components/osler/milkdown-editor.tsx", 'inputPlaceholder: t("editor.link.placeholder")', "link placeholder translated");
+has("src/components/osler/milkdown-editor.tsx", 'blockCaptionPlaceholderText: t("editor.imageCaption")', "image caption translated");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  for (const key of ["editor.toolbar.paragraph", "editor.toolbar.headingLevel", "editor.slash.text", "editor.slash.list", "editor.slash.advanced", "editor.link.placeholder", "editor.imageCaption", "editor.imagePasteLink"]) {
+    has(dict, `"${key}"`, `${key} translated`);
+  }
+}
+
 /* Study plan: primary fill follows the first actionable slice. */
 has("src/components/osler/study-plan.tsx", 'variant={plan.due > 0 ? "default" : "outline"}', "plan due primary");
 has("src/components/osler/study-plan.tsx", 'variant={plan.due === 0 && plan.weak > 0 ? "default" : "outline"}', "plan weak primary");

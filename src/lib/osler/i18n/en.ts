@@ -4032,7 +4032,6 @@ export const en = {
     "editor.placeholder.note": "Write your note in markdown…",
     "editor.placeholder.article": "# Article title\n\nWrite your article in **Markdown**…",
     "editor.uploadImage": "Upload image",
-    "editor.uploading": "Uploading…",
     "editor.mermaid.previewLabel": "Preview",
     "editor.mermaid.previewLoading": "Rendering diagram…",
     "editor.mermaid.previewEdit": "Edit",
@@ -4094,6 +4093,14 @@ export const en = {
     "editor.toolbar.math": "Math",
     "editor.toolbar.quote": "Quote",
     "editor.toolbar.divider": "Divider",
+    "editor.toolbar.paragraph": "Paragraph",
+    "editor.toolbar.headingLevel": "Heading {n}",
+    "editor.slash.text": "Text",
+    "editor.slash.list": "List",
+    "editor.slash.advanced": "Advanced",
+    "editor.link.placeholder": "Paste link…",
+    "editor.imageCaption": "Write image caption",
+    "editor.imagePasteLink": "or paste link",
 
     // ── JSON code editor ──────────────────────────────────────────────────
     

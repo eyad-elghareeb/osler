@@ -405,8 +405,12 @@ function InnerMilkdownEditor({
           blockOnUpload: handleImageUpload,
           inlineOnUpload: handleImageUpload,
           proxyDomURL: resolveImageSrc,
-          blockUploadPlaceholderText: t("editor.uploading"),
-          inlineUploadPlaceholderText: t("editor.uploading"),
+          blockUploadPlaceholderText: t("editor.imagePasteLink"),
+          inlineUploadPlaceholderText: t("editor.imagePasteLink"),
+          blockCaptionPlaceholderText: t("editor.imageCaption"),
+        },
+        [Crepe.Feature.LinkTooltip]: {
+          inputPlaceholder: t("editor.link.placeholder"),
         },
         // Mermaid code blocks render inline as diagrams. Only enabled when
         // mermaid support is on; for every other language renderPreview
@@ -428,6 +432,16 @@ function InnerMilkdownEditor({
         // the Insert group when mermaid support is on.
         [Crepe.Feature.TopBar]: enableTopBar
           ? {
+              // Crepe's heading selector ships English labels ("Paragraph",
+              // "Heading 1"…); name them in the UI language (QC r7: the
+              // Arabic notes editor showed the English selector and menu).
+              headingOptions: [
+                { label: t("editor.toolbar.paragraph"), level: null },
+                ...[1, 2, 3, 4, 5, 6].map((level) => ({
+                  label: t("editor.toolbar.headingLevel", { n: level }),
+                  level,
+                })),
+              ],
               buildTopBar: (builder) => {
                 if (enableMermaid) {
                   builder.getGroup("insert").addItem("mermaid", {
@@ -462,6 +476,34 @@ function InnerMilkdownEditor({
             }
           : undefined,
         [Crepe.Feature.BlockEdit]: {
+          // The slash menu's built-in groups ship English labels too;
+          // name every group and item in the UI language (same QC r7
+          // fault as the top-bar heading selector above).
+          textGroup: {
+            label: t("editor.slash.text"),
+            text: { label: t("editor.slash.text") },
+            h1: { label: t("editor.toolbar.headingLevel", { n: 1 }) },
+            h2: { label: t("editor.toolbar.headingLevel", { n: 2 }) },
+            h3: { label: t("editor.toolbar.headingLevel", { n: 3 }) },
+            h4: { label: t("editor.toolbar.headingLevel", { n: 4 }) },
+            h5: { label: t("editor.toolbar.headingLevel", { n: 5 }) },
+            h6: { label: t("editor.toolbar.headingLevel", { n: 6 }) },
+            quote: { label: t("editor.toolbar.quote") },
+            divider: { label: t("editor.toolbar.divider") },
+          },
+          listGroup: {
+            label: t("editor.slash.list"),
+            bulletList: { label: t("editor.toolbar.bulletList") },
+            orderedList: { label: t("editor.toolbar.orderedList") },
+            taskList: { label: t("editor.toolbar.taskList") },
+          },
+          advancedGroup: {
+            label: t("editor.slash.advanced"),
+            image: { label: t("editor.toolbar.image") },
+            codeBlock: { label: t("editor.toolbar.codeBlock") },
+            table: { label: t("editor.toolbar.table") },
+            math: { label: t("editor.toolbar.math") },
+          },
           // Minimize the block handle offset so it sits close to the
           // text (just inside the editor card's left padding). The
           // default offset of 16 pushes it too far left for a compact
