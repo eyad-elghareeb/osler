@@ -18,6 +18,7 @@
  */
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
 import { isCalendarDate } from "./core";
+import { validDisplayName } from "./request-helpers";
 
 export interface CohortRow {
   id: string;
@@ -81,7 +82,7 @@ function label(raw: Record<string, unknown>, fallback: string): Parsed<string> {
   if (raw.label === undefined || raw.label === null) return { ok: true, value: fallback };
   if (typeof raw.label !== "string") return { ok: false, error: "label must be a string" };
   const value = raw.label.trim();
-  if (!value || value.length > 80) return { ok: false, error: "label must contain 1-80 characters" };
+  if (!validDisplayName(value)) return { ok: false, error: "label must contain 1-80 characters" };
   return { ok: true, value };
 }
 
