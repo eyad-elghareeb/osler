@@ -93,6 +93,13 @@ if (/md:col-span/.test(dash)) failures.push("dashboard sizes must not be md:-gat
 if (dash.includes("absolute -top-2")) failures.push("edit toolbar must not overlay the card title");
 const streak = readFileSync("src/components/osler/streak-card.tsx", "utf8");
 if (/lg:grid-cols-12|lg:col-span/.test(streak)) failures.push("streak card must size by container, not viewport");
+// S-size hero (5/12 of a phone ≈151px): the empty-state CTA must shed its
+// arrow and let its label wrap at the same container width where the
+// subtitle and library button already hide — measured clipped ("Start
+// QBan→") at 412px when the arrow only hid below 9rem and the Button
+// base kept whitespace-nowrap at a fixed h-10.
+if (!dash.includes("@max-[11rem]:whitespace-normal")) failures.push("S-size hero CTA label must wrap below 11rem container");
+if (dash.includes("@max-[9rem]:hidden")) failures.push("hero CTA icons must hide at 11rem, not 9rem (S-size clip)");
 const menu = readFileSync("src/components/osler/content-context-menu.tsx", "utf8");
 if (!menu.includes("dash.editDashboard") || !menu.includes("data-dash-editable")) {
   failures.push("context menu must offer Edit this dashboard on the dashboard");
