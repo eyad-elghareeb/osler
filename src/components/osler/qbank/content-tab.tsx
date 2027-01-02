@@ -11,7 +11,7 @@ import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { NavigationStack } from "@/components/osler/navigation-stack";
-import { EmptyState, InstanceEmptyState, SkeletonCard, MetricBar } from "@/components/osler/ui-primitives";
+import { EmptyState, ComingSoonState, InstanceEmptyState, SkeletonCard, MetricBar } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { PackEntry, ENGINE_ICONS, countQuestions, setLastFolderUid } from "./shared";
 import { routeFor } from "@/lib/osler/navigation";
@@ -653,7 +653,7 @@ export function ContentTab({
 
         {/* Child items grid */}
         {childTree.length === 0 ? (
-          <InstanceEmptyState icon={Folder} title={t("qbank.home.empty")} />
+          <ComingSoonState icon={Folder} />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {childTree.map((child, idx) => {

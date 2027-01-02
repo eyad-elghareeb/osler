@@ -55,7 +55,7 @@ import {
 import { setImmersiveMode } from "../immersive-mode";
 import { useToast } from "@/hooks/use-toast";
 import { useI18n } from "../i18n-provider";
-import { HubSkeleton, EmptyState, InstanceEmptyState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState, StaleTreeBanner } from "../ui-primitives";
+import { HubSkeleton, EmptyState, ComingSoonState, InstanceEmptyState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState, StaleTreeBanner } from "../ui-primitives";
 import { NavigationStack } from "../navigation-stack";
 import {
   haptic,
@@ -706,7 +706,7 @@ export function VideosStudio({
       if (watchFilter === "unwatched") {
         return <EmptyState icon={CheckCircle2} title={t("videos.unwatched")} description={t("videos.allWatched")} />;
       }
-      return <InstanceEmptyState icon={VideoIcon} title={t("videos.empty")} />;
+      return <ComingSoonState icon={VideoIcon} />;
     }
     // Large folders hold 100+ videos: a per-card stagger makes the tail
     // start seconds late and reads as "still loading", so big grids paint
