@@ -3372,6 +3372,8 @@ export const en = {
     "myContent.newFolder": "New folder",
     "myContent.addFolder": "Add folder",
     "myContent.deleteFolder": "Delete folder {name} (items stay, unfiled)",
+    "myContent.showMore": "Show more ({n} more)",
+    "myContent.explanationImage": "Explanation image",
     "myContent.emptyQuestions": "No questions yet",
     "myContent.emptyArticles": "No articles yet",
     "myContent.emptyHint": "Add your own, or import a JSON file. Everything stays on this device.",

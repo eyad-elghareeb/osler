@@ -553,6 +553,25 @@ ok((pageSource.match(/osler-touch-target/g) ?? []).length >= 5,
 ok(pageSource.includes("key={sub.id}"),
   "editor sub cards key by stable sub id, not position");
 
+/* ── Polish round: editor/page regressions ─────────────────────────── */
+eq(JSON.stringify(M.parseTagsInput("قلب، صدر, cardio؛ pharma")),
+  JSON.stringify(["قلب", "صدر", "cardio", "pharma"]),
+  "manual tags split on Arabic and English separators");
+eq(M.manualImageLimit(8), 8, "merged article images stay editable");
+eq(M.manualImageLimit(0), M.CAPS.imagesPerItem, "new items keep the per-item cap");
+const polishSource = read("plugins/my-content/src/page.tsx");
+ok(polishSource.includes("figcaption") && polishSource.includes("caption: image.caption"),
+  "article reader shows image captions, not just alt text");
+ok(polishSource.includes("keptExplanationImages")
+  && polishSource.includes("images: entry.images.filter"),
+  "explanation and sub-question images are removable in the editor");
+ok(polishSource.includes("new Set(imageIds).size"),
+  "export re-import warning counts unique images, not references");
+ok(polishSource.includes("shownItems") && polishSource.includes("myContent.showMore"),
+  "library renders a page of cards with show-more, not every card");
+ok(polishSource.includes("progressById"),
+  "card progress is computed once per library load, not per count");
+
 if (failures.length) {
   console.error(`test-my-content: ${failures.length} failure(s)`);
   for (const f of failures) console.error(`  - ${f}`);

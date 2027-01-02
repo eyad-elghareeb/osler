@@ -1244,7 +1244,7 @@
  {
   "path": "docs/plugins.ar.md",
   "plugin": "anki",
-  "max": 5,
+  "max": 4,
   "category": "docs-catalog"
  },
  {
@@ -1280,7 +1280,7 @@
  {
   "path": "docs/plugins.md",
   "plugin": "anki",
-  "max": 37,
+  "max": 36,
   "category": "docs-catalog"
  },
  {
@@ -1970,7 +1970,7 @@
  {
   "path": "plugins/sample/manifest.json",
   "plugin": "webhooks",
-  "max": 12,
+  "max": 11,
   "category": "host-connection"
  },
  {
@@ -2792,7 +2792,7 @@
  {
   "path": "scripts/validate-plugin-manifest.mjs",
   "plugin": "anki",
-  "max": 13,
+  "max": 12,
   "category": "host-tooling"
  },
  {
@@ -2834,7 +2834,7 @@
  {
   "path": "skills/osler-plugin-authoring/SKILL.md",
   "plugin": "anki",
-  "max": 3,
+  "max": 2,
   "category": "docs-catalog"
  },
  {
@@ -3320,7 +3320,7 @@
  {
   "path": "src/lib/osler/i18n/ar.ts",
   "plugin": "my-content",
-  "max": 108,
+  "max": 110,
   "category": "i18n-dictionary"
  },
  {
@@ -3392,7 +3392,7 @@
  {
   "path": "src/lib/osler/i18n/en.ts",
   "plugin": "my-content",
-  "max": 114,
+  "max": 116,
   "category": "i18n-dictionary"
  },
  {

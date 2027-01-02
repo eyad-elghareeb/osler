@@ -3364,6 +3364,8 @@ export const ar = {
     "myContent.newFolder": "مجلد جديد",
     "myContent.addFolder": "ضيف مجلد",
     "myContent.deleteFolder": "امسح مجلد {name} (العناصر هتفضل من غير مجلد)",
+    "myContent.showMore": "عرض المزيد (لسه {n})",
+    "myContent.explanationImage": "صورة الشرح",
     "myContent.emptyQuestions": "مفيش أسئلة لسه",
     "myContent.emptyArticles": "مفيش مقالات لسه",
     "myContent.emptyHint": "ضيف بتوعك، أو استورد ملف JSON. كل حاجة بتفضل على الجهاز ده.",
