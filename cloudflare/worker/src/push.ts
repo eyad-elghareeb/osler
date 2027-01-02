@@ -300,29 +300,82 @@ export function isPushEndpoint(endpoint: string): boolean {
  *  is keyed on this string (the UNIQUE endpoint column), so every
  *  spelling of the same subscription must collapse to one row: a
  *  fragment (never sent to the push service), an upper-case host, an
- *  explicit :443, dot segments, and percent-encoded unreserved
- *  characters all name the same device, and keying the proof on the
- *  raw string let a stranger register the victim's device under
- *  their own account with their own keys by respelling it. The query
- *  string stays — a Windows channel URI carries its token there. */
+ *  explicit :443, dot segments, and percent-encoded characters all
+ *  name the same device, and keying the proof on the raw string let
+ *  a stranger register the victim's device under their own account
+ *  with their own keys by respelling it. That includes the reserved
+ *  pchars a real token carries literally — an FCM token's colon
+ *  respelled %3A was a second row the proof never gated — so every
+ *  escape whose character may stand literal in a path segment
+ *  decodes to that character. Encoded separators (%2F, %5C, %3F,
+ *  %23, %25) are refused instead: no real token carries one, and a
+ *  push service that decodes it before routing would deliver to
+ *  the victim's device under an ungated row. Duplicate slashes
+ *  collapse, and the trailing slash is decided by the query: a
+ *  Windows channel URI is minted /w/?token=… and every other real
+ *  endpoint has neither query nor trailing slash, so dropping or
+ *  adding the slash respells the same device either way. The query string
+ *  stays — a Windows channel URI carries its token there — with
+ *  each name/value decoded and re-encoded once, so %2f, %2F and a
+ *  literal slash in the token are one spelling, while a literal +
+ *  (data, not a space) never merges with %20. Spellings browsers
+ *  actually mint stay byte-identical, so rows stored before this
+ *  normalisation still match their device. */
 export function canonicalPushEndpoint(endpoint: string): string | null {
   if (!isPushEndpoint(endpoint)) return null;
   const url = new URL(endpoint);
-  const normaliseEscapes = (part: string) => part.replace(/%([0-9A-Fa-f]{2})/g, (_match, hex: string) => {
-    const ch = String.fromCharCode(parseInt(hex, 16));
-    return /[A-Za-z0-9\-._~]/.test(ch) ? ch : `%${hex.toUpperCase()}`;
-  });
-  return url.origin + normaliseEscapes(url.pathname) + normaliseEscapes(url.search);
+  if (/%(?:2f|5c|3f|23|25)/i.test(url.pathname)) return null;
+  const path = url.pathname
+    .replace(/%([0-9A-Fa-f]{2})/g, (_match, hex: string) => {
+      const ch = String.fromCharCode(parseInt(hex, 16));
+      return /[A-Za-z0-9\-._~!$&'()*+,;=:@]/.test(ch) ? ch : `%${hex.toUpperCase()}`;
+    })
+    .replace(/\/{2,}/g, "/");
+  const slashed = url.search.length > 1
+    ? (path.endsWith("/") ? path : `${path}/`)
+    : path.replace(/(.)\/$/, "$1");
+  let query = "";
+  if (url.search.length > 1) {
+    const parts: string[] = [];
+    for (const pair of url.search.slice(1).split("&")) {
+      const eq = pair.indexOf("=");
+      const name = eq < 0 ? pair : pair.slice(0, eq);
+      const value = eq < 0 ? null : pair.slice(eq + 1);
+      try {
+        parts.push(
+          encodeURIComponent(decodeURIComponent(name)) +
+            (value === null ? "" : `=${encodeURIComponent(decodeURIComponent(value))}`),
+        );
+      } catch {
+        return null;
+      }
+    }
+    query = `?${parts.join("&")}`;
+  }
+  return url.origin + slashed + query;
 }
 
 /** Canonical spelling of a subscription key: unpadded base64url, the
  *  form the browser mints. The proof compares key strings in SQL, so
- *  the same key bytes in padded standard base64 must compare equal —
- *  and a key with characters outside either alphabet is refused
- *  rather than stored as a subscription that can never decrypt. */
+ *  the same key bytes must compare equal in every spelling — padded
+ *  standard base64, and a final character whose spare trailing bits
+ *  are non-zero (a 65-byte p256dh has 2, a 16-byte auth secret 4;
+ *  respelling them decoded to the same key but compared unequal,
+ *  minting a duplicate row beside the victim's instead of taking
+ *  the proof-gated reassignment). Decoding and re-encoding the
+ *  bytes is the one spelling all of them collapse to. A key with
+ *  characters outside either alphabet, or a length no byte string
+ *  encodes to, is refused rather than stored as a subscription
+ *  that can never decrypt. */
 export function canonicalPushKey(value: string): string | null {
   if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) return null;
-  return value.replace(/=+$/, "").replaceAll("+", "-").replaceAll("/", "_");
+  const unpadded = value.replace(/=+$/, "").replaceAll("+", "-").replaceAll("/", "_");
+  if (unpadded.length % 4 === 1) return null;
+  try {
+    return bytesToB64url(b64urlToBytes(unpadded));
+  } catch {
+    return null;
+  }
 }
 
 /**
