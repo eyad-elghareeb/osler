@@ -519,6 +519,8 @@ export const arAdmin = {
     "admin.staff.granted": "تم حفظ الصلاحية",
     "admin.staff.revoked": "تم إلغاء الصلاحية",
     "admin.staff.revoke": "إلغاء",
+    "admin.staff.revokeConfirmTitle": "إلغاء صلاحية الفريق دي؟",
+    "admin.staff.revokeConfirmDesc": "{name} هيفقد صلاحية الفريق دي فورًا. تقدر تمنحها تاني بعدين.",
     "admin.staff.empty": "لسه مفيش فريق دفعات. امنح أول صلاحية من فوق.",
     "admin.staff.global": "عام",
     "admin.staff.yourScope": "نطاقك: {scope}",
