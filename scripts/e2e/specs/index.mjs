@@ -28,9 +28,10 @@ import { writtenBulkSpec } from "./written-bulk.spec.mjs";
 import { headerHeightSpec } from "./header-height.spec.mjs";
 import { sweepSpec } from "./sweep.spec.mjs";
 import { adminDashboardSpec } from "./admin-dashboard.spec.mjs";
+import { adminAuditSpec } from "./admin-audit.spec.mjs";
 import { questionFlagsSpec } from "./question-flags.spec.mjs";
 
-export const specs = [routesSpec, authSpec, engineGateSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, examsSpec, qidSurfacesSpec, writtenEditorSpec, writtenSpec, writtenManualSpec, motionSpec, accountSpec, studioSpec, editorSpec, writtenFastSpec, writtenBulkSpec, headerHeightSpec, floatingSpec, adminDashboardSpec, questionFlagsSpec];
+export const specs = [routesSpec, authSpec, engineGateSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, examsSpec, qidSurfacesSpec, writtenEditorSpec, writtenSpec, writtenManualSpec, motionSpec, accountSpec, studioSpec, editorSpec, writtenFastSpec, writtenBulkSpec, headerHeightSpec, floatingSpec, adminDashboardSpec, adminAuditSpec, questionFlagsSpec];
 
 /**
  * Specs that run only when asked for by name.

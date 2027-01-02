@@ -209,20 +209,19 @@ export function AuditLogTable() {
 
   return (
     <div className="space-y-4">
-      {/* Filter row. Explicit responsive columns rather than auto-fit tracks:
-          the auto-fit version paired `w-56` / `w-auto` controls with a 9rem
-          minimum track, so on a wide screen the search box and the two date
-          inputs rendered wider than their own column and visually collided
-          with the next control. Everything here is `w-full` inside a track
-          that is sized to hold it. */}
-      {/* The date tracks are explicit widths, never `auto`: an empty native
-          date input on iPad Safari reports a near-zero intrinsic width, so
-          `auto` tracks collapsed both fields into one blank, overlapping
-          strip next to Export. The entry count lives below the row — as a
-          sixth grid child it wrapped under the select and looked displaced. */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[13rem_minmax(0,1fr)_10.5rem_10.5rem] xl:grid-cols-[13rem_minmax(0,1fr)_10.5rem_10.5rem_auto] lg:items-center">
+      {/* Filter row: a wrapping flex row, never fixed grid tracks. The grid
+          version sized the date tracks at 10.5rem, but iPad Safari gives a
+          native date field a wider intrinsic minimum (16px field text, see
+          globals.css) and paints it past its track — From overlapped To and
+          Export overlapped To at iPad widths, with no wrap to save it.
+          Here every control carries the width it actually needs (dates
+          12rem, never `auto`: an empty iOS date input reports a near-zero
+          intrinsic width and collapses), search flexes with a floor, and
+          whatever does not fit wraps to the next line instead of colliding.
+          The entry count lives below the row. */}
+      <div className="flex flex-wrap items-center gap-2">
         <Select aria-label={t("admin.audit.filterBy")} value={action} onValueChange={(v) => { setAction(v); resetPage(); }}>
-          <SelectTrigger id="audit-filter" className="w-full">
+          <SelectTrigger id="audit-filter" className="w-full shrink-0 sm:w-52">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -234,7 +233,7 @@ export function AuditLogTable() {
           </SelectContent>
         </Select>
         <form
-          className="min-w-0"
+          className="w-full min-w-0 sm:w-auto sm:min-w-56 sm:flex-1"
           onSubmit={(e) => {
             e.preventDefault();
             haptic("selection");
@@ -272,7 +271,7 @@ export function AuditLogTable() {
           { value: from, set: setFrom, labelKey: "admin.audit.from", min: undefined, max: to || undefined },
           { value: to, set: setTo, labelKey: "admin.audit.to", min: from || undefined, max: undefined },
         ] as const).map((field) => (
-          <div key={field.labelKey} className="relative min-w-0">
+          <div key={field.labelKey} className="relative w-full min-w-0 shrink-0 sm:w-48">
             <Input
               type="date"
               value={field.value}
@@ -281,7 +280,7 @@ export function AuditLogTable() {
               onChange={(e) => { field.set(e.target.value); resetPage(); }}
               aria-label={t(field.labelKey)}
               title={t(field.labelKey)}
-              className={cn("peer w-full min-w-0 h-9", !field.value && "text-transparent focus:text-foreground")}
+              className={cn("peer h-9 w-full min-w-0 max-w-full", !field.value && "text-transparent focus:text-foreground")}
             />
             {/* iOS Safari renders an empty date input as a blank box with no
                 placeholder, so name the field until a date is picked. The
@@ -298,7 +297,7 @@ export function AuditLogTable() {
         <Button
           size="sm"
           variant="outline"
-          className="h-9 w-full xl:w-auto"
+          className="h-9 w-full shrink-0 sm:ms-auto sm:w-auto"
           disabled={exporting || total === 0}
           onClick={() => void exportCsv()}
         >
