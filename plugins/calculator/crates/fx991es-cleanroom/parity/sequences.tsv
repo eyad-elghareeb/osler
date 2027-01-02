@@ -712,3 +712,13 @@
 11	round11-abs-width	sigma-absabs	S:logbase S:hyp S:hyp 2	sigma nested Abs
 11	round11-abs-width	prod-abs	A:logbase S:hyp 2	product Abs argument bracket
 11	round11-abs-width	abs-follow-digit	S:hyp 2 right 3	standalone Abs then digit spacing
+12	round12-qr-annunciator	mode0-qr	MODE 0	authenticity ID and QR face
+12	round12-qr-annunciator	mode0-qr-page2	MODE down 0	QR face from MODE page 2
+12	round12-qr-annunciator	mode0-qr-ac	MODE 0 AC	AC returns to MODE page 1
+12	round12-qr-annunciator	mode0-qr-page2-ac	MODE down 0 AC	AC returns to MODE page 2
+12	round12-qr-annunciator	mode0-qr-keys-ignored	MODE 0 1 = DEL down	keys ignored on QR face
+12	round12-qr-annunciator	mode0-qr-after-result	1 + 2 = MODE 0 AC AC	history intact after QR face
+12	round12-qr-annunciator	annunciator-mode-page1	MODE	scroll-down indicator only
+12	round12-qr-annunciator	annunciator-mode-page2	MODE down	scroll-up indicator only
+12	round12-qr-annunciator	annunciator-result	1 + 2 =	D Math scroll-up indicators
+12	round12-qr-annunciator	annunciator-disp	1 + 2 A:int 3 + 4 =	Disp with intermediate result

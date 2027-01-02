@@ -160,6 +160,20 @@ if (!surface.includes("osler-calculator-surface") ||
 if (!surface.includes("overflow-hidden") || !surface.includes('borderRadius: "11.3% / 7.3%"')) {
   failures.push("calculator surface top corners do not match the bottom radius");
 }
+// Annunciator strip as printed on the real display: exact label
+// order, black-box row-0 bits (scroll triangles and Disp included),
+// S/A/D/R/G boxed, fixed measured positions — never equal slots.
+eq(C.CALCULATOR_STATUS.map(([label]) => label).join(" "),
+  "S A M STO RCL STAT CMPLX MAT VCT D R G FIX SCI Math \u25bc \u25b2 Disp",
+  "annunciator strip label order");
+eq(C.CALCULATOR_STATUS.map(([, byte, mask]) => `${byte}:${mask}`).join(" "),
+  "0:16 0:4 1:16 1:2 2:64 3:64 4:128 5:64 5:2 7:32 7:2 8:16 8:1 9:32 10:64 10:8 11:128 11:16",
+  "annunciator strip row-0 bits");
+eq(C.CALCULATOR_STATUS.filter(([, , , , , kind]) => kind === "box").map(([label]) => label).join(""),
+  "SADRG", "boxed annunciators");
+if (surface.includes("CALCULATOR_STATUS.length") && surface.includes("slot")) {
+  failures.push("annunciator strip regressed to equal slots");
+}
 const calcLogic = readFileSync("plugins/calculator/src/calculator.ts", "utf8");
 if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v8.svg"')) {
   failures.push("calculator body is not the versioned SVG; devices keep the cached raster artwork");

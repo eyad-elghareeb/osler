@@ -2452,3 +2452,30 @@ derivative log-base closing paren sits two dots left and an
 Abs-then-operator derivative paren one dot left, PreAns in
 LineIO after `=` differs by 14 dots, and AC-Break sequences
 pin no settled frame. Still not whole-device 100% parity.
+
+## Round 12 MODE 0 QR check + annunciator strip (2027-01-02)
+
+The long-standing residual "MODE 0 garbled ROM screen, diff
+1272" is not garbled: it is the authenticity screen. MODE 0
+(either MODE menu page) shows the calculator ID text
+(`847A-0000-0000-0000-0000-0000`; the per-device part is zero
+in the reference image and stays zero here — a clean-room
+engine has no device serial and must not invent one) beside a
+29x29 QR code (version 3, EC level Q, mask 4) encoding the
+fixed payload https://edu.casio.com, no indicator lit. AC
+returns to the MODE menu page it came from, ON resets, every
+other key is ignored. The face is dot-identical to the device
+(794 dots). 10 sequences entered the denominator as round 12
+(all exact, including annunciator-bit probes for the MODE
+pages, a result, and a multi-statement Disp): full run **723
+total, 582 exact, 47 blink-only, 94 AC Break, 0 settled
+diffs** (settled denominator 629). Host side, the annunciator
+strip now renders as printed on the real display (measured
+from Eyad's contrast-screen photo): fixed positions, condensed
+bold, S/A/D/R/G as paper letters in solid ink squares, and
+the scroll triangles and Disp lit from their verified row-0
+bits (VCT's host mask was also wrong, 0x01 for 0x02). WASM
+rebuilt under its content-hashed name (sha256
+e4d62ef990c9...), plugin version 1.4.4. Still not whole-device
+100% parity: AC-Break sequences pin no settled frame, and the
+host still does not apply the contrast level to the LCD.

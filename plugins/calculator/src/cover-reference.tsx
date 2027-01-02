@@ -84,17 +84,18 @@ const CONVERSIONS: ReadonlyArray<string> = [
 
 /**
  * Key sequences from the cover, each verified against the manual:
- * CLR menu is SHIFT+9 (3 = All, then = for Yes); CONT is item 6 on
+ * CLR menu is SHIFT+9 (3 = All, then = for Yes); CONT is item 8 on
  * the second SETUP screen (SHIFT+MODE, then ▼); angle unit is
  * SETUP 3/4/5; MODE opens the mode menu; S⇔D toggles the result
  * between fraction and decimal form.
  */
 const QUICK_KEYS: ReadonlyArray<readonly [CalculatorCopyKey, string]> = [
   ["sciCalc.coverReset", "SHIFT 9 (CLR) 3 (All) = (Yes)"],
-  ["sciCalc.coverContrast", "SHIFT MODE (SETUP) ▼ 6 (◄CONT►) ◄ ►"],
+  ["sciCalc.coverContrast", "SHIFT MODE (SETUP) ▼ 8 (◄CONT►) ◄ ►"],
   ["sciCalc.coverMode", "MODE 1 COMP · 2 CMPLX · 3 STAT · 4 BASE-N · 5 EQN · 6 MATRIX · 7 TABLE · 8 VECTOR"],
   ["sciCalc.coverAngle", "SHIFT MODE (SETUP) 3 Deg · 4 Rad · 5 Gra"],
   ["sciCalc.coverFraction", "S⇔D"],
+  ["sciCalc.coverQr", "MODE 0"],
 ];
 
 function twoDigit(index: number): string {

@@ -56,6 +56,15 @@ enum Screen {
     /// the arrows change the level, AC leaves. The dot pattern
     /// itself does not change with the level.
     Contrast,
+    /// MODE 0 authenticity screen (black-box): the calculator ID
+    /// text on the left and a QR code on the right, no indicator
+    /// lit. AC returns to the MODE menu page it came from
+    /// (`page2` = entered from page 2); every other key except ON
+    /// is ignored. The ID's per-device part is all zero here, as
+    /// on the reference image the oracle runs: a clean-room engine
+    /// has no device serial to show, and must not invent one that
+    /// could pass as a real unit's.
+    QrCheck { page2: bool },
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum EditorKind { Matrix, Vector }
@@ -439,6 +448,9 @@ impl Calc {
             }
             Screen::Solve { value, lr, .. } => {
                 return format!("{value}\nL-R={lr}");
+            }
+            Screen::QrCheck { .. } => {
+                return "847A-0000-0000-0000-0000-0000".into();
             }
             Screen::List { lines, .. } => {
                 let joined = lines.join("\n");
@@ -4349,6 +4361,16 @@ impl Calc {
                 }
                 return;
             }
+            Screen::QrCheck { page2 } => {
+                // AC returns to the MODE menu page it came from;
+                // ON is handled above; everything else is ignored
+                // (black-box: MODE, digits, =, DEL, arrows, SHIFT,
+                // ALPHA, SETUP and OFF all leave the frame alone).
+                if code == 66 {
+                    if page2 { self.open_mode_menu2(); } else { self.open_mode_menu(); }
+                }
+                return;
+            }
             Screen::Expr => {}
         }
         // FACT on an empty expression: blank display; AC (or
@@ -5721,6 +5743,13 @@ impl Calc {
         let digit = match code { 0=>1,16=>2,32=>3,1=>4,17=>5,33=>6,2=>7,18=>8,34=>9,100=>0, _=>return };
         if kind == MenuKind::Const || kind == MenuKind::Conv {
             self.const_conv_digit(kind, digit);
+            return;
+        }
+        // MODE 0 (either menu page) opens the authenticity QR/ID
+        // screen, as on the device (black-box; this was the old
+        // "MODE 0 garbled screen" residual, diff 1272).
+        if digit == 0 && matches!(kind, MenuKind::Mode | MenuKind::Mode2) {
+            self.screen = Screen::QrCheck { page2: kind == MenuKind::Mode2 };
             return;
         }
         // A digit with no item on this menu page is eaten and the
@@ -8244,6 +8273,26 @@ impl Calc {
 
     pub fn render(&self) -> [u8; 512] {
         let mut screen = [0u8; 512];
+        if matches!(self.screen, Screen::QrCheck { .. }) {
+            // No indicator lit on this face (row 0 all zero).
+            draw_text(&mut screen, 1, 1, "ID");
+            draw_text(&mut screen, 1, 9, "847A-0000-");
+            draw_text(&mut screen, 1, 17, "0000-0000-");
+            draw_text(&mut screen, 1, 25, "0000-0000");
+            // QR code, 29x29 modules at x64..92, y2..30 (VRAM
+            // rows): the standard QR encoding (version 3, EC
+            // level Q, mask 4) of the fixed payload
+            // https://edu.casio.com, as displayed by the device
+            // (black-box LCD observation; the ID is not encoded).
+            for (dy, row) in QR_CHECK_MATRIX.iter().enumerate() {
+                for (dx, module) in row.bytes().enumerate() {
+                    if module == b'1' {
+                        set_dot(&mut screen, 64 + dx, 2 + dy);
+                    }
+                }
+            }
+            return screen;
+        }
         // status indicators (row 0 byte layout the host already paints)
         if self.shift { screen[0] |= 0x10; }
         if self.alpha { screen[0] |= 0x04; }
@@ -9842,6 +9891,10 @@ impl Calc {
                 "CONTRAST".into(), String::new(),
                 "LIGHT          DARK".into(), " [◀]          [▶]".into(),
             ],
+            Screen::QrCheck { .. } => vec![
+                "ID".into(), "847A-0000-".into(),
+                "0000-0000-".into(), "0000-0000".into(),
+            ],
             Screen::Expr => {
                 if self.fact_blank || self.off_blank { return vec![String::new()]; }
                 let mut lines = Vec::new();
@@ -10662,6 +10715,39 @@ fn draw_grid(screen: &mut [u8; 512], label: &str, cells: &[Vec<String>],
         draw_text(screen, x, 25, &tail);
     }
 }
+/// MODE 0 QR modules (see the QrCheck render arm): version 3,
+/// EC level Q, mask 4, payload https://edu.casio.com.
+const QR_CHECK_MATRIX: [&str; 29] = [
+    "11111110011010011001101111111",
+    "10000010001100010001001000001",
+    "10111010110110010110001011101",
+    "10111010001110100000101011101",
+    "10111010100100001110001011101",
+    "10000010110001101101101000001",
+    "11111110101010101010101111111",
+    "00000000010000011000100000000",
+    "01001010101100111001110110100",
+    "11000101111100111111000100011",
+    "11011010111010111011010110101",
+    "00111000101101000101110011011",
+    "00011110101001111100100101001",
+    "01000101110100110010001010101",
+    "11001010101101011100111010011",
+    "00110101100100010110101101000",
+    "00110110001011010011000010011",
+    "11100100111101001001110011101",
+    "00101110010101001000100001101",
+    "00001001011010100110000011001",
+    "11010110000010010101111111010",
+    "00000000111010111111100010101",
+    "11111110010010010011101010001",
+    "10000010010100001001100011001",
+    "10111010100001101001111110001",
+    "10111010011100100010000100010",
+    "10111010000110110101110001111",
+    "10000010101110011110000101011",
+    "11111110001111101100001011010",
+];
 /// Set one LCD dot; `y` is the VRAM row (0 = indicator strip,
 /// 1..=31 = LCD rows 0..=30), 16 bytes per row, MSB first.
 fn set_dot(screen: &mut [u8; 512], x: usize, y: usize) {
@@ -11499,6 +11585,36 @@ mod ineq_dist_key_tests {
         // MODE, down to page 2, up back to page 1, 1:COMP still works.
         let mut c = keys(&[71, 54, 39, 0]);
         c.press(0); c.press(48); c.press(16); c.press(96); // 1+2=
+        assert_eq!(c.result_text(), "3");
+    }
+
+    #[test]
+    fn mode_zero_opens_qr_check_and_ac_returns_to_menu_page() {
+        // MODE 0: authenticity ID + QR, no indicator lit, 794 dots
+        // (black-box frame, dot-identical to the device).
+        let c = keys(&[71, 100]);
+        assert_eq!(lines(&c), ["ID", "847A-0000-", "0000-0000-", "0000-0000"]);
+        let frame = c.render();
+        assert!(frame[..16].iter().all(|b| *b == 0), "row 0 must be dark");
+        assert_eq!(frame.iter().map(|b| b.count_ones()).sum::<u32>(), 794);
+        // Every key but AC/ON is ignored on the face.
+        let mut c = keys(&[71, 100]);
+        for code in [71, 100, 0, 96, 50, 6, 7, 23, 39, 54, 38, 55] {
+            c.press(code);
+            assert_eq!(c.render(), frame, "key {code} must be ignored");
+        }
+        // AC returns to MODE page 1 (scroll-down lit), AC again to
+        // the previous result with history intact.
+        let mut c = keys(&[0, 48, 16, 96, 71, 100, 66]);
+        assert_eq!(c.render()[10], 0x08);
+        c.press(66);
+        assert_eq!(c.result_text(), "3");
+        // Entered from page 2, AC returns to page 2 (scroll-up).
+        let c = keys(&[71, 54, 100, 66]);
+        assert_eq!(c.render()[11], 0x80);
+        // ON resets to a blank entry.
+        let mut c = keys(&[71, 100, 255]);
+        c.press(0); c.press(48); c.press(16); c.press(96);
         assert_eq!(c.result_text(), "3");
     }
 }
