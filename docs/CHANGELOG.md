@@ -77,6 +77,26 @@ fails if a score-derived peer claim returns. Per-question peer choice
 percentages are unchanged: they already render only from real peer data
 above a minimum sample.
 
+### Touch and screen-reader access to controls that were mouse-only
+
+Several controls existed for a mouse and not for anyone else. The close
+buttons built into dialogs, sheets and toasts were 16–24px targets; they
+are now 36px, with the icon unmoved. Row actions in the Content Studio
+category rail, the curriculum tree, the tracker card editor and the
+Mermaid branch editor revealed only on hover — in two cases gated on
+viewport width, which left tablet touch (wide, but no hover) with
+invisible actions; they now reveal by hover capability and show at rest
+on touch. QBank navigator cells carried their state in colour alone; the
+accessible name now states answered / unanswered / correct / incorrect /
+flagged / current in both the sheet and the desktop strip, with the
+outcome named only once revealed so a live exam leaks nothing. Loading
+and content-unavailable states announce themselves (`role="status"` /
+`role="alert"`), and skeleton placeholders are hidden from assistive
+technology instead of reading as empty structure. A new
+`audit:hover-reveal` gate in the prebuild chain fails on hover-only
+reveals without a touch or keyboard form and on unnamed or undersized
+built-in close buttons.
+
 ### Metadata text gets its own 11px step
 
 Badges, timestamps and helper text now render at 11px (`text-2xs`),

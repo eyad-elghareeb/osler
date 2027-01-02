@@ -1113,6 +1113,7 @@ export const DataImageRow = React.memo(function DataImageRow({
                 el.style.background = "var(--muted)";
               }}
             />
+            {/* hover-reveal-ok: decorative overlay on an always-visible control, not an action */}
             <span className="absolute inset-0 flex items-center justify-center bg-primary/0 text-primary opacity-0 transition-opacity group-hover:bg-primary/10 group-hover:opacity-100">
               <Eye className="size-5" />
             </span>

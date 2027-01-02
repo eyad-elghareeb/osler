@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
+import type { StringKey } from "@/lib/osler/i18n";
 import { SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import { Progress } from "@/components/ui/progress";
 import { SessionData } from "./shared";
@@ -77,7 +78,35 @@ import { formatPercent } from "@/lib/number-format";
 
 
 
-
+/**
+ * Accessible name for one navigator cell, shared by this sheet and the
+ * desktop strip in quiz-view. The cell state was colour-only: a screen
+ * reader heard "Question 7 of 40" whether it was answered, flagged, or
+ * graded wrong. Compose the name from the same words the legend uses, so
+ * the spoken state and the printed legend cannot drift apart. Outcome is
+ * only named once revealed — naming it earlier would leak the answer key
+ * into the accessibility tree of a live exam.
+ */
+export function navigatorCellLabel(
+  t: (key: StringKey, params?: Record<string, string | number>) => string,
+  cell: {
+    n: number;
+    total: number;
+    current: boolean;
+    flagged: boolean;
+    answered: boolean;
+    revealed: boolean;
+    correct: boolean;
+  },
+): string {
+  const state = cell.revealed
+    ? t(cell.correct ? "qbank.home.correct" : "qbank.home.incorrect")
+    : t(cell.answered ? "qbank.home.answeredLabel" : "qbank.home.unanswered");
+  const parts = [t("qbank.session.question", { n: cell.n, total: cell.total }), state];
+  if (cell.flagged) parts.push(t("qbank.home.flaggedLabel"));
+  if (cell.current) parts.push(t("qbank.home.current"));
+  return parts.join(", ");
+}
 
 interface QuestionNavigatorSheetProps {
   open: boolean;
@@ -188,7 +217,15 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
                   key={i}
                   onClick={() => jump(i)}
                   aria-current={isCurrent ? "step" : undefined}
-                  aria-label={t("qbank.session.question", { n: i + 1, total })}
+                  aria-label={navigatorCellLabel(t, {
+                    n: i + 1,
+                    total,
+                    current: isCurrent,
+                    flagged: !!isFlagged,
+                    answered: isAnswered,
+                    revealed: !!isRevealed,
+                    correct: isCorrect,
+                  })}
                   className={cn(
                     "relative aspect-square rounded-lg text-xs font-semibold tabular-nums border transition-[color,background-color,border-color,box-shadow,transform] select-none active:scale-95",
                     cellClass,
@@ -197,7 +234,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
                 >
                   {i + 1}
                   {isFlagged && (
-                    <span className="absolute -top-1 -end-1 size-2.5 rounded-full bg-warning border-2 border-background" />
+                    <span aria-hidden className="absolute -top-1 -end-1 size-2.5 rounded-full bg-warning border-2 border-background" />
                   )}
                 </button>
               );

@@ -438,9 +438,9 @@ function RowAction({
       title={label}
       aria-label={label}
       className={cn(
-        "shrink-0 rounded-md p-0.5 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
+        "osler-hover-reveal--tap inline-flex shrink-0 items-center justify-center rounded-md p-0.5 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
         destructive ? "hover:text-destructive" : "hover:text-primary",
-        disabled ? "opacity-0 pointer-events-none" : "opacity-70 md:opacity-0 md:group-hover:opacity-100",
+        disabled ? "opacity-0 pointer-events-none" : "opacity-70 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100",
       )}
     >
       <Icon className="size-3.5" />

@@ -34,7 +34,7 @@ import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primiti
 import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
 import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs, multiSelectAnswer, questionIsMcq } from "./shared";
-import { QuestionNavigatorSheet } from "./navigator-sheet";
+import { QuestionNavigatorSheet, navigatorCellLabel } from "./navigator-sheet";
 import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
@@ -1755,7 +1755,16 @@ export function QuizView({
                     bg,
                   )}
                   title={t("qbank.nav.jumpTo", { n: i + 1 })}
-                  aria-label={t("qbank.nav.jumpTo", { n: i + 1 })}
+                  aria-current={isCurrent ? "step" : undefined}
+                  aria-label={navigatorCellLabel(t, {
+                    n: i + 1,
+                    total: session.questions.length,
+                    current: isCurrent,
+                    flagged: !!isFlagged,
+                    answered: isAnswered,
+                    revealed: !!isRevealed,
+                    correct: isCorrect,
+                  })}
                 >
                   {i + 1}
                 </button>
