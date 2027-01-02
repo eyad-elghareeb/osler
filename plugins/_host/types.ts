@@ -87,6 +87,8 @@ export interface PluginQuizTheme {
 export interface PluginSurfaceToggles {
   search: boolean; contextMenu: boolean; dashboard: boolean;
   navigation: boolean; quizTheme: boolean;
+  questionActions: boolean; flashcardActions: boolean;
+  lessonToolbar: boolean; commandPalette: boolean;
 }
 
 export interface PluginNavigationPage {

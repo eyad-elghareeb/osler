@@ -50,6 +50,7 @@ import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 import { toast } from "@/hooks/use-toast";
+import { PluginActionMenu } from "@plugins/_host/action-menu";
 
 
 interface FloatingArticleModalProps {
@@ -357,6 +358,10 @@ export function FloatingArticleModal({
                     onColorChange: hlCtrl.setColor,
                     onClearAll: hlCtrl.clearAll,
                   }}
+                />
+                <PluginActionMenu
+                  surface="lesson"
+                  context={{ articleRef: activeId ? encodeURIComponent(activeId) : undefined }}
                 />
                 <button
                   onClick={toggleBookmark}

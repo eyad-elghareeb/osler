@@ -57,6 +57,7 @@ import { ArticlePickerDialog, RelatedArticlesStrip } from "./article-picker";
 import { relatedArticlesFor } from "@/lib/osler/related-articles";
 import { AnkiExportDialog } from "@plugins/anki/src/export-dialog";
 import { ankiExportVisible, type AnkiRef } from "@plugins/_host";
+import { PluginActionMenu } from "@plugins/_host/action-menu";
 
 
 
@@ -2301,6 +2302,16 @@ export function QuizView({
               </>
             )}
 
+            {!preview && !isExamMode && !isMyContent && (
+              <PluginActionMenu
+                surface="question"
+                placement="top"
+                disabled={!submitted}
+                disabledTitle={t("plugins.actionsAfterReveal")}
+                context={{ packUid: q?.sourceUid ?? activeItem.uid, questionRef: q?.id }}
+              />
+            )}
+
             <Button
               variant="outline" size="sm" onClick={flagWithHaptic}
               data-walkthrough="qbank-flag"
@@ -2436,6 +2447,16 @@ export function QuizView({
             >
               <MessageSquareWarning className="size-4" />
             </Button>}
+
+            {!preview && !isExamMode && !isMyContent && (
+              <PluginActionMenu
+                surface="question"
+                placement="top"
+                disabled={!submitted}
+                disabledTitle={t("plugins.actionsAfterReveal")}
+                context={{ packUid: q?.sourceUid ?? activeItem.uid, questionRef: q?.id }}
+              />
+            )}
 
             {!readonly && !preview && (
               <>

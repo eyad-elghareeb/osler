@@ -34,6 +34,7 @@ import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import { NotionLibraryPage, NotionReader } from "@plugins/_host/lazy-surfaces";
 import type { NotionLink } from "@plugins/notion-library/src/notion";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
+import { PluginActionMenu } from "@plugins/_host/action-menu";
 import {
   clearArticlesCache,
   loadArticleTree,
@@ -1151,6 +1152,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           <>
             <ArticleHeader
               article={activeArticle}
+              articlePath={activeFile ?? ""}
               isBookmarked={bookmarks.has(activeFile!)}
               onToggleBookmark={() => activeFile && toggleBookmark(activeFile)}
               display={display}
@@ -1992,6 +1994,13 @@ function MobileReader({
                 <MessageSquareWarning className="size-4" />
               </button>
 
+              <PluginActionMenu
+                surface="lesson"
+                placement="top"
+                buttonClassName="rounded-full"
+                context={{ articleRef: articlePath ? encodeURIComponent(articlePath) : undefined }}
+              />
+
               <button
                 data-walkthrough="library-bookmark"
                 onClick={onToggleBookmark}
@@ -2416,6 +2425,7 @@ function DisplayMenu({
 
 function ArticleHeader({
   article,
+  articlePath,
   isBookmarked,
   onToggleBookmark,
   display,
@@ -2429,6 +2439,7 @@ function ArticleHeader({
   onCopyLink,
 }: {
   article: Article;
+  articlePath: string;
   isBookmarked: boolean;
   onToggleBookmark: () => void;
   display: ReaderDisplayPrefs;
@@ -2574,6 +2585,11 @@ function ArticleHeader({
         >
           <MessageSquareWarning className="size-4" />
         </button>
+
+        <PluginActionMenu
+          surface="lesson"
+          context={{ articleRef: articlePath ? encodeURIComponent(articlePath) : undefined }}
+        />
 
         <button
           data-walkthrough="library-bookmark"

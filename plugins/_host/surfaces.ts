@@ -128,6 +128,56 @@ export function usePluginSurfaces(): PluginSurfaces {
   return surfaces;
 }
 
+/**
+ * The live contextual action surfaces, mirroring the Worker's
+ * PLUGIN_ACTION_SURFACES registry: surface key -> manifest slot, the
+ * consented permission, and the student's per-surface toggle. Host
+ * mounts (question/flashcard/article toolbars, command palette) read
+ * this one table; the server re-checks all three on dispatch.
+ */
+export const ACTION_SURFACES = {
+  question: { slot: "question.actions", permission: "ui.questionActions", toggle: "questionActions" },
+  flashcard: { slot: "flashcard.actions", permission: "ui.flashcardActions", toggle: "flashcardActions" },
+  lesson: { slot: "lesson.toolbar", permission: "ui.lessonToolbar", toggle: "lessonToolbar" },
+  commandPalette: { slot: "command.palette", permission: "ui.commandPalette", toggle: "commandPalette" },
+} as const;
+export type ActionSurface = keyof typeof ACTION_SURFACES;
+
+/**
+ * Actions eligible on one contextual surface, defense-in-depth over
+ * the server's advertising filter: right slot, consented permission,
+ * toggle left on, and a kind the generic host menu can run (the
+ * anki-export kind keeps its dedicated host door). Fair cap:
+ * round-robin per plugin, 3 total, so one plugin cannot crowd the
+ * others out of a study toolbar.
+ */
+export function eligibleSurfaceActions(
+  actions: PluginAction[], surface: ActionSurface,
+): PluginAction[] {
+  const def = ACTION_SURFACES[surface];
+  const eligible = actions.filter((action) =>
+    action.slot === def.slot && action.pluginId
+    && action.kind !== "anki-export"
+    && (action.pluginPermissions?.includes(def.permission) ?? false)
+    && action.pluginSurfaces?.[def.toggle] !== false);
+  const byPlugin = new Map<string, PluginAction[]>();
+  for (const action of eligible) {
+    const list = byPlugin.get(action.pluginId!) ?? [];
+    list.push(action);
+    byPlugin.set(action.pluginId!, list);
+  }
+  const picked: PluginAction[] = [];
+  for (let round = 0; picked.length < 3; round += 1) {
+    let added = false;
+    for (const list of byPlugin.values()) {
+      if (picked.length >= 3) break;
+      if (list[round]) { picked.push(list[round]); added = true; }
+    }
+    if (!added) break;
+  }
+  return picked;
+}
+
 export function localizedText(
   value: { en: string; ar: string } | undefined, lang: string,
 ): string {
@@ -198,10 +248,12 @@ export async function runSurfaceAction(
   pluginId: string,
   actionId: string,
   options: {
-    surface: "search" | "dashboard" | "contextMenu";
+    surface: "search" | "dashboard" | "contextMenu" | ActionSurface;
     selection?: string;
     packUid?: string;
     questionRef?: string;
+    cardId?: string;
+    articleRef?: string;
     confirm?: boolean;
     confirmAction?: (info: SurfaceConfirmInfo) => Promise<boolean>;
   },
@@ -244,6 +296,8 @@ export async function runSurfaceAction(
       : {}),
     ...(options.packUid ? { packUid: options.packUid } : {}),
     ...(options.questionRef ? { questionRef: options.questionRef } : {}),
+    ...(options.cardId ? { cardId: options.cardId } : {}),
+    ...(options.articleRef ? { articleRef: options.articleRef } : {}),
   }, confirm);
   if (result?.kind === "widget" && typeof result.target === "string") {
     if (typeof window !== "undefined") {
