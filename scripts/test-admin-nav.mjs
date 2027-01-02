@@ -191,5 +191,29 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
     paletteSystem.join(","));
 }
 
+// ── The /admin home redirect survives workspace URL normalisation ────────
+// The workspace rewrites a bare /admin to /admin?cohort=<batch> when its
+// registry load resolves; that replace cancels the home redirect's own
+// replace if it lands first, and with identity/settings unchanged nothing
+// re-ran the effect — /admin spun forever (measured in Chromium, QC r6,
+// while /admin/dashboard directly rendered). The redirect must depend on
+// the cohort param and carry it into the target.
+{
+  const read = (rel) => fs.readFileSync(path.resolve(rel), "utf8");
+  const redirect = read("src/components/osler/admin/admin-home-redirect.tsx");
+  check("home redirect reads the cohort param",
+    redirect.includes('searchParams.get("cohort")'));
+  check("home redirect carries the cohort into its target",
+    redirect.includes("withCohortParam(`/admin/${landing}`, cohort)"));
+  check("home redirect re-runs when the cohort param lands",
+    redirect.includes("[cohort, identity, router, settings.defaultLanding]"));
+  // The Arabic single-attempt option shipped with the English word "try"
+  // inside it ("محاولة واحدة: try واحد لكل طالب", seen in the exam dialog
+  // at 412px, QC r6). No Arabic exam string may carry that stray word.
+  const arAdmin = read("src/lib/osler/i18n/ar-admin.ts");
+  check("Arabic exam strings carry no stray English 'try'",
+    !/admin\.exams\.[^"]*": "[^"]*\btry\b/.test(arAdmin));
+}
+
 if (failures) { console.log(`test:admin-nav — ${failures} failure(s)`); process.exit(1); }
 console.log("test:admin-nav — gates hold per role; System section is super-only and outside the workspace doors");
