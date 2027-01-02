@@ -170,7 +170,7 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   const health = read("src/app/admin/health/page.tsx");
   check("health redirect renders inside the super-admin guard",
     health.indexOf("<AdminRouteGuard requireSuperAdmin>") < health.indexOf("<HealthRedirect />") &&
-      health.indexOf("function HealthRedirect") < health.indexOf('router.replace("/admin/analytics#health")'));
+      health.indexOf("function HealthRedirect") < health.indexOf('router.replace(withCohortParam("/admin/analytics#health", cohort))'));
   // Settings is personal for a cohort admin, System for the super admin: its
   // instance sections (and the AI aliases that deep-link them) stay super-only.
   const settings = read("src/app/admin/settings/page.tsx");

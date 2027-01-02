@@ -1,10 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
 import { LoadingState } from "@/components/osler/ui-primitives";
 import { RouteReady } from "@/components/osler/route-ready";
+import { withCohortParam } from "@/components/osler/admin/admin-api/cohort";
 
 /**
  * Health used to be a tab of its own; it is a section of the System
@@ -27,10 +28,17 @@ export default function AdminHealthPage() {
 
 function HealthRedirect() {
   const router = useRouter();
+  const cohort = useSearchParams().get("cohort");
 
   React.useEffect(() => {
-    router.replace("/admin/analytics#health");
-  }, [router]);
+    // Depend on the cohort param and carry it into the target, the
+    // AdminHomeRedirect pattern: the workspace normalises a bare
+    // /admin/health to ?cohort=<batch> once its registry load resolves,
+    // and that replace cancels this one if it lands first — with no
+    // dep change to re-run the effect, the door spun forever (masked
+    // in the sweep by the old floating assistant pill's ink).
+    router.replace(withCohortParam("/admin/analytics#health", cohort));
+  }, [cohort, router]);
 
   return <LoadingState />;
 }
