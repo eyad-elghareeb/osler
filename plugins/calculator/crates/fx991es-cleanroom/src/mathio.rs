@@ -49,6 +49,12 @@ pub const GROUP_CLOSE: char = '\u{2}';
 /// placeholder boxes. Display text maps it back to `/`.
 pub const ALPHA_FRAC: char = '\u{E040}';
 
+/// The EXP key's × (private-use): `1 EXP 2 + 4` exits the
+/// exponent slot (154) while typed `1×10^2+4` captures into it
+/// (1.5×10^6 class, black-box), so the token origin must survive
+/// in the entry text. Renders and evaluates as ×.
+pub const SCI_MARK: char = '\u{E051}';
+
 pub const LCD_W: i32 = 96;
 pub const LCD_H: i32 = 31;
 
@@ -178,6 +184,10 @@ struct Parser {
     /// slot (`d/dx(√(X,4)`) is read as the slot separator, while
     /// a real nested argument comma (`∫(Pol(1,2),0,1)`) is not.
     slot_separators: usize,
+    /// Next unary minus draws narrow: it follows a binary +/-
+    /// or a leading sign (`5+-3`, `--5`, black-box). A lone
+    /// leading minus and one after × are full cells.
+    narrow_sign: bool,
 }
 
 const FUNCTIONS: &[&str] = &[
@@ -230,6 +240,7 @@ impl Parser {
             flat_abs: false,
             stop_comma: false,
             slot_separators: 0,
+            narrow_sign: false,
         }
     }
     fn peek(&self) -> Option<char> {
@@ -314,8 +325,10 @@ impl Parser {
         if let Some(c @ ('+' | '-' | '−')) = self.peek() {
             let (b, _) = self.bump().unwrap();
             items.push(Ast::Text(c.to_string(), (b, b + c.len_utf8())));
+            self.narrow_sign = true;
         }
         items.push(self.parse_term());
+        self.narrow_sign = false;
         loop {
             self.skip_spaces();
             match self.peek() {
@@ -324,7 +337,9 @@ impl Parser {
                     // Binary minus draws wider than the unary sign.
                     let c = if c == '-' { '−' } else { c };
                     items.push(Ast::Text(c.to_string(), (b, b + 1)));
+                    self.narrow_sign = true;
                     items.push(self.parse_term());
+                    self.narrow_sign = false;
                 }
                 _ => break,
             }
@@ -357,7 +372,7 @@ impl Parser {
                 continue;
             }
             match self.peek() {
-                Some('×') if self.rest_starts("×10^") => {
+                Some('×' | '\u{E051}') if self.rest_starts("×10^") || self.rest_starts("\u{E051}10^") => {
                     let (b, _) = self.bump().unwrap();
                     for _ in 0..3 { self.bump(); } // 1, 0, ^
                     let exp = self.parse_exponent();
@@ -530,10 +545,15 @@ impl Parser {
 
     fn parse_unary(&mut self) -> Ast {
         self.skip_spaces();
+        // The narrow-sign flag applies only to an immediately
+        // following sign; any other factor consumes it (a
+        // negative sci result's exponent minus stays wide).
+        let narrow = std::mem::take(&mut self.narrow_sign);
         if let Some(c @ ('-' | '−' | '+')) = self.peek() {
             let (b, _) = self.bump().unwrap();
             let inner = self.parse_unary();
-            return row(vec![Ast::Text(c.to_string(), (b, b + c.len_utf8())), inner]);
+            let c = if c == '-' && narrow { '\u{E050}' } else { c };
+            return row(vec![Ast::Text(c.to_string(), (b, b + 1)), inner]);
         }
         self.parse_power()
     }
@@ -1629,7 +1649,9 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                 text.chars().count() as i32
             };
             Layout {
-                w: if n == 0 { 0 } else { n * size.adv() - 1 },
+                // A lone unary minus is a 3-dot cell, not a full
+                // 5-dot one (`5+-3`, `--5` entry faces, black-box).
+                w: if text == "\u{E050}" { 3 } else if n == 0 { 0 } else { n * size.adv() - 1 },
                 h: size.h(),
                 axis: size.axis(),
                 node: LNode::Text(text.clone(), size, *span),

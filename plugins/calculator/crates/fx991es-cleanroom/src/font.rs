@@ -258,7 +258,7 @@ pub fn glyph9(c: char) -> [u8; 9] {
         '.' => [0,0,0,0,0,0,0,12,12],
         ',' | '\u{E020}' => [0,0,0,0,0,12,12,4,8],
         '+' => [0,0,4,4,31,4,4,0,0],
-        '-' => [0,0,0,0,14,0,0,0,0],
+        '-' | '\u{E050}' => [0,0,0,0,14,0,0,0,0],
         // Binary minus (U+2212, chosen by the MathIO parser) is the
         // full five dots wide; the unary sign above is three.
         '−' => [0,0,0,0,31,0,0,0,0],

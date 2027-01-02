@@ -2101,3 +2101,33 @@ Ran#/RanInt# sequence values). AC-Break sequences pin no settled
 frame. Still not whole-device 100% parity. WASM rebuilt under
 its content-hashed name (sha256 0dd7c802af65...), plugin
 version 1.3.6.
+
+## Remaining-diffs round 7 (2027-01-02)
+
+Three probe lanes (182 sequences) found 36 settled diffs against
+the round-6 build. Fixes landed by class: ENG explicit-exponent
+state (small/zero/prompt faces, SHIFT+ENG stepping), BASE-N
+SOLVE inert, hex letters not CALC variables, invalid digits
+accepted in the editor entry, fraction templates inside log-base
+and nth-root slots, CMPLX exact fractions retained under Fix,
+no recurring form in CMPLX, S⇔D polar conversion when no exact
+cycle shows (Fix/Sci/sci-notation magnitude), EXP ×10^ exponent
+exits for a following factor/i in CMPLX while a typed ×10^ power
+still captures (token-origin marker), narrow unary minus after a
+binary +/- or leading sign, matrix/vector AC clearing an
+uncommitted cell edit in place, and the MATRIX menu ▼
+single-line Dim/Data face.
+
+Lane re-runs against the rebuilt WASM: A 54 exact / 4 blink /
+4 diff of 62, B 48 / 3 / 9 of 60, C 49 / 2 / 9 of 60 (22 settled
+probe diffs remain, mostly render faces: TABLE f(x) template
+geometry, CMPLX two-line expression compression and polar
+render, matrix menu scroll spacing and mode-roundtrip retention,
+nested-template vertical layout, lone-`)`/factorial cursor,
+unary-minus spacing, ENG at a typed CALC value, BASE-N hex CALC
+face). 10 representative fixed sequences entered the denominator
+as round 7 (all exact): 571 total. Frame corpus re-verified
+1115/1115 exact. AC-Break sequences pin no settled frame. Still
+not whole-device 100% parity. WASM rebuilt under its
+content-hashed name (sha256 73e1339aeee0...), plugin version
+1.3.7.
