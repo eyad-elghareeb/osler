@@ -58,7 +58,9 @@ boundaries. Only a real build in CI proves those.
 
 ## Finding Chrome
 
-Every browser runner resolves Chrome the same way (`scripts/e2e/lib/chrome.mjs`):
+Every script that launches a browser — the e2e runners, the perf probes, the
+card-studio smoke and the press-kit screenshots — resolves Chrome the same
+way (`scripts/e2e/lib/chrome.mjs`):
 an explicit `CHROME_PATH` alone, then system Chrome/Chromium, then Playwright's
 downloaded browsers under `~/.cache/ms-playwright`. If none exists the run
 **fails** — a suite that drove zero screens proves nothing and must never

@@ -172,6 +172,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
   const [editor, setEditor] = React.useState<{ item: MyItem | null; kind: "question" | "article" } | null>(null);
   const [reader, setReader] = React.useState<MyItem | null>(null);
   const [confirmDelete, setConfirmDelete] = React.useState<MyItem | null>(null);
+  const [confirmDeleteFolder, setConfirmDeleteFolder] = React.useState<MyFolder | null>(null);
   const [importErrors, setImportErrors] = React.useState<string[] | null>(null);
   const [newFolderName, setNewFolderName] = React.useState("");
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -370,6 +371,26 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     }
   };
 
+  const addFolder = () => {
+    // Same identity rule as import: folder names are case-insensitively
+    // unique. Re-adding an existing name selects that folder instead of
+    // creating a twin.
+    const name = cleanFolderName(newFolderName);
+    setNewFolderName("");
+    if (!name) return;
+    const existing = (library?.folders ?? [])
+      .find((f) => f.name.toLowerCase() === name.toLowerCase());
+    if (existing) { setFolderFilter(existing.id); return; }
+    if ((library?.folders.length ?? 0) >= CAPS.libraryFolders) {
+      toast({ title: tr("myContent.failed"), variant: "destructive" });
+      return;
+    }
+    void putMyFolder({
+      id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
+    }).then(reload).catch(() =>
+      toast({ title: tr("myContent.failed"), variant: "destructive" }));
+  };
+
   if (!library && !loadError) {
     return (
       <div className="osler-page flex-1 min-h-0">
@@ -482,12 +503,8 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
                 onClick={() => setFolderFilter(folderFilter === folder.id ? null : folder.id)}>
                 {folder.name}
               </Button>
-              <Button size="iconSm" variant="ghost" aria-label={tr("myContent.deleteFolder", { name: folder.name })}
-                onClick={() => {
-                  void deleteMyFolder(folder.id).then(reload).catch(() =>
-                    toast({ title: tr("myContent.failed"), variant: "destructive" }));
-                  if (folderFilter === folder.id) setFolderFilter(null);
-                }}>
+              <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.deleteFolder", { name: folder.name })}
+                onClick={() => { haptic("light"); setConfirmDeleteFolder(folder); }}>
                 <X className="size-3.5" />
               </Button>
             </span>
@@ -500,28 +517,15 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
               aria-label={tr("myContent.newFolder")}
               className="h-8 w-36"
               maxLength={CAPS.folderChars}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                addFolder();
+              }}
             />
-            <Button size="iconSm" variant="outline" aria-label={tr("myContent.addFolder")}
+            <Button size="iconSm" variant="outline" className="osler-touch-target" aria-label={tr("myContent.addFolder")}
               disabled={!cleanFolderName(newFolderName)}
-              onClick={() => {
-                // Same identity rule as import: folder names are
-                // case-insensitively unique. Re-adding an existing name
-                // selects that folder instead of creating a twin.
-                const name = cleanFolderName(newFolderName);
-                setNewFolderName("");
-                if (!name) return;
-                const existing = (library?.folders ?? [])
-                  .find((f) => f.name.toLowerCase() === name.toLowerCase());
-                if (existing) { setFolderFilter(existing.id); return; }
-                if ((library?.folders.length ?? 0) >= CAPS.libraryFolders) {
-                  toast({ title: tr("myContent.failed"), variant: "destructive" });
-                  return;
-                }
-                void putMyFolder({
-                  id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
-                }).then(reload).catch(() =>
-                  toast({ title: tr("myContent.failed"), variant: "destructive" }));
-              }}>
+              onClick={addFolder}>
               <FolderPlus className="size-4" />
             </Button>
           </span>
@@ -536,7 +540,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
                 aria-pressed={tagFilter === tag}
                 onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
                 className={cn(
-                  "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                  "osler-touch-target rounded-full border px-2.5 py-1 text-xs transition-colors",
                   tagFilter === tag
                     ? "border-primary bg-primary/10 text-foreground"
                     : "border-border text-muted-foreground hover:bg-muted/60",
@@ -673,6 +677,41 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
                 setConfirmDelete(null);
                 if (!item) return;
                 void deleteMyItem(item.id).then(reload).catch(() =>
+                  toast({ title: tr("myContent.failed"), variant: "destructive" }));
+              }}
+            >
+              {tr("myContent.delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!confirmDeleteFolder} onOpenChange={(open) => { if (!open) setConfirmDeleteFolder(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle dir="auto">
+              {tr("myContent.deleteFolder", { name: confirmDeleteFolder?.name ?? "" })}
+            </DialogTitle>
+            <DialogDescription>
+              {tr("myContent.tabQuestions", {
+                n: (library?.items ?? []).filter((i) => i.folderId === confirmDeleteFolder?.id && i.kind === "question").length,
+              })}
+              {" · "}
+              {tr("myContent.tabArticles", {
+                n: (library?.items ?? []).filter((i) => i.folderId === confirmDeleteFolder?.id && i.kind === "article").length,
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmDeleteFolder(null)}>{tr("common.cancel")}</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const folder = confirmDeleteFolder;
+                setConfirmDeleteFolder(null);
+                if (!folder) return;
+                if (folderFilter === folder.id) setFolderFilter(null);
+                void deleteMyFolder(folder.id).then(reload).catch(() =>
                   toast({ title: tr("myContent.failed"), variant: "destructive" }));
               }}
             >
@@ -918,7 +957,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
       setErrors([
         error instanceof MyContentQuotaError
           ? tr("myContent.quota")
-          : error instanceof Error ? error.message : tr("myContent.failed"),
+          : error instanceof Error ? localizeError(error.message, lang, tr) : tr("myContent.failed"),
       ]);
     } finally {
       setBusy(false);
@@ -1001,7 +1040,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                     aria-label={tr("myContent.field.option", { n: i + 1 })}
                     onChange={(e) => setOptions(options.map((o, j) => j === i ? e.target.value : o))}
                   />
-                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeOption")}
+                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeOption")}
                     disabled={options.length <= 2}
                     onClick={() => {
                       setOptions(options.filter((_, j) => j !== i));
@@ -1024,7 +1063,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                 {tr(qtype === "emq" ? "myContent.field.stems" : "myContent.field.subQuestions")}
               </span>
               {subs.map((sub, i) => (
-                <Card key={i} className="flex flex-col gap-2 p-3">
+                <Card key={sub.id} className="flex flex-col gap-2 p-3">
                   {field(tr("myContent.field.stem"), (
                     <Textarea value={sub.stem} rows={2} dir="auto" aria-label={tr("myContent.field.stem")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, stem: e.target.value } : s))} />
@@ -1048,7 +1087,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                 </Card>
               ))}
               <Button size="sm" variant="outline" className="self-start"
-                disabled={subs.length >= CAPS.emqStems}
+                disabled={subs.length >= (qtype === "passage" ? CAPS.passageQuestions : CAPS.emqStems)}
                 onClick={() => setSubs([...subs, {
                   id: newId("sub"), images: [], stem: "", optionsText: "", correctText: "0", explanation: "",
                 }])}>
@@ -1104,7 +1143,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               {keptImages.map((image) => (
                 <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                   {image.alt || image.mime} · {formatBytes(image.bytes)}
-                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
                     onClick={() => setKeptImages(keptImages.filter((i) => i.id !== image.id))}>
                     <X className="size-3.5" />
                   </Button>
