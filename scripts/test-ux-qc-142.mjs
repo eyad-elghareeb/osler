@@ -29,7 +29,8 @@ check("page frame passes the page eyebrow through", frame.includes("eyebrow={eye
 // Every disclosure in scope names the region it expands.
 const pairs = [
   ["src/components/osler/admin/cohort-control.tsx", "aria-controls={open ? `${listId}-listbox` : undefined}", 'id={`${listId}-listbox`}'],
-  ["src/components/osler/admin/admin-shell.tsx", 'aria-controls={isMobile ? undefined : "admin-sidebar"}', 'id="admin-sidebar"'],
+  ["src/components/osler/admin/admin-shell.tsx", 'aria-controls={isMobile ? (mobileNavOpen ? "admin-mobile-nav" : undefined) : "admin-sidebar"}', 'id="admin-sidebar"'],
+  ["src/components/osler/admin/admin-shell.tsx", 'aria-controls={moreOpen ? "admin-mobile-nav" : undefined}', 'id="admin-mobile-nav"'],
   ["src/components/osler/admin/users-table.tsx", 'aria-controls="admin-users-filters"', 'id="admin-users-filters"'],
   ["src/components/osler/settings/ai-provider-section.tsx", "aria-controls={advancedOpen ? `ai-feature-advanced-${feature}` : undefined}", "id={`ai-feature-advanced-${feature}`}"],
 ];

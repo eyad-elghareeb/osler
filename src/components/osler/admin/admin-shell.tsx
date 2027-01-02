@@ -403,7 +403,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             // bar's More button already did; this one said neither.
             aria-haspopup={isMobile ? "dialog" : undefined}
             aria-expanded={isMobile ? mobileNavOpen : !sidebarCollapsed}
-            aria-controls={isMobile ? undefined : "admin-sidebar"}
+            aria-controls={isMobile ? (mobileNavOpen ? "admin-mobile-nav" : undefined) : "admin-sidebar"}
             className="flex h-9 min-w-9 shrink-0 items-center justify-center gap-2.5 rounded-xl px-2 text-start outline-none transition-[background-color,transform] duration-150 hover:bg-muted/60 active:bg-muted motion-safe:active:scale-[0.98] focus-visible:ring-[3px] focus-visible:ring-ring/50 md:justify-start"
           >
             {/* On a phone this button is the only way into the nav, so it
@@ -623,7 +623,7 @@ function AdminShellInner({ children }: AdminShellProps) {
         {/* Mobile nav sheet — the side follows the reading direction so the
             drawer opens from the inline-start edge like every other overlay. */}
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent side={rtl ? "right" : "left"} className="w-72 max-w-[calc(100vw-2rem)] p-0">
+          <SheetContent id="admin-mobile-nav" side={rtl ? "right" : "left"} className="w-72 max-w-[calc(100vw-2rem)] p-0">
             <SheetHeader className="sr-only">
               {/* The drawer's accessible name is what it is — the menu —
                   not the brand word painted inside it. */}
@@ -1048,6 +1048,7 @@ function AdminMobileBar({
         aria-label={t("admin.shell.menu")}
         aria-haspopup="dialog"
         aria-expanded={moreOpen}
+        aria-controls={moreOpen ? "admin-mobile-nav" : undefined}
         onClick={() => {
           haptic("selection");
           onMore();

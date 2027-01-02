@@ -784,6 +784,7 @@ export function UrWorldQuizView(props: Props) {
             aria-label={t("urworld.more")}
             aria-haspopup="menu"
             aria-expanded={moreOpen}
+            aria-controls={moreOpen ? "urworld-more-menu" : undefined}
             onClick={() => { haptic("selection"); setMoreOpen((v) => !v); }}
           >
             <UrwIco n="more" />

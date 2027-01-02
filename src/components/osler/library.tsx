@@ -2309,7 +2309,6 @@ function DisplayMenu({
           className={buttonClassName}
           title={t("library.display")}
           aria-label={t("library.display")}
-          aria-expanded={open}
         >
           <Type className="size-4" />
         </button>

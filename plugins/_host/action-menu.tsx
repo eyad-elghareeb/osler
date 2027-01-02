@@ -56,6 +56,7 @@ export function PluginActionMenu({
   const [confirmKey, setConfirmKey] = React.useState<string | null>(null);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
+  const menuId = `plugin-action-menu-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const onOpenChangeRef = React.useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
@@ -151,6 +152,7 @@ export function PluginActionMenu({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         aria-label={t("plugins.pluginActions")}
         title={disabled && disabledTitle ? disabledTitle : t("plugins.pluginActions")}
         onClick={() => {
@@ -167,6 +169,7 @@ export function PluginActionMenu({
       </button>
       {open ? (
         <div
+          id={menuId}
           role="menu"
           aria-label={t("plugins.pluginActions")}
           className={cn(

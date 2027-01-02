@@ -432,6 +432,7 @@ function CategoryRootNode({
         type="button"
         onClick={() => onToggle(ownerId)}
         aria-expanded={open}
+        aria-controls={open ? `tracker-link-${ownerId.replace(/[^a-zA-Z0-9_-]/g, "-")}` : undefined}
         className="flex w-full items-center gap-2.5 rounded-lg py-2 ps-2 text-start transition-colors hover:bg-accent focus-visible:bg-accent"
       >
         <Chevron className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -440,7 +441,7 @@ function CategoryRootNode({
         <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-2xs tabular-nums text-muted-foreground">{g.count}</span>
       </button>
       {open && (
-        <ul>
+        <ul id={`tracker-link-${ownerId.replace(/[^a-zA-Z0-9_-]/g, "-")}`}>
           {g.roots.map((node) => (
             <BrowseNode key={node.uid} node={node} depth={0} openFolders={openFolders} onToggle={onToggle} onLeaf={onLeaf} rtl={rtl} />
           ))}
@@ -540,6 +541,7 @@ function BrowseNode({
         type="button"
         onClick={() => onToggle(node.uid)}
         aria-expanded={open}
+        aria-controls={open ? `tracker-link-${node.uid.replace(/[^a-zA-Z0-9_-]/g, "-")}` : undefined}
         style={pad}
         className="flex w-full items-center gap-2.5 rounded-lg py-2 text-start transition-colors hover:bg-accent focus-visible:bg-accent"
       >
@@ -553,7 +555,7 @@ function BrowseNode({
         </span>
       </button>
       {open && (
-        <ul>
+        <ul id={`tracker-link-${node.uid.replace(/[^a-zA-Z0-9_-]/g, "-")}`}>
           {node.items.map((child) => (
             <BrowseNode key={child.uid} node={child} depth={depth + 1} openFolders={openFolders} onToggle={onToggle} onLeaf={onLeaf} rtl={rtl} />
           ))}
