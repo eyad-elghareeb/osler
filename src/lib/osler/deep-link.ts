@@ -180,11 +180,28 @@ export function resolveContentLink(target: EventTarget | null): ResolvedContentL
   const el = target as HTMLElement | null;
   const holder = el?.closest?.("[data-ctx-link]") as HTMLElement | null;
   const path = holder?.getAttribute("data-ctx-link");
-  if (!holder || !path) return null;
+  if (!holder || !path || !isAppPath(path)) return null;
   return {
     href: absoluteDeepLink(path),
     title: holder.getAttribute("data-ctx-title"),
   };
+}
+
+/**
+ * True only for a same-origin app path: one leading slash, never two.
+ * `data-ctx-link` is read off the DOM, so authored markup that survives a
+ * renderer (a raw-HTML embed, a plugin page, a future surface) can plant
+ * the attribute — and `//evil.example/x`, `/\evil.example`, an absolute
+ * URL or a `javascript:` spelling resolved through `new URL(path, origin)`
+ * would hand the student a share/copy link that leaves Osler (or executes)
+ * while wearing the card's title. The cards this serves only ever declare
+ * `routeFor(...)` paths, so anything else is not a content link.
+ * Judged on the compact form, like safe-url.ts: the URL parser strips
+ * tabs/newlines and leading C0 controls before reading the host/scheme.
+ */
+function isAppPath(path: string): boolean {
+  const compact = path.replace(/[\u0000-\u0020\u007f]/g, "");
+  return compact.startsWith("/") && !compact.startsWith("//") && !compact.startsWith("/\\");
 }
 
 /**
@@ -194,6 +211,10 @@ export function resolveContentLink(target: EventTarget | null): ResolvedContentL
  * social platforms refuse to preview.
  */
 export function absoluteDeepLink(path: string): string {
+  // The sink re-checks, not only resolveContentLink: every caller means
+  // "an app route on this origin", so a protocol-relative, absolute or
+  // script-scheme spelling resolves to the origin root, never off-origin.
+  if (!isAppPath(path)) return new URL("/", window.location.origin).toString();
   const match = /^([^?#]*)([?#].*)?$/.exec(path);
   const pathname = match?.[1] ?? path;
   const query = match?.[2] ?? "";

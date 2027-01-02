@@ -139,6 +139,23 @@ eq(
   { href: "https://osler.test/qbank/?uid=bank-a", title: null },
   "card link without a title",
 );
+// A planted data-ctx-link (authored markup that survives a renderer) must
+// not turn Copy/Share into an off-origin or script link wearing the card's
+// title: protocol-relative, backslash, absolute and scheme spellings —
+// including the control-prefixed forms the URL parser compacts — resolve
+// to no link at all, and absoluteDeepLink itself stays on-origin.
+for (const planted of [
+  "//evil.example/phish",
+  "/\\evil.example/phish",
+  "https://evil.example/phish",
+  "javascript:alert(1)",
+  "\u0001//evil.example/phish",
+  "/\t/evil.example/phish",
+  "library/?article=a.md",
+]) {
+  eq(resolveContentLink(fakeCard({ "data-ctx-link": planted, "data-ctx-title": "Ace" })), null, `planted link refused: ${JSON.stringify(planted)}`);
+  eq(absoluteDeepLink(planted), "https://osler.test/", `absoluteDeepLink stays on-origin: ${JSON.stringify(planted)}`);
+}
 eq(resolveContentLink(fakeCard({})), null, "card without a link");
 eq(resolveContentLink(null), null, "no target");
 eq(resolveContentLink({}), null, "target with no card");
