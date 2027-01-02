@@ -2,7 +2,7 @@
 
 A complete, copyable Osler plugin demonstrating **every surface**: a
 navigation page, a search entry, context-menu actions (send selection +
-flag question), question/flashcard/article/command-palette/notes actions, a
+flag question), question/flashcard/article/command-palette/notes/video actions, a
 dashboard card with progress summary, a quiz theme,
 settings, progress read/write, and a webhook action with a
 signature-verifying receiver. Step-by-step guide:
@@ -50,7 +50,8 @@ signature-verifying receiver. Step-by-step guide:
    show the card, the navigation entry, quiz settings for the
    "Calm focus" theme, reveal a question answer, flip a flashcard,
    open an article, search "Open Study timer" for the command, and
-   open a note for the notes-editor action (note id only).
+   open a note for the notes-editor action (note id only), and open a
+   video for the video-player action (video/pack ids only).
 6. Webhook test: expose `receiver.mjs` over public HTTPS (your host or a
    tunnel), add that URL under the plugin's Webhooks in Settings, copy
    the one-time secret, run `OSLER_WEBHOOK_SECRET=… node receiver.mjs`,

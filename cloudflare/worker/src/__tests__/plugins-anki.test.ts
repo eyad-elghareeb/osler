@@ -1799,7 +1799,7 @@ describe("contextual action surfaces", () => {
       name: L("Contextual", "سياقي"), description: L("Contextual actions", "أكشنز سياقية"),
       author: "Example", license: "MIT", trust: "community",
       permissions: ["ui.page", "ui.action", "ui.questionActions", "ui.flashcardActions",
-        "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "progress.write", "webhooks.send", "network.declared"],
+        "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar", "progress.write", "webhooks.send", "network.declared"],
       networkDomains: ["example.com"],
       offline: { mode: "online-only" }, storageQuotaBytes: 0,
       contributes: {
@@ -1810,6 +1810,7 @@ describe("contextual action surfaces", () => {
           { id: "com.example.contextual.article", slot: "lesson.toolbar", label: L("Send article", "ابعت المقال"), kind: "webhook", target: "plugin.action" },
           { id: "com.example.contextual.command", slot: "command.palette", label: L("Open", "افتح"), kind: "page", target: "com.example.contextual.page" },
           { id: "com.example.contextual.note", slot: "notes.actions", label: L("Send note", "ابعت الملاحظة"), kind: "webhook", target: "plugin.action" },
+          { id: "com.example.contextual.video", slot: "video.toolbar", label: L("Open from video", "افتح من الفيديو"), kind: "page", target: "com.example.contextual.page" },
         ],
         pages: [{ id: "com.example.contextual.page", path: "home", label: L("Home", "الرئيسية"), blocks: [{ type: "text", body: L("Hi", "أهلًا") }] }],
         exporters: [], settings: [], webhookEvents: ["plugin.action"],
@@ -1841,7 +1842,7 @@ describe("contextual action surfaces", () => {
 
   it("validator requires each slot's own permission and caps/kinds per slot", () => {
     expect(validatePluginManifest(contextualManifest()).ok).toBe(true);
-    for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions"]) {
+    for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "ui.videoToolbar"]) {
       const m: any = contextualManifest();
       m.permissions = m.permissions.filter((p: string) => p !== permission);
       const verdict = validatePluginManifest(m);
@@ -1884,13 +1885,15 @@ describe("contextual action surfaces", () => {
     expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
     exportOnArticle.contributes.actions.at(-1).slot = "notes.actions";
     expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
+    exportOnArticle.contributes.actions.at(-1).slot = "video.toolbar";
+    expect(validatePluginManifest(exportOnArticle).ok).toBe(false);
   });
 
   it("advertises and dispatches each surface bound to slot, permission and toggle", async () => {
     await installContextual();
     const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
     const ids = state.body.actions.map((a: any) => a.id);
-    for (const id of ["question", "flag", "flashcard", "article", "command", "note"]) {
+    for (const id of ["question", "flag", "flashcard", "article", "command", "note", "video"]) {
       expect(ids).toContain(`com.example.contextual.${id}`);
     }
     expect((await runAction("com.example.contextual.flashcard", { surface: "flashcard", cardId: "c1", packUid: "deck-1" })).status).toBe(200);
@@ -1912,6 +1915,20 @@ describe("contextual action surfaces", () => {
       method: "PATCH", body: JSON.stringify({ notesActions: true }),
     })));
     expect((await runAction("com.example.contextual.note", { surface: "notes", noteId: "note-1" })).status).toBe(200);
+    expect((await runAction("com.example.contextual.video", { surface: "video", videoRef: "ecg-1", packUid: "cardio" })).status).toBe(200);
+    for (const surface of ["lesson", "notes", "settings", "search", "contextMenu", undefined]) {
+      const res = await runAction("com.example.contextual.video", surface ? { surface, videoRef: "ecg-1" } : { videoRef: "ecg-1" });
+      expect(res.status, String(surface)).toBe(404);
+    }
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
+      method: "PATCH", body: JSON.stringify({ videoToolbar: false }),
+    })));
+    const videoOff = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(videoOff.body.actions.map((a: any) => a.id)).not.toContain("com.example.contextual.video");
+    expect((await runAction("com.example.contextual.video", { surface: "video", videoRef: "ecg-1" })).status).toBe(404);
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
+      method: "PATCH", body: JSON.stringify({ videoToolbar: true }),
+    })));
     // Wrong surface, settings card and search never run a contextual action.
     for (const surface of ["lesson", "settings", "search", "contextMenu", undefined]) {
       const res = await runAction("com.example.contextual.flashcard", surface ? { surface } : {});
@@ -1977,6 +1994,30 @@ describe("contextual action surfaces", () => {
     expect(notePayload).toMatchObject({ noteId: "note-9" });
     for (const key of ["title", "body", "selection", "questionRef", "packUid", "cohortId"]) {
       expect(notePayload[key], key).toBeUndefined();
+    }
+    // Video context is authored ids alone: title/stream/source and
+    // other surfaces' ids never ride along. Page-kind actions emit
+    // via waitUntil, so poll briefly for the delivery row.
+    const videoSent = await runAction("com.example.contextual.video", {
+      surface: "video", videoRef: "ecg-1", packUid: "cardio",
+      title: "Secret title", streamUrl: "https://signed.example/x",
+      sourceId: "upstream-1", noteId: "note-9", cohortId: "other-cohort",
+      selection: "protected text",
+    });
+    expect(videoSent.status).toBe(200);
+    let videoPayload: any;
+    for (let attempt = 0; attempt < 100 && !videoPayload; attempt += 1) {
+      const rows = await db().prepare(
+        "SELECT payload_json FROM plugin_deliveries WHERE plugin_id = 'com.example.contextual'",
+      ).all<any>();
+      videoPayload = (rows.results as any[])
+        .map((r) => JSON.parse(r.payload_json))
+        .find((p) => p.actionId === "com.example.contextual.video");
+      if (!videoPayload) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(videoPayload).toMatchObject({ videoRef: "ecg-1", packUid: "cardio" });
+    for (const key of ["title", "streamUrl", "sourceId", "noteId", "cohortId", "selection"]) {
+      expect(videoPayload[key], key).toBeUndefined();
     }
   });
 
