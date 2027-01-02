@@ -369,8 +369,12 @@ export function FileExplorer({
           )}
 
           {loading && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/60 backdrop-blur-sm">
-              <Loader2 className="size-5 animate-spin text-primary" />
+            <div
+              role="status"
+              aria-label={t("common.loading")}
+              className="absolute inset-0 z-20 flex items-center justify-center bg-background/60 backdrop-blur-sm"
+            >
+              <Loader2 className="size-5 animate-spin text-primary" aria-hidden />
             </div>
           )}
           </div>
