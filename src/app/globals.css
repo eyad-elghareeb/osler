@@ -1702,8 +1702,20 @@ html, body {
   }
 }
 
-/* Inputs / article content remain selectable on every device. */
-input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
+/* Inputs / article content remain selectable on every device. The prose
+ * surfaces carry the same paid no-select exception as .library-article
+ * below (review r6): an unconditional `user-select: text` on the element
+ * itself beats the inherited `none` from html[data-osler-no-select], so
+ * paid QBank explanations stayed selectable while the policy was on —
+ * only the selectstart listener stood in the way. Inputs stay exempt:
+ * a student must always be able to edit their own text. */
+input, textarea, [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+html:not([data-osler-no-select]) .osler-prose,
+html:not([data-osler-no-select]) .ai-chat-msg {
   -webkit-user-select: text;
   user-select: text;
   -webkit-touch-callout: default;

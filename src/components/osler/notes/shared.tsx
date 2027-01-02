@@ -921,20 +921,23 @@ export function EditorView({
   // body text in whichever note was open when the editor mounted — or
   // vanished when the editor closed first, since the unmount cleanup
   // only cleared the timer.
-  const bodyHandoverRef = React.useRef<{ noteId: string; buffer: string; timer: number } | null>(null);
+  const bodyHandoverRef = React.useRef<{ noteId: string; baseBody: string; buffer: string; timer: number } | null>(null);
   const latestRef = React.useRef({ note, onUpdate });
   latestRef.current = { note, onUpdate };
   // The note the buffer belongs to is no longer open: append it to that
   // note in the store instead of the open one. Delayed past the 400ms
   // autosave debounce so the stored copy already holds the title the
-  // student typed before Enter, and skipped if the buffer already
-  // landed, so a double flush cannot duplicate the text.
-  const flushOrphanHandover = React.useCallback((pending: { noteId: string; buffer: string }) => {
+  // student typed before Enter. "Already landed" is judged against the
+  // body the handover started from (review r6): an endsWith(buffer)
+  // check silently dropped the typed text whenever the old body happened
+  // to end with the same characters, and a note deleted inside the delay
+  // got the buffer written into its tombstone.
+  const flushOrphanHandover = React.useCallback((pending: { noteId: string; baseBody: string; buffer: string }) => {
     if (!pending.buffer) return;
     window.setTimeout(() => {
       void (async () => {
         const stored = await notesStore.get(pending.noteId).catch(() => null);
-        if (stored && !stored.body.endsWith(pending.buffer)) {
+        if (stored && !stored.deletedAt && stored.body !== pending.baseBody + pending.buffer) {
           await notesStore.save({ ...stored, body: stored.body + pending.buffer }).catch(() => {});
         }
       })();
@@ -965,8 +968,9 @@ export function EditorView({
       return;
     }
     if (bodyHandoverRef.current) return;
-    const noteId = latestRef.current.note?.id;
-    if (!noteId) return;
+    const startNote = latestRef.current.note;
+    if (!startNote) return;
+    const noteId = startNote.id;
     const deadline = Date.now() + 5_000;
     const poll = () => {
       const mounted = rootRef.current
@@ -985,7 +989,7 @@ export function EditorView({
         bodyHandoverRef.current.timer = window.setTimeout(poll, 50);
       }
     };
-    bodyHandoverRef.current = { noteId, buffer: "", timer: window.setTimeout(poll, 50) };
+    bodyHandoverRef.current = { noteId, baseBody: startNote.body, buffer: "", timer: window.setTimeout(poll, 50) };
   }, [flushBodyHandover]);
   // Switching notes (or closing to the list) mid-handover: the buffer
   // belongs to the note that just left, never the one arriving.

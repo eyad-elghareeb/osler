@@ -299,7 +299,7 @@ const examConfigProps = {
   maxAttempts: { type: "number", description: "With attemptsPolicy=multiple: attempts allowed per student (1–50). Defaults to unlimited." },
   availableFrom: { type: "number", description: "Epoch-ms when the exam opens. Omit = open immediately." },
   availableUntil: { type: "number", description: "Epoch-ms when the exam closes. Omit = open-ended." },
-  releasePolicy: { type: "string", enum: ["immediate", "manual"], description: "immediate = grades publish the moment grading finishes; manual = admin (or releaseAt schedule) publishes." },
+  releasePolicy: { type: "string", enum: ["immediate", "manual"], description: "immediate = grades publish automatically once the window has ended (or the exam is closed) and every attempt is graded, never while a new attempt can still start; manual = admin (or releaseAt schedule) publishes." },
   releaseAt: { type: "number", description: "Epoch-ms scheduled release (only with releasePolicy=manual). The hourly cron publishes when due." },
   showAnswers: { type: "string", enum: ["full", "score_only"], description: "full = students see the key, explanations and written feedback; score_only = score ring only." },
   passingPercent: { type: "number", description: "Pass mark 0–100. Omit = no pass/fail split." },
