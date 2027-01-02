@@ -328,7 +328,7 @@ import {
 } from "./ae-analytics";
 import { auditLog, makeAuditEntry } from "./audit";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent, reconcileAccountDeletions } from "./account-deletion-complete";
-import { emailEnv, validEmail, validPassword, validUsername } from "./request-helpers";
+import { cleanDisplayName, emailEnv, validDisplayName, validEmail, validPassword, validUsername } from "./request-helpers";
 import { reportExamsSchemaDriftCron, runScheduled } from "./cron";
 import { closeRealtimeSockets, closeRealtimeSocketsNow, reassignRealtimeSocketsNow } from "./realtime-close";
 import { handleAdmin, isAdmin, isAdminOrContent } from "./admin";
@@ -1234,7 +1234,7 @@ async function googleUser(env: Env, claims: any, cohortId: string = "default", s
       // Google proved ownership of this address — stamp it verified so a
       // later password login isn't gated by the anti-spam check.
       await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
-        .bind(userId, await availableGoogleUsername(env.DB, claims.email, () => `google-${id().slice(0, 8)}`), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now(), cohortId || "default").run();
+        .bind(userId, await availableGoogleUsername(env.DB, claims.email, () => `google-${id().slice(0, 8)}`), claims.email.toLowerCase(), cleanDisplayName(claims.name, cleanDisplayName(claims.email.split("@")[0], "Student")), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now(), cohortId || "default").run();
     } catch {
       // Lost the race: a concurrent Google callback just created the
       // account for this email (email is UNIQUE). Re-read the winner and
@@ -2815,7 +2815,7 @@ export default {
         const username = typeof body.username === "string" ? body.username.trim() : "";
         const email = typeof body.email === "string" && body.email.trim() ? body.email.trim().toLowerCase() : null;
         const displayName = typeof body.displayName === "string" && body.displayName.trim() ? body.displayName.trim() : username;
-        if (displayName.length > 80) return json({ error: "Invalid registration details" }, 400, origin, log);
+        if (!validDisplayName(displayName)) return json({ error: "Invalid registration details" }, 400, origin, log);
         if (!validUsername(username) || !validEmail(email) || !validPassword(body.password) || !displayName) return json({ error: "Invalid registration details" }, 400, origin, log);
         // An instance that requires an address refuses here, before Turnstile
         // and before any invite use is claimed: a refusal must not spend a
@@ -3567,7 +3567,7 @@ export default {
         // The cap is the account name's own 80, so a legit long name
         // reports whole instead of failing best-effort.
         const displayName = typeof body?.displayName === "string" ? body.displayName.trim() : "";
-        if (!aid || !displayName || displayName.length > 80) return json({ error: "Invalid request" }, 400, origin, log);
+        if (!aid || !validDisplayName(displayName)) return json({ error: "Invalid request" }, 400, origin, log);
         // Both budgets are advisory caps: at the ceiling the report is dropped
         // (the panel undercounts) instead of failing the client or eating the
         // write quota login and sync need. The per-credential budget is what
@@ -4645,7 +4645,7 @@ export default {
         let body: any;
         try { body = await readJson(request); } catch (error) { if (error instanceof BodyRefusalError) throw error; return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const name = typeof body.name === "string" ? body.name.trim() : "";
-        if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
+        if (!validDisplayName(name)) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
         const expiry = parseTokenExpiresInDays(body.expiresInDays);
         if (!expiry.ok) return json({ error: expiry.error }, 400, origin, log);
         const expiresInDays = expiry.days;
@@ -4705,8 +4705,7 @@ export default {
         // or a whitespace clear stores "" and collides on the UNIQUE
         // email column where NULL never would (rounds 138). The form
         // caps the name at 80.
-        if (body.displayName !== undefined &&
-            (typeof body.displayName !== "string" || body.displayName.trim().length > 80)) {
+        if (body.displayName !== undefined && !validDisplayName(body.displayName)) {
           return json({ error: "Invalid account details" }, 400, origin, log);
         }
         if (body.email !== undefined && body.email !== null && typeof body.email !== "string") {

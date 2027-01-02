@@ -92,7 +92,10 @@ describe("route-level identity guards stay wired", () => {
   it("registration and account PATCH refuse coercion/clipping", () => {
     expect(index).not.toContain("String(body.displayName");
     expect(index).not.toContain("body.displayName.trim().slice(0, 80)");
-    expect(index).toContain("displayName.length > 80");
+    // The 1-80 cap and the spoofing-mark refusal live in the one
+    // validDisplayName rule now; both doors must judge by it.
+    expect(index).toContain("!validDisplayName(displayName)");
+    expect(index).toContain("!validDisplayName(body.displayName)");
   });
 
   it("admin user PATCH, token scope and MCP rename refuse present-but-invalid", () => {

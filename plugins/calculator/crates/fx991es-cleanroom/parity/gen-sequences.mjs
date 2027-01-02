@@ -730,5 +730,39 @@ for (const [id, keys, note] of [
   ["dist-r-sci-band", "MODE 3 1 1 = 2 = 3 = AC S:1 5 3 3 ) =", "Distr sci result keeps small x10 band"],
 ]) add(9, "round9-lane-c", id, keys, note);
 
+// Round 10 render faces: STAT/MATRIX/VECTOR fraction-template
+// S<=>D cycle, exact-shown Ans/var origin, linear mixed
+// concatenation, Abs/root calculus faces, template cursor
+// stay-put arrows (2027-01-02).
+for (const [id, keys, note] of [
+  ["stat-frac-eq", "MODE 3 1 1 = AC 1 frac 2 =", "STAT fraction result exact inline"],
+  ["stat-frac-sd", "MODE 3 1 1 = AC 1 frac 2 = SD", "STAT fraction S<=>D wide decimal"],
+  ["stat-frac-sd2", "MODE 3 1 1 = AC 1 frac 2 = SD SD", "STAT fraction S<=>D back to exact"],
+  ["stat-frac3-sd2", "MODE 3 1 1 = AC 1 frac 3 = SD SD", "STAT 1/3 cycle has no recurring form"],
+  ["matrix-frac-sd", "MODE 6 1 5 1 = 2 = 3 = 4 = AC 1 frac 2 = SD", "MATRIX fraction S<=>D"],
+  ["vector-frac-eq", "MODE 8 1 2 1 = 2 = AC 1 frac 2 =", "VECTOR fraction result exact"],
+  ["stat-ans-frac", "frac 1 down 2 = MODE 3 1 1 = AC Ans =", "Ans from fraction template exact in STAT"],
+  ["stat-ans-div", "1 / 2 = MODE 3 1 1 = AC Ans =", "Ans from division decimal in STAT"],
+  ["stat-ans-div-sd", "1 / 2 = MODE 3 1 1 = AC Ans = SD", "Ans division S<=>D to exact in STAT"],
+  ["stat-var-frac", "frac 1 down 2 = S:RCL NEG MODE 3 1 1 = AC A:NEG =", "variable from fraction exact in STAT"],
+  ["stat-var-div", "1 / 2 = S:RCL NEG MODE 3 1 1 = AC A:NEG =", "variable from division decimal in STAT"],
+  ["stat-mixed-eq", "MODE 3 1 1 = AC 1 S:frac 1 frac 2 =", "STAT mixed concatenated exact 11/2"],
+  ["stat-mixed-sd", "MODE 3 1 1 = AC 1 S:frac 1 frac 2 = SD", "STAT mixed S<=>D 5.5"],
+  ["lineio-mixed-sd", "S:MODE 2 1 S:frac 1 frac 2 = SD", "LineIO mixed S<=>D 5.5"],
+  ["lineio-abc-sd", "S:MODE 2 S:MODE down 1 3 frac 2 = SD", "LineIO ab/c S<=>D true decimal"],
+  ["stat-sqrt-sd", "MODE 3 1 1 = AC sqrt 2 = SD", "STAT sqrt S<=>D inert"],
+  ["deriv-frac-down", "S:int frac 1 down 2 down 3", "derivative denominator down stays"],
+  ["deriv-sin-down", "S:int sin A:X down 3", "derivative sin argument down stays"],
+  ["int-abs-frac", "int S:hyp frac 1 down 2", "integral Abs fraction integrand"],
+  ["int-sqrt-frac", "int sqrt frac 1 down 2", "integral root fraction integrand"],
+  ["abs-frac-eq", "S:hyp frac 1 down 2 right =", "Abs fraction result"],
+  ["frac-den-down", "frac 1 down 2 down 3", "denominator down stays"],
+  ["pow-down", "2 pow 3 down 4", "exponent down stays"],
+  ["sin-down", "sin 3 0 down 4", "function argument down stays"],
+  ["logbase-down", "logbase 2 down 3", "log base down stays"],
+  ["root-down", "sqrt 2 down 3", "radicand down stays"],
+  ["int-logbase-rr", "int logbase 2 right 8 right right 3", "integral log-base right right to lower bound"],
+]) add(10, "round10-render", id, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

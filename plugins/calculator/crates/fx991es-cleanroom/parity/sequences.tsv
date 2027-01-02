@@ -675,3 +675,30 @@
 9	round9-lane-c	stat-q-empty-ans	MODE 3 1 1 = 2 = 3 = AC S:1 5 2 =	Distr Q( empty argument is Ans
 9	round9-lane-c	stat-sin-result	MODE 3 1 1 = AC sin 2 =	STAT sin linear result face
 9	round9-lane-c	dist-r-sci-band	MODE 3 1 1 = 2 = 3 = AC S:1 5 3 3 ) =	Distr sci result keeps small x10 band
+10	round10-render	stat-frac-eq	MODE 3 1 1 = AC 1 frac 2 =	STAT fraction result exact inline
+10	round10-render	stat-frac-sd	MODE 3 1 1 = AC 1 frac 2 = SD	STAT fraction S<=>D wide decimal
+10	round10-render	stat-frac-sd2	MODE 3 1 1 = AC 1 frac 2 = SD SD	STAT fraction S<=>D back to exact
+10	round10-render	stat-frac3-sd2	MODE 3 1 1 = AC 1 frac 3 = SD SD	STAT 1/3 cycle has no recurring form
+10	round10-render	matrix-frac-sd	MODE 6 1 5 1 = 2 = 3 = 4 = AC 1 frac 2 = SD	MATRIX fraction S<=>D
+10	round10-render	vector-frac-eq	MODE 8 1 2 1 = 2 = AC 1 frac 2 =	VECTOR fraction result exact
+10	round10-render	stat-ans-frac	frac 1 down 2 = MODE 3 1 1 = AC Ans =	Ans from fraction template exact in STAT
+10	round10-render	stat-ans-div	1 / 2 = MODE 3 1 1 = AC Ans =	Ans from division decimal in STAT
+10	round10-render	stat-ans-div-sd	1 / 2 = MODE 3 1 1 = AC Ans = SD	Ans division S<=>D to exact in STAT
+10	round10-render	stat-var-frac	frac 1 down 2 = S:RCL NEG MODE 3 1 1 = AC A:NEG =	variable from fraction exact in STAT
+10	round10-render	stat-var-div	1 / 2 = S:RCL NEG MODE 3 1 1 = AC A:NEG =	variable from division decimal in STAT
+10	round10-render	stat-mixed-eq	MODE 3 1 1 = AC 1 S:frac 1 frac 2 =	STAT mixed concatenated exact 11/2
+10	round10-render	stat-mixed-sd	MODE 3 1 1 = AC 1 S:frac 1 frac 2 = SD	STAT mixed S<=>D 5.5
+10	round10-render	lineio-mixed-sd	S:MODE 2 1 S:frac 1 frac 2 = SD	LineIO mixed S<=>D 5.5
+10	round10-render	lineio-abc-sd	S:MODE 2 S:MODE down 1 3 frac 2 = SD	LineIO ab/c S<=>D true decimal
+10	round10-render	stat-sqrt-sd	MODE 3 1 1 = AC sqrt 2 = SD	STAT sqrt S<=>D inert
+10	round10-render	deriv-frac-down	S:int frac 1 down 2 down 3	derivative denominator down stays
+10	round10-render	deriv-sin-down	S:int sin A:X down 3	derivative sin argument down stays
+10	round10-render	int-abs-frac	int S:hyp frac 1 down 2	integral Abs fraction integrand
+10	round10-render	int-sqrt-frac	int sqrt frac 1 down 2	integral root fraction integrand
+10	round10-render	abs-frac-eq	S:hyp frac 1 down 2 right =	Abs fraction result
+10	round10-render	frac-den-down	frac 1 down 2 down 3	denominator down stays
+10	round10-render	pow-down	2 pow 3 down 4	exponent down stays
+10	round10-render	sin-down	sin 3 0 down 4	function argument down stays
+10	round10-render	logbase-down	logbase 2 down 3	log base down stays
+10	round10-render	root-down	sqrt 2 down 3	radicand down stays
+10	round10-render	int-logbase-rr	int logbase 2 right 8 right right 3	integral log-base right right to lower bound

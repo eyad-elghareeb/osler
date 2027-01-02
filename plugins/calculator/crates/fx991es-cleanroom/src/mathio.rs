@@ -2019,11 +2019,14 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             let body = layout(body, size, sci_result);
             Layout {
                 w: body.w + 10,
-                h: 11,
-                // Axis 5: a following token's top aligns with
-                // the body top inside the bars (black-box
-                // Abs(-3)3 / Abs(-3)+1 faces).
-                axis: 5,
+                // Bars span the body plus one row: a plain body
+                // is the recorded 10-row bar (h 11, axis 5), a
+                // fraction body a 16-row bar (h 17, axis 8), so
+                // the fraction bar sits on the template axis
+                // (black-box Abs(1/2) standalone and as an
+                // integrand / derivative function).
+                h: body.h + 2,
+                axis: body.axis + 1,
                 node: LNode::Abs { body: Box::new(body), open: *open, close: *close },
             }
         }
@@ -2071,7 +2074,13 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             let lower = layout(lower, Size::Small, sci_result);
             let upper = layout(upper, Size::Small, sci_result);
             let limit_w = upper.w.max(lower.w).max(5);
-            let axis = 10.max(integrand.axis + 3);
+            // The integral axis is the integrand's own axis once
+            // that passes the plain-template row: a fraction
+            // integrand (axis 7) and a root/Abs fraction
+            // (axis 9/8) all sit on axis 10, a power-of-fraction
+            // integrand (axis 15) carries the whole template
+            // down with it (black-box).
+            let axis = 10.max(integrand.axis);
             let integrand_x = 6 + limit_w + 2;
             let dx_x = integrand_x + integrand.w + dx_gap;
             Layout {
@@ -2097,7 +2106,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             let sigma_x = 4 + (left_w - 17) / 2;
             let upper_x = sigma_x + 2 - (upper.w - 5) / 2;
             let arg_x = left_w + 6;
-            let axis = 11.max(arg.axis + 4);
+            let axis = 11.max(arg.axis);
             Layout {
                 w: arg_x + arg.w + 5,
                 h: (axis + 12).max(axis + arg.h - arg.axis),
@@ -2119,10 +2128,14 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             let point = layout(point, Size::Small, sci_result);
             let bar_x = 20 + func.w + 6;
             let point_x = bar_x + 16;
+            // Like the integral, the derivative axis follows a
+            // tall function (Abs of a fraction, axis 8) instead
+            // of clipping it against the plain axis-7 row.
+            let axis = 7.max(func.axis);
             Layout {
                 w: point_x + point.w.max(5) + 1,
-                h: 15.max(7 + func.h - func.axis),
-                axis: 7,
+                h: 15.max(axis + 8).max(axis + func.h - func.axis),
+                axis,
                 node: LNode::Deriv {
                     func: Box::new(func),
                     point: Box::new(point),
@@ -2839,16 +2852,16 @@ fn draw(
             }
         }
         LNode::Abs { body, open, close } => {
-            for by in y..y + 10 {
+            for by in y..y + lay.h - 1 {
                 plot(screen, x + 2, by, false);
                 plot(screen, x + lay.w - 1, by, false);
             }
             draw(body, screen, x + 6, y + 1, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if let Some(cur) = cursor {
                 if cur == *open {
-                    claim_cursor(cursor_rect, (x + 1, y, 2, 10));
+                    claim_cursor(cursor_rect, (x + 1, y, 2, lay.h - 1));
                 } else if cur > 0 && *close == Some(cur - 1) {
-                    claim_cursor(cursor_rect, (x + lay.w, y, 2, 10));
+                    claim_cursor(cursor_rect, (x + lay.w, y, 2, lay.h - 1));
                 }
             }
         }
@@ -3206,34 +3219,38 @@ fn draw(
             }
         }
         LNode::Deriv { func, point, span } => {
+            // Every row below is measured from the plain
+            // axis-7 face; a tall function shifts the whole
+            // template by the axis excess.
+            let dy0 = lay.axis - 7;
             if cursor == Some(span.0) {
-                claim_cursor(cursor_rect, (x - 1, y + 3, 2, 9));
+                claim_cursor(cursor_rect, (x - 1, y + 3 + dy0, 2, 9));
             }
             if cursor == Some(span.1) {
-                claim_cursor(cursor_rect, (x + lay.w, y + 3, 2, 9));
+                claim_cursor(cursor_rect, (x + lay.w, y + 3 + dy0, 2, 9));
             }
             // d over dx, fraction bar between (measured faces).
             for (r, bits) in [1, 13, 19, 17, 17, 15].iter().enumerate() {
                 for col in 0..5 {
                     if bits & (1 << (4 - col)) != 0 {
-                        plot(screen, x + 4 + col, y + r as i32, false);
+                        plot(screen, x + 4 + col, y + dy0 + r as i32, false);
                     }
                 }
             }
             for dx in x..=x + 12 {
-                plot(screen, dx, y + 7, false);
+                plot(screen, dx, y + 7 + dy0, false);
             }
-            plot(screen, x + 5, y + 9, false);
+            plot(screen, x + 5, y + 9 + dy0, false);
             for (i, face) in [[13, 19, 17, 17, 15], [25, 6, 4, 12, 19]].iter().enumerate() {
                 for (r, bits) in face.iter().enumerate() {
                     for col in 0..5 {
                         if bits & (1 << (4 - col)) != 0 {
-                            plot(screen, x + 1 + i as i32 * 6 + col, y + 10 + r as i32, false);
+                            plot(screen, x + 1 + i as i32 * 6 + col, y + 10 + dy0 + r as i32, false);
                         }
                     }
                 }
             }
-            let paren_top = 7 - func.axis;
+            let paren_top = lay.axis - func.axis;
             for dy in 0..func.h {
                 let inset = if dy == 0 || dy == func.h - 1 {
                     2
@@ -3253,9 +3270,9 @@ fn draw(
                 // 6x9 at top level, 5x6 inside a fraction
                 // numerator (black-box deriv-in-numerator).
                 let (bx, by, bw, bh) = if func.h <= 6 {
-                    (x + 20, y + 4, 5, 6)
+                    (x + 20, y + 4 + dy0, 5, 6)
                 } else {
-                    (x + 19, y + 3, 6, 9)
+                    (x + 19, y + 3 + dy0, 6, 9)
                 };
                 for dx in bx..bx + bw {
                     plot(screen, dx, by, false);
@@ -3275,7 +3292,7 @@ fn draw(
                     claim_cursor(cursor_rect, (bx, by, 0, 0));
                 }
             } else {
-                draw(func, screen, x + 20, y + 7 - func.axis, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
+                draw(func, screen, x + 20, y + lay.axis - func.axis, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
                 // Solid bar over the closing paren, as recorded.
                 if let Some(rect) = cursor_rect.as_mut() {
                     if rect.0 == x + 20 + func.w && rect.3 >= 9 {
@@ -3295,21 +3312,21 @@ fn draw(
                 plot(screen, x + close_x + inset, y + paren_top + dy, false);
             }
             let bar_x = 20 + func.w + 6;
-            for dy in y + 3..=y + 14 {
+            for dy in y + 3 + dy0..=y + 14 + dy0 {
                 plot(screen, x + bar_x, dy, false);
             }
             for (r, bits) in [25, 6, 4, 12, 19].iter().enumerate() {
                 for col in 0..5 {
                     if bits & (1 << (4 - col)) != 0 {
-                        plot(screen, x + bar_x + 4 + col, y + 10 + r as i32, false);
+                        plot(screen, x + bar_x + 4 + col, y + 10 + dy0 + r as i32, false);
                     }
                 }
             }
             for dx in x + bar_x + 10..=x + bar_x + 14 {
-                plot(screen, dx, y + 11, false);
-                plot(screen, dx, y + 13, false);
+                plot(screen, dx, y + 11 + dy0, false);
+                plot(screen, dx, y + 13 + dy0, false);
             }
-            draw(point, screen, x + bar_x + 16, y + 9, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
+            draw(point, screen, x + bar_x + 16, y + 9 + dy0, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
         }
         LNode::FracBox { span, small } => {
             // ALPHA+fraction template (recorded shift/029 frame):

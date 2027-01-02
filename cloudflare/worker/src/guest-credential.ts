@@ -38,6 +38,7 @@
  */
 
 import { currentGuestEpoch } from "./worker-plan";
+import { b64url, timingSafeEqual, unb64url } from "./core";
 
 const encoder = new TextEncoder();
 
@@ -92,32 +93,16 @@ export interface GuestIdentity {
  *  id of the device it was minted for, and its deadline. */
 export type MediaIdentity = GuestIdentity;
 
-function b64url(bytes: ArrayBuffer | Uint8Array): string {
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  let str = "";
-  for (let i = 0; i < arr.length; i += 0x8000) str += String.fromCharCode.apply(null, [...arr.subarray(i, i + 0x8000)]);
-  return btoa(str).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-}
-
-function unb64url(value: string): Uint8Array {
-  const decoded = atob(value.replaceAll("-", "+").replaceAll("/", "_") + "===".slice((value.length + 3) % 4));
-  const bytes = new Uint8Array(decoded.length);
-  for (let i = 0; i < decoded.length; i += 1) bytes[i] = decoded.charCodeAt(i);
-  return bytes;
-}
-
 async function hmacBytes(key: string, value: string): Promise<string> {
   const imported = await crypto.subtle.importKey("raw", encoder.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return b64url(await crypto.subtle.sign("HMAC", imported, encoder.encode(value)));
 }
 
-/** Constant-time string compare (signature check). */
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
+// Encoding, decoding and the signature compare are core.ts's, not local copies:
+// this module's own decoder mapped "_" backwards ("/" -> "_"), so a
+// payload whose base64url contained "_" could never verify — latent
+// only because today's claims are ASCII slugs/uuids. One implementation,
+// as core.ts's header requires.
 
 /** The signing key, derived from the worker secret so guest tokens and
  *  sessions can never be substituted for one another. Cached per isolate:
@@ -190,7 +175,7 @@ async function verifyClaims(key: string, token: string | null | undefined, typ: 
   if (dot <= 0) return null;
   const payload = token.slice(0, dot);
   const signature = token.slice(dot + 1);
-  if (!safeEqual(signature, await hmacBytes(key, payload))) return null;
+  if (!timingSafeEqual(signature, await hmacBytes(key, payload))) return null;
   let claims: SignedClaims;
   try {
     claims = JSON.parse(new TextDecoder().decode(unb64url(payload)));

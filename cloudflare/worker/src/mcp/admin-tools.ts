@@ -27,6 +27,7 @@ import { effectiveRole, parseScopes, ROLES, roleWritePlan, userSnapshotGuard, ty
 import { clearLegacyGlobalTier, syncMembership, syncStaffGrant } from "../scope-sync";
 import { approvalFingerprint, namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireHumanApproval, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
+import { validDisplayName } from "../request-helpers";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens, revokePendingCredentials } from "./auth";
 import { deletePushSubscriptions } from "../push";
 import { closeRealtimeSocketsNow } from "../realtime-close";
@@ -371,8 +372,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
         newRole = wanted;
       }
 
-      if (args?.displayName !== undefined &&
-          (typeof args.displayName !== "string" || !args.displayName.trim() || args.displayName.trim().length > 80)) {
+      if (args?.displayName !== undefined && !validDisplayName(args.displayName)) {
         throw new ToolError("displayName must contain 1-80 characters");
       }
       const newName = typeof args?.displayName === "string" ? args.displayName.trim() : "";
