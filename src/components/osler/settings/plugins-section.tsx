@@ -86,8 +86,7 @@ const DECLARED_ONLY_PERMISSIONS = new Set([
 /** Action slots with no host consumer yet — declared in the manifest
  *  for consent transparency, never executable from any surface. */
 const DECLARED_ONLY_SLOTS = new Set([
-  "admin.cohortTabs", "lesson.toolbar", "command.palette",
-  "dashboard.widgets", "navigation",
+  "admin.cohortTabs", "dashboard.widgets", "navigation",
 ]);
 
 function hostOf(url: string | undefined): string | null {
@@ -1269,7 +1268,7 @@ function InstalledPlugin(props: {
   onTestWebhook: (webhookId: string) => void;
   onReplay: (deliveryId: string) => void;
   onRunAction: (action: { id: string; kind: string; target?: string; destructive?: boolean }, confirm: boolean) => void;
-  onSurfaceToggle: (surface: "search" | "contextMenu" | "dashboard" | "navigation" | "quizTheme", enabled: boolean) => void;
+  onSurfaceToggle: (surface: "search" | "contextMenu" | "dashboard" | "navigation" | "quizTheme" | "questionActions" | "flashcardActions" | "lessonToolbar" | "commandPalette", enabled: boolean) => void;
   onUndoProgress: () => void;
 }) {
   const { t } = useI18n();
@@ -1329,7 +1328,9 @@ function InstalledPlugin(props: {
   const surfaceRows = ([
     ["search", "ui.search"], ["contextMenu", "ui.contextMenu"],
     ["dashboard", "ui.dashboard"], ["navigation", "ui.navigation"],
-    ["quizTheme", "ui.quizTheme"],
+    ["quizTheme", "ui.quizTheme"], ["questionActions", "ui.questionActions"],
+    ["flashcardActions", "ui.flashcardActions"], ["lessonToolbar", "ui.lessonToolbar"],
+    ["commandPalette", "ui.commandPalette"],
   ] as const).filter(([, permission]) => install.permissions.includes(permission));
   return (
     <div className="space-y-3">
@@ -1447,6 +1448,11 @@ function InstalledPlugin(props: {
         // as executable buttons.
         const modalActions = manifest.contributes.actions.filter((a) =>
           !DECLARED_ONLY_SLOTS.has(a.slot)
+          // Contextual-surface widget actions run from their own
+          // surface (question/flashcard/article/command palette),
+          // not here; the export door below is the legacy exception.
+          && !(a.kind === "widget"
+            && ["question.actions", "flashcard.actions", "lesson.toolbar", "command.palette"].includes(a.slot))
           && (a.slot === "settings.sections"
             || (manifest.trust === "first-party" && (a.kind === "widget" || a.kind === "anki-export")))
           // Calculator/Upsilon render their own settings section with

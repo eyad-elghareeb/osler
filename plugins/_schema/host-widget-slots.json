@@ -1,5 +1,5 @@
 {
-  "pomodoro": ["floating.widgets"],
+  "pomodoro": ["floating.widgets", "command.palette"],
   "excalidraw": ["notes.actions"],
   "calculator": ["floating.widgets", "context.menu", "settings.sections"],
   "urworld": ["question.actions"],

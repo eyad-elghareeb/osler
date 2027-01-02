@@ -31,8 +31,18 @@ export const PERMISSIONS = [
   "import.content", "plugin.data", "plugin.settings", "ui.action",
   "ui.page", "ui.search", "ui.contextMenu", "ui.dashboard", "ui.navigation",
   "progress.read", "progress.write", "ui.quizTheme", "ui.contextSelection",
+  "ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette",
   "network.declared", "webhooks.send", "notifications.send", "ai.provider",
 ];
+// Live contextual action surfaces: slot -> the permission its actions
+// require (mirrors PLUGIN_ACTION_SURFACES in the Worker).
+const EXPORT_ACTION_KIND = "anki-export";
+export const ACTION_SURFACE_PERMISSIONS = {
+  "question.actions": "ui.questionActions",
+  "flashcard.actions": "ui.flashcardActions",
+  "lesson.toolbar": "ui.lessonToolbar",
+  "command.palette": "ui.commandPalette",
+};
 export const SLOTS = [
   "question.actions", "flashcard.actions", "dashboard.widgets",
   "navigation", "settings.sections", "command.palette",
@@ -464,6 +474,26 @@ export function validateManifest(m) {
       errors.push(`action ${action.id} writes progress and requires the progress.write permission`);
     }
   }
+  // Contextual surfaces: own permission per slot, max 3 per slot,
+  // progress only where a question is in context, export actions only
+  // on question/flashcard (dedicated door, own consent).
+  for (const [slot, permission] of Object.entries(ACTION_SURFACE_PERMISSIONS)) {
+    const inSlot = actions.filter((a) => a.slot === slot);
+    if (inSlot.length > 3) {
+      errors.push(`contributes.actions may place at most 3 actions in ${slot}`);
+    }
+    if (inSlot.some((a) => a.kind !== EXPORT_ACTION_KIND) && !permissions.includes(permission)) {
+      errors.push(`${slot} actions require the ${permission} permission`);
+    }
+    for (const action of inSlot) {
+      if (action.kind === "progress" && slot !== "question.actions") {
+        errors.push(`action ${action.id} writes progress; progress actions run only from question.actions (or the context menu), where a question is in context`);
+      }
+      if (action.kind === EXPORT_ACTION_KIND && slot !== "question.actions" && slot !== "flashcard.actions") {
+        errors.push(`action ${action.id} is an export action; it belongs in question.actions or flashcard.actions`);
+      }
+    }
+  }
   const exportersRaw = Array.isArray(c.exporters) ? c.exporters : [];
   const exporters = [...new Set(exportersRaw.filter((e) => typeof e === "string" && ID_RE.test(e)))].slice(0, 20);
   if (c.exporters !== undefined && (!Array.isArray(c.exporters) || exporters.length !== c.exporters.length)) {
@@ -490,7 +520,7 @@ export function validateManifest(m) {
       errors.push(`action ${action.id} targets webhook event ${action.target} that contributes.webhookEvents does not declare`);
     }
     if (action.kind === "anki-export" && !permissions.includes("export.anki")) {
-      errors.push(`action ${action.id} is an anki-export action and requires the export.anki permission`);
+      errors.push(`action ${action.id} is an export action and requires the export permission`);
     }
   }
   return [...new Set(errors)].slice(0, 50);

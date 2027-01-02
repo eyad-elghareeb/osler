@@ -2,7 +2,8 @@
 
 A complete, copyable Osler plugin demonstrating **every surface**: a
 navigation page, a search entry, context-menu actions (send selection +
-flag question), a dashboard card with progress summary, a quiz theme,
+flag question), question/flashcard/article/command-palette actions, a
+dashboard card with progress summary, a quiz theme,
 settings, progress read/write, and a webhook action with a
 signature-verifying receiver. Step-by-step guide:
 [`../../plugin-authoring.md`](../../plugin-authoring.md); full contract:
@@ -46,8 +47,9 @@ signature-verifying receiver. Step-by-step guide:
    index URL → Install → read the consent card (progress write has its
    own warning checkbox) → install. Then try every surface: search
    "study timer", right-click selected text, Settings → Dashboard to
-   show the card, the navigation entry, and quiz settings for the
-   "Calm focus" theme.
+   show the card, the navigation entry, quiz settings for the
+   "Calm focus" theme, reveal a question answer, flip a flashcard,
+   open an article, and search "Open Study timer" for the command.
 6. Webhook test: expose `receiver.mjs` over public HTTPS (your host or a
    tunnel), add that URL under the plugin's Webhooks in Settings, copy
    the one-time secret, run `OSLER_WEBHOOK_SECRET=… node receiver.mjs`,

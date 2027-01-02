@@ -592,7 +592,7 @@ export function AppShell({ children }: AppShellProps) {
           const { runSurfaceAction, localizedText: pluginText } = await import("@plugins/_host/surfaces");
           const { pluginId, actionId } = r.payload;
           const result = await runSurfaceAction(pluginId, actionId, {
-            surface: "search",
+            surface: r.payload.surface ?? "search",
             // Link/webhook/destructive/progress search actions confirm
             // explicitly (runSurfaceAction decides), naming the plugin
             // and the destination host it resolved — never derived
