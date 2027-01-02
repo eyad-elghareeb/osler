@@ -1219,7 +1219,13 @@ export function previewText(value: string | undefined, maxChars = 240): string {
  *  re-encoded on intake so their bytes legitimately differ from the
  *  file's. Ids and timestamps never count. */
 export function itemFingerprint(
-  item: MyItem | PendingItem,
+  item: Omit<MyItem, "images" | "explanationImages" | "subs"> & {
+    images: Array<{ alt?: string; caption?: string }>;
+    explanationImages: Array<{ alt?: string; caption?: string }>;
+    subs?: Array<Omit<MySubQuestion, "images"> & {
+      images: Array<{ alt?: string; caption?: string }>;
+    }>;
+  },
   folderName: string | null,
 ): string {
   const list = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
