@@ -659,7 +659,17 @@ export function paidGuardBucket(
   };
   const denied = async (key: string): Promise<boolean> => {
     const packId = packIdOfKey(key);
-    if (!packId || !isPaidPack(billing, packId, args.scope?.cohortId)) return false;
+    if (!packId) return false;
+    // The pre-check may only skip packs sold NOWHERE. Judging it by the
+    // resolved scope alone let a cohort-only paid pack through whenever
+    // no scope was bound, even though blockedPacksFor — which falls
+    // back to the reader's cohort — had it blocked: the fail-safe
+    // layer leaked exactly what the verdict layer withheld. A pack
+    // sold in any cohort pays the (memoized) blocked-set read; a pack
+    // sold nowhere still costs nothing.
+    const soldSomewhere = isPaidPack(billing, packId, args.scope?.cohortId)
+      || Object.values(billing.cohortPaidPacks ?? {}).some((packs) => packs.includes(packId));
+    if (!soldSomewhere) return false;
     const set = await blocked();
     return set === null ? false : set.has(packId);
   };

@@ -211,6 +211,16 @@ export const CATEGORY_TYPE_TO_TYPE: Record<string, string[]> = {
 /** Publish-location tables live in r2-keys.ts (resolvePublishDestination). */
 
 export async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assets: AssetCopyResult }> {
+  // The answer-key guard lives at the byte-writing layer, not at each
+  // door: the admin HTTP publish/approve routes refused exam packs,
+  // but MCP publish/approve/bulk/create-immediately and the scheduled
+  // cron reach this function through publishContentObject and wrote
+  // `correct` + explanations to content-files/exam/... for every
+  // student. An exam body is served only through /v1/exams/* with the
+  // key stripped; convert it to quiz/bank first to publish it.
+  if (obj.content_type === "exam") {
+    throw new Error("Exam packs are never published directly — students get them through the Exams panel with the answer key stripped. Convert the exam to a quiz/bank first.");
+  }
   const category = CONTENT_TYPE_TO_CATEGORY[obj.content_type] ?? obj.content_type;
   // One resolver for derivation, guards, and the write itself — the key the
   // guards check is always the key the publish writes (see r2-keys.ts).
@@ -550,6 +560,12 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
     }
   }
   if (!obj) throw new Error("Content object not found");
+  // Refuse before the draft read and the claim flip, so a scheduled or
+  // MCP publish of an exam pack leaves the row exactly as it was (the
+  // hybridPublish guard below is the backstop for direct callers).
+  if (obj.content_type === "exam") {
+    throw new Error("Exam packs are never published directly — students get them through the Exams panel with the answer key stripped. Convert the exam to a quiz/bank first.");
+  }
   // Review approval names the status it decided on; a pack decided (or
   // unpublished) since the reviewer loaded it must not publish anyway.
   if (opts?.requireStatus && obj.status !== opts.requireStatus) {
