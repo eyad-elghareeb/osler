@@ -127,7 +127,8 @@ export interface Announcement {
   /** Optional single-user target (exact username, matched case-insensitively
    *  by the worker when it serves the file; the on-device match below is the
    *  second line, for a cached copy from before an account switch).
-   *  Absent/blank = broadcast to everyone. */
+   *  Absent/null/blank = broadcast to everyone; a present value of any
+   *  other shape is unreadable and the entry is dropped, never broadcast. */
   targetUsername?: string;
   createdAt: number;
 }
@@ -782,7 +783,16 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
       // user, matched case-insensitively against the signed-in session.
       // Guests (no cloud session) never match. Marked seen above so a
       // non-matching user doesn't re-evaluate the same entry every poll.
-      const target = typeof a.targetUsername === "string" ? a.targetUsername.trim() : "";
+      // A present target of any other shape (array, number, object) is
+      // a targeted entry whose audience cannot be read: it alerts
+      // nobody, never everybody — the worker's file filter
+      // (parseAnnouncementTarget) drops it the same way, and this is
+      // the second line for a cached copy. Absent/null/blank is the
+      // broadcast spelling.
+      const rawTarget: unknown = a.targetUsername;
+      if (rawTarget !== undefined && rawTarget !== null && typeof rawTarget !== "string") continue;
+      const target = typeof rawTarget === "string" ? rawTarget.trim() : "";
+      if (target.length > 80) continue;
       if (target) {
         const me = readCloudSession()?.user.username ?? null;
         if (!me || me.toLowerCase() !== target.toLowerCase()) continue;
