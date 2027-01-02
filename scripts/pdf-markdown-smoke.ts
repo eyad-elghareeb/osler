@@ -87,7 +87,7 @@ async function main(): Promise<void> {
   const doc = await generateResultsPdf({
     packTitle: "Written Sample",
     mode: "tutor",
-    score: { pct: 0, correct: 0, total: 1, answered: 1, incorrect: 0, flagged: 0, percentile: 0, totalTime: "10:00", avgTime: "10:00" },
+    score: { pct: 0, correct: 0, total: 1, answered: 1, incorrect: 0, flagged: 0, totalTime: "10:00", avgTime: "10:00" },
     questions: [
       {
         stem: "مريض 58 سنة بضيق نفس وحمى، ما هو التشخيص الأكثر احتمالاً؟",
@@ -126,7 +126,7 @@ async function main(): Promise<void> {
   const longDoc = await generateResultsPdf({
     packTitle: "Long Sample",
     mode: "tutor",
-    score: { pct: 0, correct: 0, total: 1, answered: 1, incorrect: 0, flagged: 0, percentile: 0, totalTime: "10:00", avgTime: "10:00" },
+    score: { pct: 0, correct: 0, total: 1, answered: 1, incorrect: 0, flagged: 0, totalTime: "10:00", avgTime: "10:00" },
     questions: [
       { stem: "سؤال", choices: [], correct: -1, modelAnswer: longAnswer, explanation: "", rubric: [], isWritten: true },
     ],

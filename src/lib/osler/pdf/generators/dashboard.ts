@@ -53,7 +53,6 @@ export function generateDashboardPdf(cfg: DashboardPdfConfig): jsPDF {
     answered: cfg.stats.attempted,
     incorrect: cfg.stats.attempted - cfg.stats.correct,
     flagged: 0,
-    percentile: Math.min(99, Math.max(1, Math.round(cfg.stats.accuracy * 0.9 + 5))),
     totalTime: "—",
     avgTime: "—",
   });
