@@ -110,7 +110,7 @@ const expectations = [
   // Calculator cores/artwork carry versioned (content-hashed) names,
   // so they are immutable despite living under /assets/.
   ["/assets/calculator/fx991es-cleanroom-0123456789ab.wasm", "public, max-age=31536000, immutable"],
-  ["/assets/calculator/body-v7.svg", "public, max-age=31536000, immutable"],
+  ["/assets/calculator/body-v8.svg", "public, max-age=31536000, immutable"],
   ["/vendor/mermaid.min.js", UNHASHED],
   // The pre-existing specific policies survive the broad default.
   ["/osler-content/qbank/manifest.json", "public, max-age=300, stale-while-revalidate=86400"],

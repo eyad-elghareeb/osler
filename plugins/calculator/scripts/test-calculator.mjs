@@ -161,7 +161,7 @@ if (!surface.includes("overflow-hidden") || !surface.includes('borderRadius: "11
   failures.push("calculator surface top corners do not match the bottom radius");
 }
 const calcLogic = readFileSync("plugins/calculator/src/calculator.ts", "utf8");
-if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v7.svg"')) {
+if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v8.svg"')) {
   failures.push("calculator body is not the versioned SVG; devices keep the cached raster artwork");
 }
 const pluginPage = readFileSync("plugins/calculator/src/page.tsx", "utf8");
@@ -428,7 +428,7 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
 // so there is no font dependency and nothing renders differently
 // per device.
 {
-  const body = readFileSync("plugins/calculator/assets/body-v7.svg", "utf8");
+  const body = readFileSync("plugins/calculator/assets/body-v8.svg", "utf8");
   if (!body.includes(`viewBox="0 0 ${C.CALCULATOR_BODY.width} ${C.CALCULATOR_BODY.height}"`)) {
     failures.push("calculator SVG viewBox does not match the key hit-area geometry");
   }
@@ -443,12 +443,26 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   if (!generator.includes('legend("COPY", YELLOW, 458, 904')) {
     failures.push("yellow COPY is not printed above the equals key");
   }
+  // Eyad's rule: a function the engine implements keeps its printed
+  // legend, even when a reference photo omits it (PreAns was removed
+  // that way once). Removing one of these needs the function gone too.
+  for (const working of [
+    'legend("PreAns", PINK, 389, 904', 'legend("GCD", PINK, 383, 744',
+    'legend("LCM", PINK, 476.5, 744', 'legend("Int", PINK, 387, 824',
+    'legend("Intg", PINK, 479, 824', 'legend("FACT", YELLOW, 143, 523',
+    '("VERIFY", 273.5, 50, 246, 301)', 'legend("STAT/DIST", YELLOW, 90.5, 824',
+    'legend("÷R", PINK, 101.5, 456',
+  ]) {
+    if (!generator.includes(working)) {
+      failures.push(`working-function legend missing from body generator: ${working}`);
+    }
+  }
   // The first function row has four keys, not six: the middle slots
   // are the D-pad down lobe (Eyad caught two extra buttons there).
   if (!generator.includes("if row == 0 and col in (2, 3):")) {
     failures.push("generator draws the two extra buttons under the down arrow again");
   }
-  for (const stale of ["body.png", "body-v2.png", "body-v3.svg", "body-v4.svg", "body-v5.svg", "body-v6.svg"]) {
+  for (const stale of ["body.png", "body-v2.png", "body-v3.svg", "body-v4.svg", "body-v5.svg", "body-v6.svg", "body-v7.svg"]) {
     if (existsSync(`plugins/calculator/assets/${stale}`)) {
       failures.push(`raster calculator body ${stale} is back beside the SVG`);
     }
