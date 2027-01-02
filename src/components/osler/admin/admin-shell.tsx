@@ -404,9 +404,6 @@ function AdminShellInner({ children }: AdminShellProps) {
               <div className="truncate text-sm font-semibold leading-5 tracking-[-0.01em]">
                 {t("app.name")} · {t("admin.shell.brandAdmin")}
               </div>
-              <div className="truncate text-2xs leading-4 text-muted-foreground">
-                {t("admin.shell.tagline")}
-              </div>
             </div>
           </button>
 
@@ -419,14 +416,14 @@ function AdminShellInner({ children }: AdminShellProps) {
               inline-end — dropping it on desktop (lg:flex-none) clustered
               every control at the start with the rest of the bar empty. */}
           {currentSection ? (
-            <div className="hidden min-w-0 flex-1 items-center gap-1.5 ps-1 sm:flex sm:gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 ps-1 sm:gap-2">
               <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground/50 rtl-flip-x sm:block" aria-hidden="true" />
               <span className="truncate text-sm font-semibold text-foreground/90 lg:font-medium lg:text-foreground/80" aria-current="location" title={t(currentSection.labelKey as never)}>
                 {t(currentSection.labelKey as never)}
               </span>
             </div>
           ) : (
-            <div className="hidden flex-1 sm:block" />
+            <div className="flex-1" />
           )}
 
           {/* One toolbar cluster — tools grouped, account separated by a
@@ -502,7 +499,7 @@ function AdminShellInner({ children }: AdminShellProps) {
                 className="h-9 shrink-0 gap-2 rounded-md ps-1.5 pe-2.5 hover:bg-muted/60 hover:text-foreground active:bg-muted"
                 aria-label={t("admin.shell.accountMenu", { name: identity.user.displayName })}
               >
-                <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary/80 to-primary/40 text-xs font-semibold text-primary-foreground">
+                <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
                   {identity.user.displayName.slice(0, 2).toUpperCase()}
                 </div>
                 <span className="hidden max-w-28 truncate text-sm font-medium sm:block xl:max-w-36">
@@ -625,9 +622,6 @@ function AdminShellInner({ children }: AdminShellProps) {
                   <div className="leading-tight">
                     <div className="text-sm font-semibold">
                       {t("admin.shell.brandAdmin")}
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      {t("admin.shell.tagline")}
                     </div>
                   </div>
                 </div>
@@ -933,7 +927,7 @@ function SidebarLink({
       {active && (
         <Motion.span
           layoutId={`admin-nav-active-tint-${tintScope}-${collapsed ? "collapsed" : "expanded"}`}
-          className="absolute inset-0 rounded-md border border-primary/30 bg-primary/10"
+          className="absolute inset-0 rounded-md bg-primary/10"
           transition={MOTION_SPRING.snappy}
         />
       )}
@@ -989,9 +983,10 @@ function AdminMobileBar({
   const tabs = wanted
     .map((href) => items.find((item) => item.href === href))
     .filter((item): item is NavItemDef => !!item);
-  const moreActive = !tabs.some(
-    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
-  );
+  // More is a drawer opener, not a location: tinting it on every non-tab
+  // route made it read as "you are here" on pages it does not name. The
+  // top bar now names the current section on phones instead.
+  const moreActive = moreOpen;
   return (
     <nav
       ref={barRef}

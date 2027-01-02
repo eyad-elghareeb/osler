@@ -9,9 +9,8 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { ClipboardList, FileBadge, FileText, GraduationCap, Settings as SettingsIcon, Users } from "lucide-react";
+import { ChevronRight, ClipboardList, FileBadge, FileText, Settings as SettingsIcon, Users } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { adminApi } from "@/components/osler/admin/admin-api";
 import { withCohortParam } from "@/components/osler/admin/admin-api/cohort";
@@ -61,7 +60,7 @@ export function WorkspaceOverview() {
     <Link
       href={withCohortParam(href, selected)}
       onClick={() => haptic("selection")}
-      className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-3.5 py-2.5 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      className="flex min-h-11 flex-col justify-center px-3.5 py-2.5 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       <span className="text-xs font-medium text-muted-foreground">{t(labelKey as never)}</span>
       {state.failed ? (
@@ -74,26 +73,49 @@ export function WorkspaceOverview() {
     </Link>
   );
 
+  const reviewRow = (
+    <Link
+      href={withCohortParam("/admin/review", selected)}
+      onClick={() => haptic("selection")}
+      className="flex min-h-11 items-center gap-3 px-3.5 py-2.5 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+    >
+      <ClipboardList className="size-4 shrink-0 text-warning" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{t("admin.nav.review")}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {pending.value != null
+            ? `${t("admin.workspace.pendingReview")}: ${pending.value}`
+            : t("admin.workspace.overviewSubtitle", { cohort: workspace.label ?? "" })}
+        </span>
+      </span>
+      {pending.value != null && pending.value > 0 && (
+        <span className="shrink-0 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-semibold tabular-nums text-warning">
+          {pending.value}
+        </span>
+      )}
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground rtl-flip-x" aria-hidden="true" />
+    </Link>
+  );
+
   return (
-    <div className="space-y-5">
-      <section aria-label={t("admin.workspace.overview")} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-3.5 py-2.5">
-          <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <Users className="size-3.5" aria-hidden="true" />
-            {t("admin.workspace.members")}
-          </span>
+    <div className="space-y-4">
+      {/* One grouped stat strip: spacing and dividers group the numbers,
+          four separate cards only repeated the same border. */}
+      <section
+        aria-label={t("admin.workspace.overview")}
+        className="grid grid-cols-2 divide-border overflow-hidden rounded-xl border border-border bg-card max-lg:[&>*:nth-child(odd)]:border-e max-lg:[&>*:nth-child(-n+2)]:border-b lg:grid-cols-4 lg:divide-x lg:rtl:divide-x-reverse"
+      >
+        <div className="flex min-h-11 flex-col justify-center px-3.5 py-2.5">
+          <span className="text-xs font-medium text-muted-foreground">{t("admin.workspace.members")}</span>
           <span className="mt-0.5 text-2xl font-bold tabular-nums">{entry?.memberCount ?? 0}</span>
         </div>
         {stat("admin.workspace.pendingReview", pending, "/admin/review")}
         {stat("admin.workspace.examsCount", exams, "/admin/exams")}
-        <div className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-3.5 py-2.5">
-          <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <GraduationCap className="size-3.5" aria-hidden="true" />
-            {t("admin.workspace.semesters")}
-          </span>
+        <div className="flex min-h-11 flex-col justify-center px-3.5 py-2.5">
+          <span className="text-xs font-medium text-muted-foreground">{t("admin.workspace.semesters")}</span>
           {entry && entry.semesters.length > 0 ? (
             <span dir="auto" className="mt-1 truncate text-sm font-medium">
-              {entry.semesters.map((s) => s.label).join(" · ")}
+              {entry.semesters.map((sem) => sem.label).join(" · ")}
             </span>
           ) : (
             <span className="mt-1 text-sm text-muted-foreground">{t("admin.workspace.noSemesters")}</span>
@@ -111,7 +133,11 @@ export function WorkspaceOverview() {
         </button>
       )}
 
-      <nav aria-label={t("admin.workspace.label")} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Task rows in one divided surface instead of a second sidebar made
+          of door cards. Review leads when work is actually waiting; the
+          rest keep sidebar order so the two never disagree. */}
+      <nav aria-label={t("admin.workspace.label")} className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+        {pending.value != null && pending.value > 0 && reviewRow}
         {DOORS.map((door) => {
           const Icon = door.icon;
           return (
@@ -119,38 +145,18 @@ export function WorkspaceOverview() {
               key={door.href}
               href={withCohortParam(door.href, selected)}
               onClick={() => haptic("selection")}
-              className={cn(
-                "group flex min-h-11 items-start gap-3 rounded-xl border border-border bg-card px-3.5 py-3 outline-none transition-colors",
-                "hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50",
-              )}
+              className="flex min-h-11 items-center gap-3 px-3.5 py-2.5 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft">
-                <Icon className="size-5 text-primary" aria-hidden="true" />
+              <Icon className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">{t(door.labelKey as never)}</span>
+                <span className="block truncate text-xs text-muted-foreground">{t(door.descKey as never)}</span>
               </span>
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold">{t(door.labelKey as never)}</span>
-                <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{t(door.descKey as never)}</span>
-              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground rtl-flip-x" aria-hidden="true" />
             </Link>
           );
         })}
-        <Link
-          href={withCohortParam("/admin/review", selected)}
-          onClick={() => haptic("selection")}
-          className="group flex min-h-11 items-start gap-3 rounded-xl border border-border bg-card px-3.5 py-3 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-warning-soft">
-            <ClipboardList className="size-5 text-warning" aria-hidden="true" />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold">{t("admin.nav.review")}</span>
-            <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
-              {pending.value != null
-                ? `${t("admin.workspace.pendingReview")}: ${pending.value}`
-                : t("admin.workspace.overviewSubtitle", { cohort: workspace.label ?? "" })}
-            </span>
-          </span>
-        </Link>
+        {!(pending.value != null && pending.value > 0) && reviewRow}
       </nav>
     </div>
   );

@@ -251,7 +251,7 @@ function AdminSettingsView() {
             rtl={rtl}
             home={
               <div className="max-w-2xl mx-auto px-4 py-3">
-                <h1 className="sr-only">{t("admin.settings.title")}</h1>
+                <h1 className="px-1 pb-1 text-xl font-bold tracking-tight">{t("admin.settings.title")}</h1>
                 <div className="text-2xs uppercase tracking-wider text-muted-foreground px-1 mb-2">
                   {t("admin.settings.mobileHomeSubtitle")}
                 </div>
@@ -261,6 +261,7 @@ function AdminSettingsView() {
                     return (
                       <button
                         key={s.id}
+                        aria-current={section === s.id ? "page" : undefined}
                         onClick={() => pickSection(s.id)}
                         className={cn(
                           "w-full text-start px-4 py-3 flex items-center gap-3 hover:bg-muted/60 transition-colors",
@@ -332,11 +333,12 @@ function AdminSettingsView() {
                       variant="ghost"
                       size="sm"
                       key={s.id}
+                      aria-current={active ? "page" : undefined}
                       onClick={() => pickSection(s.id)}
                       className={cn(
                         "relative h-9 w-auto justify-start text-start font-medium lg:w-full",
                         active
-                          ? "border border-primary/30 bg-primary-soft text-foreground"
+                          ? "bg-primary-soft text-foreground"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
                       )}
                     >
