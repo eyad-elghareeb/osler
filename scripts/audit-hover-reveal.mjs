@@ -74,6 +74,14 @@ const FOCUS_REVEAL = /focus(?:-visible|-within)?:opacity-100/;
 const FOCUS_WINDOW = 600;
 // The hidden state itself gated on hover capability is the fixed form.
 const HOVER_GATED = /\[@media\(hover:hover\)\]:opacity-0/;
+// The reveal class as a whole token: `osler-hover-reveal--tap` alone only
+// sizes the target (globals.css keeps it opacity-neutral so a disabled
+// action can carry it and stay hidden), so a substring test would pass a
+// reveal that is still invisible on touch.
+const TOUCH_REVEAL = /(?:^|\s)osler-hover-reveal(?=\s|$)/;
+// Likewise size-9 as the button's own token: `[&_svg]:size-9` sizes the
+// icon inside a still-undersized close.
+const CLOSE_SIZE = /(?:^|[\s"'])size-9(?=[\s"'])/;
 
 const failures = [];
 let reveals = 0;
@@ -92,7 +100,7 @@ for (const file of ROOTS.flatMap((root) => files(join(ROOT, root)))) {
     const before = raw.slice(Math.max(0, match.index - OPT_OUT_LOOKBACK), match.index);
     if (before.includes(OPT_OUT)) continue;
     reveals++;
-    if (!literal.includes("osler-hover-reveal") && !HOVER_GATED.test(literal)) {
+    if (!TOUCH_REVEAL.test(literal) && !HOVER_GATED.test(literal)) {
       failures.push(
         `${rel}:${lineOf(src, match.index)} hover-only reveal with no touch form: ` +
           `"${literal.trim().slice(0, 90)}" — add osler-hover-reveal, gate the ` +
@@ -143,7 +151,7 @@ for (const file of ROOTS.flatMap((root) => files(join(ROOT, root)))) {
     if (!/aria-label|sr-only/.test(element)) {
       failures.push(`${where} built-in close button has no accessible name (aria-label or sr-only child)`);
     }
-    if (!/\bsize-9\b/.test(openTag)) {
+    if (!CLOSE_SIZE.test(openTag)) {
       failures.push(`${where} built-in close button must keep a 36px hit area (size-9)`);
     }
   }
