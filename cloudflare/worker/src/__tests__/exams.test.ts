@@ -253,9 +253,11 @@ describe("csv escaping", () => {
       `${csvEscape("attemptId")},${csvEscape("questionId")}`,
       1_700_000_000_000,
     );
-    const body = await res.text();
-    expect(body.startsWith("\uFEFF")).toBe(true);
-    expect(body.startsWith("\uFEFF\uFEFF")).toBe(false);
+    // Response.text() strips a leading BOM while UTF-8 decoding, so assert
+    // on the raw bytes: exactly one EF BB BF, never two.
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect([...bytes.slice(3, 6)]).not.toEqual([0xef, 0xbb, 0xbf]);
   });
 });
 
