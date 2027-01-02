@@ -118,9 +118,34 @@ check(!globals.includes("8.25rem"),
   "globals: no assistant-pill page-bottom reserve may come back");
 
 
+// Sortable admin tables (#1200): header buttons + aria-sort in the one
+// AdminTable, wired where the full set is loaded (exams, scores);
+// paginated lists sort server-side (tickets) or keep their one select
+// (users) / toggle (review) — never a page-local re-sort that lies.
+check(table.includes("aria-sort=") && table.includes('t("admin.table.sortBy"'),
+  "admin-table: sortable headers keep aria-sort and a localized sort label");
+check(table.includes("min-h-11") && table.includes("ArrowUpDown"),
+  "admin-table: sort headers keep a 44px touch target and a direction indicator");
+for (const [file, name] of [
+  ["src/components/osler/admin/exams-admin/exams-admin.tsx", "exams"],
+  ["src/components/osler/admin/exams-admin/scores-panel.tsx", "scores"],
+]) {
+  check(read(file).includes("sortable: true") && read(file).includes("sortValue:"),
+    `${name}: AdminTable columns stay sortable with sort values`);
+}
+const tickets = read("src/components/osler/admin/support-tickets-table.tsx");
+check(tickets.includes("TicketSort") && tickets.includes('t("admin.tickets.sortOldest")'),
+  "tickets: oldest-first sort stays available (server-side, paginated list)");
+const review = read("src/components/osler/admin/review-queue.tsx");
+check(review.includes("aria-pressed={sortNewest}"),
+  "review: sort toggle announces its state with aria-pressed");
+check(users.includes("setFilters((prev) => ({ sort: prev.sort }))"),
+  "users: clearing filters must not silently reset the chosen sort");
+
+
 if (failures.length > 0) {
   console.error("admin anti-slop guard FAILED:");
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, one toolbar row, single DialogContent, top-bar assistant — ok");
+console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces, one toolbar row, single DialogContent, top-bar assistant, sortable tables — ok");

@@ -136,6 +136,19 @@ describe("ticket page fold", () => {
     expect(page).toMatchObject({ total: 3, openCount: 1 });
   });
 
+  it("oldest sort reorders the whole queue, not just the page", async () => {
+    const page = await readAdminTicketPage(countingDb, {
+      where: "WHERE t.deleted_at IS NULL",
+      countsFilter: "",
+      binds: [],
+      limit: 2,
+      offset: 0,
+      sort: "oldest",
+    });
+    expect(page.rows.map((r) => r.id)).toEqual(["eff119-t3", "eff119-t2"]);
+    expect(page).toMatchObject({ total: 3, openCount: 1 });
+  });
+
   it("status filter binds both clauses; empty page keeps its counts", async () => {
     seen.length = 0;
     const page = await readAdminTicketPage(countingDb, {

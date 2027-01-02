@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Search, ChevronLeft, ChevronRight, X, type LucideIcon } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, X, ArrowUp, ArrowDown, ArrowUpDown, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,12 +10,21 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
 
+export type AdminTableSortDirection = "asc" | "desc";
+export interface AdminTableSortState { key: string; direction: AdminTableSortDirection }
+
 interface Column<T> {
   key: string;
   label: string;
   render: (item: T, index: number) => React.ReactNode;
   className?: string;
   hideOnMobile?: boolean;
+  /** Sortable header. With `sortValue` and no controlled `sort`/
+   *  `onSortChange` on the table, sorting is client-side over `data`
+   *  (only honest when the full result set is loaded). With a
+   *  controlled sort the parent owns ordering (server-side lists). */
+  sortable?: boolean;
+  sortValue?: (item: T) => string | number | null | undefined;
 }
 
 interface AdminTableProps<T> {
@@ -36,6 +45,11 @@ interface AdminTableProps<T> {
   emptyActions?: React.ReactNode;
   onSearch?: (q: string) => void;
   onPageChange?: (page: number) => void;
+  /** Controlled sort (parent/server owns row order). Omit for the
+   *  internal client sort driven by column `sortValue`s. */
+  sort?: AdminTableSortState | null;
+  onSortChange?: (sort: AdminTableSortState) => void;
+  defaultSort?: AdminTableSortState | null;
   rowKey: (item: T) => string;
   className?: string;
 }
@@ -56,11 +70,79 @@ export function AdminTable<T>({
   emptyActions,
   onSearch,
   onPageChange,
+  sort: controlledSort,
+  onSortChange,
+  defaultSort = null,
   rowKey,
   className,
 }: AdminTableProps<T>) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const totalPages = Math.ceil(total / pageSize);
+  const [internalSort, setInternalSort] = React.useState<AdminTableSortState | null>(defaultSort);
+  const sort = controlledSort !== undefined ? controlledSort : internalSort;
+  const toggleSort = (key: string) => {
+    haptic("selection");
+    const next: AdminTableSortState =
+      sort?.key === key
+        ? { key, direction: sort.direction === "asc" ? "desc" : "asc" }
+        : { key, direction: "asc" };
+    if (onSortChange) onSortChange(next);
+    else setInternalSort(next);
+  };
+  // Client sort only when uncontrolled: a controlled parent already
+  // ordered the rows (server page), re-sorting its page would lie.
+  const rows = React.useMemo(() => {
+    if (controlledSort !== undefined || !sort) return data;
+    const col = columns.find((c) => c.key === sort.key);
+    if (!col?.sortValue) return data;
+    const dir = sort.direction === "asc" ? 1 : -1;
+    return [...data].sort((a, b) => {
+      const va = col.sortValue!(a);
+      const vb = col.sortValue!(b);
+      // Nulls last in both directions — "no score yet" is not 0.
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+      return String(va).localeCompare(String(vb), lang, { numeric: true, sensitivity: "base" }) * dir;
+    });
+  }, [controlledSort, sort, columns, data, lang]);
+  const headerCell = (col: Column<T>) => {
+    const active = sort?.key === col.key;
+    return (
+      <th
+        scope="col"
+        key={col.key}
+        aria-sort={col.sortable && active ? (sort.direction === "asc" ? "ascending" : "descending") : undefined}
+        className={cn(
+          "text-start text-xs font-semibold uppercase tracking-wider whitespace-nowrap",
+          active ? "text-foreground" : "text-muted-foreground",
+          col.hideOnMobile && "hidden sm:table-cell",
+          col.className,
+        )}
+      >
+        {col.sortable ? (
+          <button
+            type="button"
+            onClick={() => toggleSort(col.key)}
+            aria-label={t("admin.table.sortBy", { label: col.label })}
+            className="flex min-h-11 w-full items-center gap-1 px-3 py-2.5 text-start uppercase tracking-wider outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50 sm:min-h-10 sm:px-4"
+          >
+            <span>{col.label}</span>
+            {active ? (
+              sort.direction === "asc"
+                ? <ArrowUp className="size-3.5 shrink-0" aria-hidden />
+                : <ArrowDown className="size-3.5 shrink-0" aria-hidden />
+            ) : (
+              <ArrowUpDown className="size-3.5 shrink-0 opacity-50" aria-hidden />
+            )}
+          </button>
+        ) : (
+          <span className="block px-3 py-2.5 sm:px-4">{col.label}</span>
+        )}
+      </th>
+    );
+  };
 
   return (
     <div className={className}>
@@ -100,19 +182,7 @@ export function AdminTable<T>({
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40">
-                {columns.map((col) => (
-                  <th
-                    scope="col"
-                    key={col.key}
-                    className={cn(
-                      "px-3 py-2.5 text-start sm:px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap",
-                      col.hideOnMobile && "hidden sm:table-cell",
-                      col.className,
-                    )}
-                  >
-                    {col.label}
-                  </th>
-                ))}
+                {columns.map(headerCell)}
               </tr>
             </thead>
             <tbody>
@@ -146,23 +216,11 @@ export function AdminTable<T>({
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40">
-                {columns.map((col) => (
-                  <th
-                    scope="col"
-                    key={col.key}
-                    className={cn(
-                      "px-3 py-2.5 text-start sm:px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap",
-                      col.hideOnMobile && "hidden sm:table-cell",
-                      col.className,
-                    )}
-                  >
-                    {col.label}
-                  </th>
-                ))}
+                {columns.map(headerCell)}
               </tr>
             </thead>
             <tbody>
-              {data.map((item, i) => (
+              {rows.map((item, i) => (
                 <tr
                   key={rowKey(item)}
                   className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors"

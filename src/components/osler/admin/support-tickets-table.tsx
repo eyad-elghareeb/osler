@@ -49,6 +49,7 @@ import {
   errText,
   type AdminSupportTicket,
   type TicketStatusFilter,
+  type TicketSort,
 } from "@/components/osler/admin/admin-api";
 import { AdminApiError } from "@/components/osler/admin/admin-api/transport";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
@@ -764,6 +765,9 @@ export function SupportTicketsTable() {
   const [openCount, setOpenCount] = useState(0);
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<TicketStatusFilter>("active");
+  // Server-side: the list is paginated, so oldest-first must reorder
+  // the whole queue, not just the loaded page.
+  const [sort, setSort] = useState<TicketSort>("newest");
   const [loading, setLoading] = useState(false);
   // Deferred like every admin list: the queue waits for OptInBlock. A
   // deep-linked `?ticket=` still resolves on its own (a targeted fetch the
@@ -785,7 +789,7 @@ export function SupportTicketsTable() {
 
   const load = useCallback(() => {
     setLoading(true);
-    adminApi.tickets(page, filter, pageSize)
+    adminApi.tickets(page, filter, pageSize, sort)
       .then((r) => {
         setTickets(r.items ?? []);
         setTotal(r.total ?? 0);
@@ -797,7 +801,7 @@ export function SupportTicketsTable() {
         setFailed(true);
       })
       .finally(() => setLoading(false));
-  }, [page, filter, pageSize]);
+  }, [page, filter, pageSize, sort]);
 
   useEffect(() => {
     if (!primed) return;
@@ -894,6 +898,16 @@ export function SupportTicketsTable() {
             {(Object.keys(TICKET_STATUS_I18N) as AdminSupportTicket["status"][]).map((s) => (
               <SelectItem key={s} value={s}>{t(TICKET_STATUS_I18N[s])}</SelectItem>
             ))}
+          </SelectContent>
+        </Select>
+        <Select aria-label={t("admin.tickets.sortLabel")} value={sort} onValueChange={(v) => { haptic("selection"); setSort(v as TicketSort); setPage(1); }}>
+          <SelectTrigger className="min-h-11 w-full sm:min-h-9 sm:w-48">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="newest">{t("admin.tickets.sortNewest")}</SelectItem>
+            <SelectItem value="oldest">{t("admin.tickets.sortOldest")}</SelectItem>
+            <SelectItem value="updated">{t("admin.tickets.sortUpdated")}</SelectItem>
           </SelectContent>
         </Select>
         <span className="ms-auto inline-flex items-center gap-1.5 whitespace-nowrap text-sm tabular-nums text-muted-foreground">

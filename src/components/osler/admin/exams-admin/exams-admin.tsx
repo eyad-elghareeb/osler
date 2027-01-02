@@ -370,6 +370,8 @@ export function ExamsAdmin() {
               {
                 key: "title",
                 label: t("admin.exams.colTitle"),
+                sortable: true,
+                sortValue: (e) => e.title,
                 // Cap the title cell on phones so status + row actions stay
                 // on screen instead of sliding off into a horizontal scroll.
                 className: "max-w-[10.5rem] sm:max-w-none",
@@ -389,6 +391,8 @@ export function ExamsAdmin() {
               {
                 key: "status",
                 label: t("admin.exams.colStatus"),
+                sortable: true,
+                sortValue: (e) => e.status,
                 render: (e) => (
                   <div className="flex flex-col items-start gap-1">
                     <Badge variant={e.status === "active" ? "default" : "outline"} className="capitalize">
@@ -419,6 +423,8 @@ export function ExamsAdmin() {
                 key: "window",
                 label: t("admin.exams.colWindow"),
                 hideOnMobile: true,
+                sortable: true,
+                sortValue: (e) => e.availableFrom,
                 render: (e) => (
                   <div className="text-xs text-muted-foreground">
                     {!e.availableFrom && !e.availableUntil
@@ -431,6 +437,8 @@ export function ExamsAdmin() {
                 key: "attempts",
                 label: t("admin.exams.colAttempts"),
                 hideOnMobile: true,
+                sortable: true,
+                sortValue: (e) => e.attempts,
                 render: (e) => (
                   <div className="flex items-center gap-1 text-sm tabular-nums">
                     {e.attempts}
@@ -448,6 +456,8 @@ export function ExamsAdmin() {
                 key: "avg",
                 label: t("admin.exams.colAvg"),
                 hideOnMobile: true,
+                sortable: true,
+                sortValue: (e) => e.avgScorePercent,
                 render: (e) => (
                   <div className="min-w-[110px]">
                     {(e.pendingGradingAttempts ?? 0) > 0 ? (

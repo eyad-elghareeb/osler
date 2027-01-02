@@ -1892,6 +1892,12 @@ function parseAuditDetail(raw: unknown): unknown {
       const limitParam = parseIntParam(url.searchParams.get("limit"), 1, 100);
       if (limitParam === null) return json({ error: "limit must be an integer from 1 to 100" }, 400, origin, log);
       const limit = limitParam ?? 25;
+      const sortParam = url.searchParams.get("sort");
+      // Present-but-unknown sort refuses like status above, instead of
+      // silently answering newest-first for a queue asked oldest-first.
+      if (sortParam !== null && sortParam !== "newest" && sortParam !== "oldest" && sortParam !== "updated") {
+        return json({ error: "sort must be newest, oldest or updated" }, 400, origin, log);
+      }
       const offset = (page - 1) * limit;
       const activeOnly = statusParam === "active";
       const where = (activeOnly
@@ -1906,7 +1912,7 @@ function parseAuditDetail(raw: unknown): unknown {
         : TICKET_STATUSES.has(statusParam) ? " AND status = ?" : "";
       // Page and counts ride one statement (admin-reads.ts), empty
       // pages past the end included.
-      const ticketPage = await readAdminTicketPage(env.DB, { where, countsFilter, ticketClause: ticketScope.clause, binds, limit, offset });
+      const ticketPage = await readAdminTicketPage(env.DB, { where, countsFilter, ticketClause: ticketScope.clause, binds, limit, offset, sort: (sortParam ?? "newest") as "newest" | "oldest" | "updated" });
       return json({
         items: ticketPage.rows.map(mapTicketRow),
         total: ticketPage.total,

@@ -301,10 +301,19 @@ function splitCountedPage<T extends Record<string, unknown>>(
  * counts' status predicate, and `binds` serves both clauses (the
  * status bind, when present, is each clause's only bind).
  */
+/** Allowlisted ticket orders — the sort key is an enum, never SQL. */
+export const ADMIN_TICKET_SORTS = {
+  newest: "created_at DESC",
+  oldest: "created_at ASC",
+  updated: "updated_at DESC",
+} as const;
+export type AdminTicketSort = keyof typeof ADMIN_TICKET_SORTS;
+
 export async function readAdminTicketPage(
   db: D1Database,
-  page: { where: string; countsFilter: string; ticketClause?: string; binds: unknown[]; limit: number; offset: number },
+  page: { where: string; countsFilter: string; ticketClause?: string; binds: unknown[]; limit: number; offset: number; sort?: AdminTicketSort },
 ): Promise<{ rows: Array<Record<string, unknown>>; total: number; openCount: number }> {
+  const orderBy = ADMIN_TICKET_SORTS[page.sort ?? "newest"] ?? ADMIN_TICKET_SORTS.newest;
   const { results } = await db
     .prepare(
       `WITH counts AS (${adminTicketCountsSql(page.countsFilter, page.ticketClause ?? "")}),
@@ -312,10 +321,10 @@ export async function readAdminTicketPage(
                             u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at,
                             1 AS __present
                        FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id
-                      ${page.where} ORDER BY t.created_at DESC LIMIT ? OFFSET ?)
+                      ${page.where} ORDER BY t.${orderBy} LIMIT ? OFFSET ?)
        SELECT page.*, counts.total AS __total, counts.open_count AS __open_count
          FROM counts LEFT JOIN page ON 1 = 1
-        ORDER BY page.created_at DESC`,
+        ORDER BY page.${orderBy}`,
     )
     .bind(...page.binds, ...page.binds, page.limit, page.offset)
     .all<Record<string, unknown>>();

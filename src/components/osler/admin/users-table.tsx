@@ -199,7 +199,9 @@ export function UsersTable() {
 
   const clearFilters = useCallback(() => {
     haptic("selection");
-    setFilters({});
+    // Sort is not a filter (the toggle count excludes it), so clearing
+    // filters must not silently reset the chosen order to newest.
+    setFilters((prev) => ({ sort: prev.sort }));
     setPage(1);
   }, []);
 

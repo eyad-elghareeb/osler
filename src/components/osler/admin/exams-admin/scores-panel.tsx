@@ -392,6 +392,8 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                     {
                       key: "user",
                       label: t("admin.exams.colUser"),
+                      sortable: true,
+                      sortValue: (a) => a.displayName || a.username || a.userId,
                       render: (a) => (
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium">{a.displayName || a.username || a.userId}</div>
@@ -402,6 +404,8 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                     {
                       key: "status",
                       label: t("admin.exams.colAttemptStatus"),
+                      sortable: true,
+                      sortValue: (a) => a.status,
                       render: (a) => (
                         <div className="flex flex-col items-start gap-1">
                           <Badge variant={a.status === "submitted" ? "default" : "outline"} className="capitalize">
@@ -420,6 +424,8 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                     {
                       key: "score",
                       label: t("admin.exams.colScore"),
+                      sortable: true,
+                      sortValue: (a) => a.scorePercent,
                       render: (a) =>
                         a.scorePercent != null ? (
                           <div className="min-w-[120px]">
@@ -442,6 +448,8 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                       key: "when",
                       label: t("admin.exams.colSubmitted"),
                       hideOnMobile: true,
+                      sortable: true,
+                      sortValue: (a) => a.submittedAt ?? a.startedAt,
                       render: (a) => (
                         <div className="text-xs text-muted-foreground">
                           <div>{fmtDate(a.submittedAt ?? a.startedAt, locale)}</div>
