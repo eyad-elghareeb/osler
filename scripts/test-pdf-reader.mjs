@@ -261,6 +261,13 @@ ok(/onDrawingChange=\{setPdfToolArmed\}/.test(library)
 const globalsCss = read("src/app/globals.css");
 ok(/html:not\(\[data-osler-no-select\]\) \.library-article \{[^}]*user-select: text/.test(globalsCss),
   "library article text stays selectable under the mobile swipe-back layer, paid no-select excepted");
+// Review r6: the prose surfaces carried the unconditional rule the
+// library article was excepted from, so paid QBank explanations stayed
+// selectable under the no-select policy (the element's own text beats
+// the inherited none from <html>).
+ok(/html:not\(\[data-osler-no-select\]\) \.osler-prose/.test(globalsCss)
+   && !/\[contenteditable="true"\], \.osler-prose/.test(globalsCss),
+  "prose text stays selectable except under the paid no-select policy");
 const articleModal = read("src/components/osler/article-modal.tsx");
 ok(/disabled: !isPhone \|\| showSidebar \|\| pdfToolArmed/.test(articleModal)
    && /onDrawingChange=\{setPdfToolArmed\}/.test(articleModal),
