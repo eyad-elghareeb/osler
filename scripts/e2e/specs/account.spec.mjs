@@ -148,6 +148,58 @@ export const accountSpec = {
       },
     },
     {
+      name: "article text is selectable on desktop, so Copy can appear",
+      covers: ["/library"],
+      route: "/library",
+      async run({ page }) {
+        // The library root carries the swipe-back drag, and framer-motion
+        // stamps `user-select: none` on a draggable element. The gesture
+        // was disarmed with an article open only on mobile, so on desktop
+        // article text could not be selected at all: no selection, no Copy
+        // item, and the selection-gated Translate item unreachable
+        // (measured in Chromium, QC flows r4 — computed user-select was
+        // `none` on every article paragraph and a programmatic selection
+        // came back empty). Select a real paragraph and open the menu.
+        const ARTICLE = "cardiology/ischemic-syndrome/acute-coronary-syndrome.md";
+        await page.goto(`${BASE}/library/?article=${encodeURIComponent(ARTICLE)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await page.locator("h1").first().waitFor({ timeout: 60_000 });
+        const probe = await page.evaluate(() => {
+          const el = [...document.querySelectorAll("main p")]
+            .filter((e) => e.textContent.trim().length > 80)[0];
+          if (!el) return { found: false };
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          const rect = el.getBoundingClientRect();
+          el.dispatchEvent(new MouseEvent("contextmenu", {
+            bubbles: true, cancelable: true,
+            clientX: rect.left + 80, clientY: rect.top + 10, button: 2,
+          }));
+          return {
+            found: true,
+            userSelect: getComputedStyle(el).userSelect,
+            selected: sel.toString().trim().length,
+          };
+        });
+        if (!probe.found) throw new Error("the article rendered no paragraph to select");
+        if (probe.userSelect === "none" || probe.selected === 0) {
+          throw new Error(
+            `article text is unselectable on desktop (user-select=${probe.userSelect}, selected=${probe.selected} chars): ` +
+              "the swipe-back drag is still armed over the open article",
+          );
+        }
+        await page.waitForTimeout(600);
+        const menu = await text(page);
+        if (!/\bcopy\b/i.test(menu)) {
+          throw new Error(`a selection exists but the context menu offers no Copy: ${menu.slice(-240)}`);
+        }
+        await page.keyboard.press("Escape");
+        return `selected ${probe.selected} chars (user-select=${probe.userSelect}), Copy offered`;
+      },
+    },
+    {
       name: "a note is autosaved to the store and survives a reload",
       covers: ["/notes"],
       route: "/notes",

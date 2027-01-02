@@ -247,8 +247,8 @@ ok(/swipeDisabled=\{toolArmed\}/.test(pdfsStudio) && /onDrawingChange=\{setToolA
 const library = read("src/components/osler/library.tsx");
 ok(/swipeDisabled=\{hlCtrl\.tool !== null \|\| pdfToolArmed\}/.test(library),
   "the library's mobile stack holds swipe-back off while a PDF tool is armed");
-ok(/disabled: \(isMobile \? !!\(activeFile \|\| activeNotion\) : false\) \|\| hlCtrl\.tool !== null \|\| pdfToolArmed/.test(library),
-  "the library's desktop/iPad swipe-dismiss stands down while a PDF tool is armed");
+ok(/disabled: !!\(activeFile \|\| activeNotion\) \|\| hlCtrl\.tool !== null \|\| pdfToolArmed/.test(library),
+  "the library's swipe-dismiss stands down while an article is open or a PDF tool is armed, on every form factor (the drag stamps user-select: none over the reader otherwise)");
 ok(/onDrawingChange=\{setPdfToolArmed\}/.test(library)
    && /onDrawingChange=\{onPdfToolArmed\}/.test(library)
    && /onPdfToolArmed=\{setPdfToolArmed\}/.test(library),

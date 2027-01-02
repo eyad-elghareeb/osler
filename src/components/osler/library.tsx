@@ -286,14 +286,18 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     if (!activeFile) setPdfToolArmed(false);
   }, [activeFile]);
 
-  // Swipe-back gesture to navigate to Learn hub (disabled when an article is
-  // open on mobile, or whenever a highlighter or PDF tool is active — the
+  // Swipe-back gesture to navigate to Learn hub (disabled whenever an
+  // article is open, or a highlighter or PDF tool is active — the
   // drag-to-select gesture of text selection must never dismiss the page).
+  // Every form factor, not only mobile: framer-motion's drag stamps
+  // `user-select: none` on this root, so leaving the gesture armed on
+  // desktop made article text unselectable there — Copy and the
+  // selection-gated Translate item could never appear (QC flows r4).
   const swipeDismissProps = useSwipeBackDismiss({
     onDismiss: () => onNavigateBack?.(),
     direction: "horizontal",
     rtl,
-    disabled: (isMobile ? !!(activeFile || activeNotion) : false) || hlCtrl.tool !== null || pdfToolArmed,
+    disabled: !!(activeFile || activeNotion) || hlCtrl.tool !== null || pdfToolArmed,
   });
 
   React.useEffect(() => {
