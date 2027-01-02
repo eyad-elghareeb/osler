@@ -321,39 +321,6 @@
       "images": [],
       "items": [
         {
-          "uid": "flashcard-medical-board-review-ar-acute-care",
-          "title": "Acute Care",
-          "type": "flashcard",
-          "path": "medical-board-review-ar/acute-care/",
-          "files": [
-            "cards.json"
-          ],
-          "images": [],
-          "items": [],
-          "packCount": 1,
-          "questionCount": 8,
-          "itemCount": 8,
-          "description": "مجموعة تجريبية عربية بمجموعات فرعية وبطاقات إكمال فراغات متعددة.",
-          "lang": "ar",
-          "tags": [
-            "إكمال فراغات",
-            "إنتان",
-            "احتشاء",
-            "بوتاسيوم",
-            "تأق",
-            "تخطيط قلب",
-            "تعريف",
-            "حزمة",
-            "حماض كيتوني",
-            "سكري",
-            "صدمة",
-            "طوارئ",
-            "علم الأدوية",
-            "فرط بوتاسيوم",
-            "قابضات الأوعية"
-          ]
-        },
-        {
           "uid": "flashcard-medical-board-review-ar-cardiology",
           "title": "Cardiology",
           "type": "flashcard",
@@ -384,6 +351,39 @@
             "نترات",
             "وقاية ثانوية"
           ]
+        },
+        {
+          "uid": "flashcard-medical-board-review-ar-acute-care",
+          "title": "الرعاية الحادة",
+          "type": "flashcard",
+          "path": "medical-board-review-ar/acute-care/",
+          "files": [
+            "cards.json"
+          ],
+          "images": [],
+          "items": [],
+          "packCount": 1,
+          "questionCount": 8,
+          "itemCount": 8,
+          "description": "مجموعة تجريبية عربية بمجموعات فرعية وبطاقات إكمال فراغات متعددة.",
+          "lang": "ar",
+          "tags": [
+            "إكمال فراغات",
+            "إنتان",
+            "احتشاء",
+            "بوتاسيوم",
+            "تأق",
+            "تخطيط قلب",
+            "تعريف",
+            "حزمة",
+            "حماض كيتوني",
+            "سكري",
+            "صدمة",
+            "طوارئ",
+            "علم الأدوية",
+            "فرط بوتاسيوم",
+            "قابضات الأوعية"
+          ]
         }
       ],
       "packCount": 2,
@@ -412,5 +412,5 @@
       ]
     }
   ],
-  "version": "1798057665236"
+  "version": "1798844959521"
 }

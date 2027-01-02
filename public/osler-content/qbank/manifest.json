@@ -2,68 +2,6 @@
   "type": "quiz",
   "items": [
     {
-      "uid": "mixed-arabic-advanced-acute-care",
-      "title": "Arabic Advanced Acute Care",
-      "type": "mixed",
-      "path": "arabic-advanced-acute-care/",
-      "files": [
-        "questions.json"
-      ],
-      "images": [],
-      "items": [],
-      "packCount": 1,
-      "questionCount": 5,
-      "itemCount": 5,
-      "reviewWeight": 60,
-      "description": "حزمة تجريبية عربية مختلطة: أسئلة اختيار من متعدد متعددة الإجابات وأسئلة مقالية بسلم تصحيح موزون.",
-      "lang": "ar",
-      "tags": [
-        "STEMI",
-        "أمراض الأعصاب",
-        "أمراض القلب",
-        "إنتان",
-        "احتشاء سفلي",
-        "بطين أيمن",
-        "حالّ للخثرة",
-        "حماض كيتوني",
-        "سكتة دماغية",
-        "سكري",
-        "صدمة",
-        "طب الأطفال",
-        "علامات إنذار",
-        "عناية مركزة"
-      ]
-    },
-    {
-      "uid": "quiz-arabic-clinical-quiz",
-      "title": "Arabic Clinical Quiz",
-      "type": "quiz",
-      "path": "arabic-clinical-quiz/",
-      "files": [
-        "questions.json"
-      ],
-      "images": [],
-      "items": [],
-      "packCount": 1,
-      "questionCount": 8,
-      "itemCount": 8,
-      "tags": [
-        "COPD",
-        "STEMI",
-        "أمراض الأعصاب",
-        "أمراض الجهاز الهضمي",
-        "أمراض الصدر",
-        "أمراض القلب",
-        "أمراض معدية",
-        "تليف الكبد",
-        "حاصرات بيتا",
-        "سكتة دماغية",
-        "علم الأدوية",
-        "قرحة",
-        "مضادات التخثر"
-      ]
-    },
-    {
       "uid": "quiz-cardiology",
       "title": "Cardiology",
       "type": "quiz",
@@ -236,6 +174,8 @@
       "packCount": 1,
       "questionCount": 15,
       "itemCount": 15,
+      "description": "Sample multisystem quiz: 15 single-best-answer questions across cardiology, neurology, pulmonology, gastroenterology and pharmacology.",
+      "lang": "en",
       "tags": [
         "anticoagulation",
         "beta-blockers",
@@ -252,7 +192,7 @@
         "pharmacology",
         "pulmonology",
         "smoking-cessation",
-        "stemil",
+        "stemi",
         "stroke",
         "ulcer"
       ]
@@ -357,7 +297,71 @@
       "packCount": 2,
       "questionCount": 9,
       "itemCount": 9
+    },
+    {
+      "uid": "quiz-arabic-clinical-quiz",
+      "title": "اختبار سريري بالعربية",
+      "type": "quiz",
+      "path": "arabic-clinical-quiz/",
+      "files": [
+        "questions.json"
+      ],
+      "images": [],
+      "items": [],
+      "packCount": 1,
+      "questionCount": 8,
+      "itemCount": 8,
+      "description": "حزمة تجريبية عربية: 8 أسئلة اختيار من متعدد في أمراض القلب والأعصاب والصدر والجهاز الهضمي وعلم الأدوية.",
+      "lang": "ar",
+      "tags": [
+        "COPD",
+        "STEMI",
+        "أمراض الأعصاب",
+        "أمراض الجهاز الهضمي",
+        "أمراض الصدر",
+        "أمراض القلب",
+        "أمراض معدية",
+        "تليف الكبد",
+        "حاصرات بيتا",
+        "سكتة دماغية",
+        "علم الأدوية",
+        "قرحة",
+        "مضادات التخثر"
+      ]
+    },
+    {
+      "uid": "mixed-arabic-advanced-acute-care",
+      "title": "الرعاية الحادة المتقدمة",
+      "type": "mixed",
+      "path": "arabic-advanced-acute-care/",
+      "files": [
+        "questions.json"
+      ],
+      "images": [],
+      "items": [],
+      "packCount": 1,
+      "questionCount": 5,
+      "itemCount": 5,
+      "reviewWeight": 60,
+      "description": "حزمة تجريبية عربية مختلطة: أسئلة اختيار من متعدد متعددة الإجابات وأسئلة مقالية بسلم تصحيح موزون.",
+      "lang": "ar",
+      "tags": [
+        "STEMI",
+        "أمراض الأعصاب",
+        "أمراض القلب",
+        "إنتان",
+        "احتشاء سفلي",
+        "بطين أيمن",
+        "حالّ للخثرة",
+        "حماض كيتوني",
+        "سكتة دماغية",
+        "سكري",
+        "صدمة",
+        "طب الأطفال",
+        "علامات إنذار",
+        "عناية مركزة"
+      ]
     }
   ],
-  "version": "1798057665236"
+  "version": "1798844959521"
 }

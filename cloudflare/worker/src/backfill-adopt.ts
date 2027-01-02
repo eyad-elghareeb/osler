@@ -62,6 +62,13 @@ export const ADOPT_IMAGE_LIMIT = 200;
 export interface FileMeta {
   questionCount: number;
   itemCount: number;
+  /** The pack's authored `meta.title`. mergeFileMetas spreads it after the
+   *  folder-derived node title, so an Arabic pack titled in Arabic stops
+   *  displaying its English folder name. Mirrors getPackMetadata in
+   *  scripts/generate-content-manifests.js. Cached entries written before
+   *  this field existed simply lack it and keep the folder title until the
+   *  file next changes, the same convergence description/lang already use. */
+  title?: string;
   description?: string;
   lang?: "en" | "ar";
   /** Admin review weight for this file, 0-100, read from the file's own top
@@ -112,6 +119,7 @@ export function metadataForDataFile(fileName: string, text: string | null): File
   const FILE_KEYS = ["questions", "passages", "prompts", "cards", "videos", "stations"] as const;
   let questionCount = 0;
   let itemCount = 0;
+  let title: string | undefined;
   let description: string | undefined;
   let lang: "en" | "ar" | undefined;
   const tags = new Set<string>();
@@ -121,6 +129,7 @@ export function metadataForDataFile(fileName: string, text: string | null): File
   const stationTypes = new Set<string>();
   let stationTimeMax = 0;
   const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
+  if (typeof meta.title === "string" && meta.title.trim()) title = meta.title.trim().slice(0, 200);
   if (typeof meta.description === "string") description = meta.description;
   if (meta.lang === "en" || meta.lang === "ar") lang = meta.lang;
   const rawWeight = typeof data.reviewWeight === "number" ? data.reviewWeight : meta.reviewWeight;
@@ -172,6 +181,7 @@ export function metadataForDataFile(fileName: string, text: string | null): File
     questionCount,
     itemCount,
     ...(reviewWeight !== undefined ? { reviewWeight } : {}),
+    ...(title ? { title } : {}),
     ...(description ? { description } : {}),
     ...(lang ? { lang } : {}),
     tags: [...tags].sort(),
@@ -191,6 +201,7 @@ export function metadataForDataFile(fileName: string, text: string | null): File
 export function mergeFileMetas(parts: FileMeta[]): Record<string, any> {
   let questionCount = 0;
   let itemCount = 0;
+  let title: string | undefined;
   let description: string | undefined;
   let lang: "en" | "ar" | undefined;
   const tags = new Set<string>();
@@ -206,6 +217,7 @@ export function mergeFileMetas(parts: FileMeta[]): Record<string, any> {
     // Highest wins when a pack ships several data files, so the weight is
     // deterministic whichever file order the listing returns.
     if (typeof p.reviewWeight === "number" && p.reviewWeight > (reviewWeight ?? 0)) reviewWeight = p.reviewWeight;
+    if (!title && p.title) title = p.title;
     if (!description && p.description) description = p.description;
     if (!lang && p.lang) lang = p.lang;
     for (const t of p.tags) tags.add(t);
@@ -229,6 +241,9 @@ export function mergeFileMetas(parts: FileMeta[]): Record<string, any> {
     questionCount,
     itemCount,
     ...(reviewWeight !== undefined ? { reviewWeight } : {}),
+    // Spread after the folder-derived node title by the caller, so the
+    // authored title wins for leaf packs; branches never merge file metas.
+    ...(title ? { title } : {}),
     ...(description ? { description } : {}),
     ...(lang ? { lang } : {}),
     ...(tags.size ? { tags: [...tags].sort() } : {}),

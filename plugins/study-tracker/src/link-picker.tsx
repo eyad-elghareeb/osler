@@ -36,7 +36,7 @@ import { AnimatePresence, m as Motion } from "framer-motion";
 import { loadConfig, type CurriculumCourse, type CurriculumLecture } from "@/lib/osler/config";
 import { loadCategoryTrees } from "@/lib/osler/content";
 import { loadArticleTree } from "@/lib/osler/articles";
-import { loadSearchIndex, searchAll, groupResults, SEARCH_GROUP_LABEL_KEY, type SearchKind, type SearchResult } from "@/lib/osler/search";
+import { loadSearchIndex, searchAll, groupResults, localiseResultTitle, localiseResultMeta, SEARCH_GROUP_LABEL_KEY, type SearchKind, type SearchResult } from "@/lib/osler/search";
 import { curriculumLinkToTracker, type TrackerLink } from "@plugins/study-tracker/src/lib";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import {
@@ -294,7 +294,7 @@ function SearchSection({
   grouped: ReturnType<typeof groupResults>;
   onAttach: (link: TrackerLink) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   return (
     <div className="flex min-h-0 flex-col gap-2">
       <div className="relative">
@@ -324,6 +324,7 @@ function SearchSection({
                   const link = resultToLink(r);
                   if (!link) return null;
                   const Icon = PICK_ICON[link.kind];
+                  const meta = localiseResultMeta(r, t, lang);
                   return (
                     <li key={r.id}>
                       <button
@@ -332,8 +333,8 @@ function SearchSection({
                         className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-start transition-colors hover:bg-accent focus-visible:bg-accent"
                       >
                         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{r.title}</span>
-                        {r.meta && <span className="hidden truncate text-xs text-muted-foreground sm:block">{r.meta}</span>}
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{localiseResultTitle(r, t, lang)}</span>
+                        {meta && <span className="hidden truncate text-xs text-muted-foreground sm:block">{meta}</span>}
                       </button>
                     </li>
                   );
