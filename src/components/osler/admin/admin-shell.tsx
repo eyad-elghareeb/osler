@@ -350,14 +350,14 @@ function AdminShellInner({ children }: AdminShellProps) {
   // The assistant lives in the shell, beside the pages rather than inside
   // one: a route change swaps `children` and leaves the provider, its
   // top-bar launcher and its window mounted, so the conversation survives
-  // navigation. Keyed by batch: switching remounts it with the page
-  // subtree below, so nothing from the old batch can render or act inside
-  // the new one. AdminProvider wraps the whole shell (not just <main>)
+  // navigation. It resets in place on a batch switch (workspaceKey), so
+  // nothing from the old batch can render or act inside the new one.
+  // AdminProvider wraps the whole shell (not just <main>)
   // because the launcher in the header reads the same identity.
   return (
     <CohortWorkspaceProvider value={workspace}>
     <AdminProvider identity={identity}>
-    <AdminAssistantProvider key={workspace.selected ?? "none"}>
+    <AdminAssistantProvider workspaceKey={workspace.selected ?? "none"}>
     <div
       className={cn(
         "admin-shell osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden",
