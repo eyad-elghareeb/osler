@@ -13,6 +13,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { noChromeMessage, resolveChrome } from "./e2e/lib/chrome.mjs";
 
+const CLAIM = "runs: resolveChrome over explicit, system, distro and Playwright-cache layouts, and reads every e2e runner for the exit-0 no-Chrome skip";
+
 let failures = 0;
 const check = (name, ok, detail = "") => {
   console.log(`${ok ? "ok" : "FAIL"} - ${name}${detail ? ` (${detail})` : ""}`);
@@ -71,4 +73,4 @@ if (failures) {
   console.error(`\ne2e-chrome-guard: ${failures} failure(s)`);
   process.exit(1);
 }
-console.log("\ne2e-chrome-guard: ok");
+console.log(`\ne2e-chrome-guard: ok\n  ${CLAIM}`);
