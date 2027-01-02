@@ -406,7 +406,7 @@ export function LiveVoiceOverlay({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={MOTION_TRANSITION.normal}
-      className="fixed inset-0 z-50 flex flex-col bg-gradient-to-b from-background via-background to-card/40 backdrop-blur-xl safe-px"
+      className="fixed inset-0 z-50 flex flex-col bg-background safe-px"
       // The backdrop is a translucent overlay above the conversation UI.
       // Tap-to-dismiss is intentionally NOT enabled on the backdrop —
       // users finish a voice call via the explicit End button.
@@ -421,7 +421,7 @@ export function LiveVoiceOverlay({
           would sit under minimise/maximise/close) and drags the window. */}
       <div className="osler-wco-bar osler-titlebar-safe-x flex items-center justify-between px-4 py-3 shrink-0 safe-pt">
         <div className="min-w-0 flex items-center gap-2.5">
-          <div className="size-9 rounded-full bg-gradient-to-br from-primary/15 to-primary/5 border border-primary/20 flex items-center justify-center text-primary font-semibold text-xs shrink-0">
+          <div className="size-9 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-semibold text-xs shrink-0">
             {speakerName?.[0] || "P"}
           </div>
           <div className="min-w-0">

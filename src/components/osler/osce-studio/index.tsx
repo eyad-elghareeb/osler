@@ -1522,8 +1522,6 @@ function OsceStudioInner({
           // their own dir="auto" below.
           className="w-full h-full text-start group relative overflow-hidden bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 flex flex-col"
         >
-          {/* hover-reveal-ok: decorative overlay on an always-visible control, not an action */}
-          <div className="absolute top-0 start-0 end-0 h-0.5 bg-gradient-to-r from-primary/60 to-primary/20 opacity-0 group-hover:opacity-100 transition-opacity" />
           <div className="flex items-start justify-between gap-3 mb-3">
             <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
               <Stethoscope className="size-4 text-primary" />
@@ -1958,7 +1956,6 @@ function OsceStudioInner({
 
             {/* Header */}
             <div className="relative overflow-hidden bg-card border border-border rounded-xl p-5 mb-5" data-walkthrough="osce-brief">
-              <div className="absolute top-0 start-0 end-0 h-0.5 bg-gradient-to-r from-primary/60 to-transparent" />
               <div className="flex items-start gap-4">
                 <div className="size-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
                   <Stethoscope className="size-6 text-primary" />
@@ -2343,14 +2340,14 @@ function OsceStudioInner({
           </button>
         </header>
 
-        {/* Timer progress bar (slim, gradient) */}
+        {/* Timer progress bar (slim, solid state token) */}
         <div className="h-0.5 bg-muted/40 shrink-0">
           <div
             className={cn(
               "h-full transition-[border-color,box-shadow,background-color,transform,width] duration-1000",
-              timerState(timerRemaining) === "ok" && "bg-gradient-to-r from-success/70 to-success",
-              timerState(timerRemaining) === "warn" && "bg-gradient-to-r from-warning/70 to-warning",
-              timerState(timerRemaining) === "danger" && "bg-gradient-to-r from-destructive/70 to-destructive"
+              timerState(timerRemaining) === "ok" && "bg-success",
+              timerState(timerRemaining) === "warn" && "bg-warning",
+              timerState(timerRemaining) === "danger" && "bg-destructive"
             )}
             style={{ width: (timerRemaining / stationDuration) * 100 + "%" }}
           />
@@ -2385,7 +2382,7 @@ function OsceStudioInner({
               {/* Speaker card */}
               <div className="bg-card border border-border rounded-xl p-3 shadow-e1">
                 <div className="flex items-center gap-2.5">
-                  <div className="size-10 rounded-full bg-gradient-to-br from-primary/15 to-primary/5 border border-primary/20 flex items-center justify-center text-primary font-semibold text-sm shrink-0">
+                  <div className="size-10 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-semibold text-sm shrink-0">
                     {isDataInterp
                       ? (activeCase.examiner?.name?.[0] || "E")
                       : p.name[0]}
@@ -2454,7 +2451,7 @@ function OsceStudioInner({
                 </div>
                 <div className="h-1.5 bg-border/40 rounded-full overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-primary/60 to-primary transition-[width] duration-200"
+                    className="h-full rounded-full bg-primary transition-[width] duration-200"
                     style={{ width: momentum + "%" }}
                   />
                 </div>

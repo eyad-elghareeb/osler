@@ -15,11 +15,11 @@ import { spawn } from "node:child_process";
 import { createReadStream, existsSync as exists, readFileSync, statSync as stat, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
-import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { CONFIG_FOR_TESTS, installStub, makeWorld } from "./world.mjs";
+import { noChromeMessage, resolveChrome } from "./chrome.mjs";
 
-export const CHROME = process.env.CHROME_PATH || "/usr/bin/google-chrome";
+export const CHROME = resolveChrome();
 export const PORT = Number(process.env.E2E_PORT || 3100);
 export const BASE = process.env.E2E_BASE_URL || `http://localhost:${PORT}`;
 
@@ -58,7 +58,7 @@ const CHROME_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
 const IGNORED_CONSOLE = /favicon|ResizeObserver|Download the React DevTools|net::ERR_CONNECTION_|Failed to load resource: net::ERR_/i;
 
 export function chromeAvailable() {
-  return existsSync(CHROME);
+  return CHROME !== null;
 }
 
 export async function serverAnswers(path = "/login/") {
@@ -341,7 +341,7 @@ export async function ensureServer({ reuse = false } = {}) {
 }
 
 export async function launchBrowser() {
-  if (!chromeAvailable()) throw new Error(`no Chrome at ${CHROME}. Set CHROME_PATH to a Chrome binary.`);
+  if (!chromeAvailable()) throw new Error(noChromeMessage("ui"));
   return chromium.launch({ executablePath: CHROME, args: CHROME_ARGS });
 }
 
