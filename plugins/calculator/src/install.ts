@@ -42,7 +42,11 @@ function readSnapshot(): CalculatorInstall | null {
       settings?: Record<string, unknown>;
     };
     if (parsed.userId !== userId) return null;
-    if (!parsed.at || Date.now() - parsed.at > SNAPSHOT_MAX_AGE_MS) return null;
+    // A future stamp (clock skew, corrupted value) must not make
+    // the snapshot immortal: age is only meaningful in-window, so
+    // a revoke/kill-switch always lands within the expiry.
+    const age = Date.now() - (parsed.at ?? 0);
+    if (!parsed.at || age < -60_000 || age > SNAPSHOT_MAX_AGE_MS) return null;
     return { settings: calculatorSettings(parsed.settings) };
   } catch {
     return null;

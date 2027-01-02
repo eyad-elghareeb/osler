@@ -53,6 +53,7 @@ import { useI18n } from "./i18n-provider";
 import { MobileTabBar } from "./mobile-tab-bar";
 import { CohortMenuSection } from "./cohort-switcher";
 import { useImmersiveMode } from "./immersive-mode";
+import { isRestrictedSession, useRestrictedSession } from "@/lib/osler/restricted-session";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useScrollMemory } from "@/hooks/use-scroll-memory";
 import { useDocumentTitle } from "@/hooks/use-document-title";
@@ -262,6 +263,16 @@ export function AppShell({ children }: AppShellProps) {
   }, []);
 
   const [searchOpen, setSearchOpen] = React.useState(false);
+  // A running timed/exam attempt bans the library/notes/assistant
+  // surfaces in the runner; global search indexes all of them (plus
+  // plugin search actions), and the desktop popover is non-modal and
+  // portals out of the hidden header — a search opened before the
+  // attempt would otherwise stay usable over it. Close it when the
+  // attempt starts and never render it while one runs.
+  const restricted = useRestrictedSession();
+  React.useEffect(() => {
+    if (restricted) setSearchOpen(false);
+  }, [restricted]);
   // Spotlight (official plugin, off by default) replaces the search
   // popover/sheet with a floating bar; its chunk loads only on open.
   const spotlightOn = pluginSurfaces.enabledPluginIds?.includes("osler.spotlight") === true;
@@ -490,6 +501,7 @@ export function AppShell({ children }: AppShellProps) {
   useShortcutListener((actionId) => {
     switch (actionId) {
       case "global.search":
+        if (isRestrictedSession()) return;
         haptic("selection");
         setSearchOpen((s) => !s);
         break;
@@ -516,6 +528,9 @@ export function AppShell({ children }: AppShellProps) {
   }, [view]);
 
   const handleSearchSelect = React.useCallback(async (r: SearchResult) => {
+    // Re-check at action time: a result queued before the attempt
+    // started must not navigate (or fire a plugin action) inside it.
+    if (isRestrictedSession()) { setSearchOpen(false); return; }
     setSearchOpen(false);
     // The panel owns its query and unmounts on close, so it resets itself.
     // Every content row resolves through the shared link→route mapping, so
@@ -759,7 +774,7 @@ export function AppShell({ children }: AppShellProps) {
 
           {/* Center section: search pill (flex-1 centers it between left + right) */}
           <div className="flex-1 flex justify-center px-2 min-w-0">
-            <Popover open={searchOpen && !isMobile && !spotlightOn} onOpenChange={(o) => setSearchOpen(o)}>
+            <Popover open={searchOpen && !restricted && !isMobile && !spotlightOn} onOpenChange={(o) => setSearchOpen(o)}>
               <PopoverTrigger asChild>
                 <button className="flex items-center gap-2 h-8 px-3 w-full min-w-28 max-w-88 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground">
                   <Search className="size-4 shrink-0" />
@@ -816,7 +831,7 @@ export function AppShell({ children }: AppShellProps) {
           interfere with the desktop flex layout. Slides up from the bottom
           so the keyboard has room and the result list is comfortably
           reachable with one thumb. */}
-      <Sheet open={searchOpen && isMobile && !spotlightOn} onOpenChange={setSearchOpen}>
+      <Sheet open={searchOpen && !restricted && isMobile && !spotlightOn} onOpenChange={setSearchOpen}>
         {/* Focus returns to the mobile search button on close. The sheet
             primitive's return-focus capture (ui/return-focus) covers a tap
             on that button, but a Ctrl+K open has no opener to capture —
@@ -930,7 +945,7 @@ export function AppShell({ children }: AppShellProps) {
             plugin install; embed loads only when opened. */}
         <UpsilonWidget />
         {googleTranslateOn ? <GoogleTranslatePanel /> : null}
-        {spotlightOn && searchOpen ? (
+        {spotlightOn && searchOpen && !restricted ? (
           <SpotlightBar
             view={view}
             seedQuery={searchSeed}
