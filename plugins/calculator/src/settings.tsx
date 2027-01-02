@@ -29,7 +29,7 @@ import {
 } from "@plugins/calculator/src/calculator";
 import {
   openCalculatorWidget, resetCalculatorPosition,
-} from "@plugins/calculator/src/widget";
+} from "@plugins/calculator/src/widget-events";
 
 export function CalculatorSettingsSection({
   hapticEnabled = true,

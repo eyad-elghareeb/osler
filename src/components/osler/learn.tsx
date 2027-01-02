@@ -45,7 +45,7 @@ import { PageHeader, StaleTreeBanner } from "./ui-primitives";
 
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
-import { CALCULATOR_PLUGIN_ID } from "@plugins/calculator/src/calculator";
+import { CALCULATOR_PLUGIN_ID } from "@plugins/calculator/src/widget-events";
 import { UPSILON_PLUGIN_ID } from "@plugins/upsilon/src/upsilon";
 import { haptic } from "@/lib/osler/native";
 

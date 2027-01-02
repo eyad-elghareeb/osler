@@ -16,7 +16,7 @@ import { haptic } from "@/lib/osler/native";
 import { NUMWORKS_EMBED_DOCS_URL } from "@plugins/upsilon/src/upsilon";
 import {
   openUpsilonWidget, resetUpsilonPosition,
-} from "@plugins/upsilon/src/widget";
+} from "@plugins/upsilon/src/widget-events";
 
 export function UpsilonSettingsSection() {
   const { t } = useI18n();

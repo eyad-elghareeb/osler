@@ -13,18 +13,24 @@
  */
 
 import * as React from "react";
-import { Calculator as CalculatorIcon } from "lucide-react";
-import { useCalculatorCopy } from "@plugins/calculator/src/strings";
-import { Button } from "@/components/ui/button";
-import { haptic } from "@/lib/osler/native";
-import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import { CalculatorSurface } from "@plugins/calculator/src/surface";
 import { useCalculatorInstall } from "@plugins/calculator/src/install";
+import {
+  CALCULATOR_GEOMETRY_KEY, CALCULATOR_OPEN_STATE_EVENT,
+  CALCULATOR_RESET_POSITION_EVENT, CALCULATOR_TOGGLE_EVENT,
+  consumeCalculatorPendingOpen,
+} from "@plugins/calculator/src/widget-events";
 
-const GEOMETRY_KEY = "osler-calculator-geometry-v1";
-export const CALCULATOR_RESET_POSITION_EVENT = "osler-calculator-reset-position";
+export {
+  CALCULATOR_OPEN_STATE_EVENT, CALCULATOR_RESET_POSITION_EVENT,
+  CALCULATOR_TOGGLE_EVENT, openCalculatorWidget, resetCalculatorPosition,
+  toggleCalculatorWidget,
+} from "@plugins/calculator/src/widget-events";
+
+const GEOMETRY_KEY = CALCULATOR_GEOMETRY_KEY;
 const ASPECT = 1041 / 548;
 const MIN_WIDTH = 220;
 
@@ -134,23 +140,6 @@ function clampGeometry(g: Geometry): Geometry {
   };
 }
 
-export function openCalculatorWidget(): void {
-  window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: "calculator" }));
-}
-
-export const CALCULATOR_TOGGLE_EVENT = "osler-calculator-toggle";
-export const CALCULATOR_OPEN_STATE_EVENT = "osler-calculator-open-state";
-
-/** QBank/Notes buttons toggle, like the built-in calculator they replace. */
-export function toggleCalculatorWidget(): void {
-  window.dispatchEvent(new CustomEvent(CALCULATOR_TOGGLE_EVENT));
-}
-
-export function resetCalculatorPosition(): void {
-  removeLocal(GEOMETRY_KEY);
-  window.dispatchEvent(new CustomEvent(CALCULATOR_RESET_POSITION_EVENT));
-}
-
 export function CalculatorWidget() {
   const install = useCalculatorInstall();
   const [open, setOpen] = React.useState(false);
@@ -187,6 +176,7 @@ export function CalculatorWidget() {
   React.useEffect(() => {
     const show = () => {
       if (!installRef.current) return; // never pre-arm before install
+      consumeCalculatorPendingOpen();
       setGeometry((cur) => {
         const wanted = cur ?? loadGeometry() ?? defaultGeometry();
         preferredWidthRef.current ??= wanted.width;
@@ -198,8 +188,10 @@ export function CalculatorWidget() {
       if ((e as CustomEvent).detail === "calculator") show();
     };
     const onToggle = () => {
-      if (openRef.current) setOpen(false);
-      else show();
+      if (openRef.current) {
+        consumeCalculatorPendingOpen();
+        setOpen(false);
+      } else show();
     };
     const onReset = () => {
       const fallback = defaultGeometry();
@@ -223,6 +215,16 @@ export function CalculatorWidget() {
   React.useEffect(() => {
     if (!install) setOpen(false);
   }, [install]);
+
+  // An open/toggle tapped before this lazy chunk mounted (or before
+  // the install read landed) is replayed once the install is known.
+  React.useEffect(() => {
+    if (!install || open) return;
+    if (consumeCalculatorPendingOpen()) {
+      setGeometry((cur) => cur ?? loadGeometry() ?? defaultGeometry());
+      setOpen(true);
+    }
+  }, [install, open, defaultGeometry]);
 
   React.useEffect(() => {
     let frame = 0;
@@ -345,45 +347,5 @@ export function CalculatorWidget() {
         className="absolute -bottom-1 -end-1 z-10 size-7 cursor-nwse-resize touch-none rounded-full"
       />
     </div>
-  );
-}
-
-/**
- * Calculator button for the Notes toolbar: renders only when the plugin
- * is installed and enabled, opens the floating widget.
- */
-export function CalculatorNotesButton({ iconOnly = false }: { iconOnly?: boolean }) {
-  const t = useCalculatorCopy();
-  const install = useCalculatorInstall();
-  if (!install) return null;
-  if (iconOnly) {
-    return (
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={() => {
-          haptic("light");
-          openCalculatorWidget();
-        }}
-        title={t("sciCalc.open")}
-        aria-label={t("sciCalc.open")}
-      >
-        <CalculatorIcon className="size-4" />
-      </Button>
-    );
-  }
-  return (
-    <Button
-      size="sm"
-      variant="outline"
-      onClick={() => {
-        haptic("light");
-        openCalculatorWidget();
-      }}
-      title={t("sciCalc.open")}
-    >
-      <CalculatorIcon className="size-3.5" />
-      {t("sciCalc.title")}
-    </Button>
   );
 }

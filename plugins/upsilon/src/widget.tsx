@@ -14,13 +14,20 @@ import * as React from "react";
 import { HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import { isRestrictedSession, useRestrictedSession } from "@/lib/osler/restricted-session";
-import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { UPSILON_ASPECT } from "@plugins/upsilon/src/upsilon";
 import { UpsilonSurface } from "@plugins/upsilon/src/surface";
 import { useUpsilonInstall } from "@plugins/upsilon/src/install";
+import {
+  UPSILON_GEOMETRY_KEY, UPSILON_RESET_POSITION_EVENT,
+  consumeUpsilonPendingOpen,
+} from "@plugins/upsilon/src/widget-events";
 
-const GEOMETRY_KEY = "osler-upsilon-geometry-v1";
-export const UPSILON_RESET_POSITION_EVENT = "osler-upsilon-reset-position";
+export {
+  UPSILON_RESET_POSITION_EVENT, openUpsilonWidget, resetUpsilonPosition,
+} from "@plugins/upsilon/src/widget-events";
+
+const GEOMETRY_KEY = UPSILON_GEOMETRY_KEY;
 const MIN_WIDTH = 240;
 
 interface Geometry {
@@ -80,15 +87,6 @@ function clampGeometry(g: Geometry): Geometry {
   };
 }
 
-export function openUpsilonWidget(): void {
-  window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: "upsilon" }));
-}
-
-export function resetUpsilonPosition(): void {
-  removeLocal(GEOMETRY_KEY);
-  window.dispatchEvent(new CustomEvent(UPSILON_RESET_POSITION_EVENT));
-}
-
 export function UpsilonWidget() {
   const install = useUpsilonInstall();
   const restricted = useRestrictedSession();
@@ -123,6 +121,7 @@ export function UpsilonWidget() {
       // Not available in a running timed/exam attempt (it includes
       // Python): refuse the open, whatever surface asked.
       if (isRestrictedSession()) return;
+      consumeUpsilonPendingOpen();
       setGeometry((cur) => {
         const wanted = cur ?? loadGeometry() ?? defaultGeometry();
         preferredWidthRef.current ??= wanted.width;
@@ -146,6 +145,17 @@ export function UpsilonWidget() {
   React.useEffect(() => {
     if (!install) setOpen(false);
   }, [install]);
+
+  // An open tapped before this lazy chunk mounted (or before the
+  // install read landed) is replayed once the install is known,
+  // under the same restricted-session refusal as a live open.
+  React.useEffect(() => {
+    if (!install || open || restricted) return;
+    if (consumeUpsilonPendingOpen()) {
+      setGeometry((cur) => cur ?? loadGeometry() ?? defaultGeometry());
+      setOpen(true);
+    }
+  }, [install, open, restricted, defaultGeometry]);
 
   // Opened before the attempt started: close (unmounting the frame)
   // when a timed/exam attempt begins, like the runner force-closes
