@@ -349,7 +349,7 @@ export function QuestionContent({
                   {letterContent}
                 </div>
                 <div
-                  className={`flex-1 min-w-0 osler-prose ${quizSettingsState.textAffectsChoices ? "" : "text-[14px] leading-relaxed"} pt-0.5 select-text ${hasStrikethrough ? "line-through text-muted-foreground" : ""}`}
+                  className={`flex-1 min-w-0 osler-prose ${quizSettingsState.textAffectsChoices ? "" : "text-[14px] leading-relaxed"} pt-0.5 ${hasStrikethrough ? "line-through text-muted-foreground" : ""}`}
                   style={choiceStyle}
                   dir={dirForContent(activeItem.lang)}
                   lang={activeItem.lang ?? undefined}

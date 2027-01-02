@@ -149,5 +149,17 @@ check(
     ),
 );
 
+
+// Review r7: stem/window-body carried unconditional user-select: text,
+// which beats the inherited none from html[data-osler-no-select], so paid
+// questions stayed selectable in this player (same hole r6 closed for
+// .osler-prose). Layout/touch rules stay unconditional; selection scopes.
+check("stem text selectable except under paid no-select",
+  /html:not\(\[data-osler-no-select\]\) \.urworld-experience \.stem \{[^}]*user-select: text/.test(css)
+  && !/^\.urworld-experience \.stem \{[^}]*user-select: text/m.test(css));
+check("window-body text selectable except under paid no-select",
+  /html:not\(\[data-osler-no-select\]\) \.urw-world-window-body \{[^}]*user-select: text/.test(css)
+  && !/^\.urw-world-window-body \{[^}]*user-select: text/m.test(css));
+
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

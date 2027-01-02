@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Paid no-select now covers choices and the alternate player
+
+The previous round scoped prose text under a paid pack's no-select
+policy, but choice text, the alternate player's stem and window body,
+and the desktop chrome restore still carried unconditional
+`user-select: text`, which beats the inherited policy. All three now
+obey it; selection everywhere else is unchanged. The MCP guide's
+human-approval list also names `set_paid_pack`, which the previous
+round parked for approval.
+
 ### Exam results open after the sitting, not on the first submit
 
 An exam set to release automatically used to publish its grades as soon
