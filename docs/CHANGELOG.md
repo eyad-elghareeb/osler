@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Article text can be selected on phones again
+
+On a phone the article reader rides a swipe-back layer, and that layer
+switched text selection off for everything inside it: a long-press
+selection came back empty, and the context menu offered Copy link but
+never Copy, so the selection-gated Translate item was unreachable too.
+Article text now stays selectable under the swipe-back layer (the
+gesture itself is unchanged), except where a paid pack's no-select
+policy applies. Desktop selection was restored in the previous round;
+this closes the phone half of the same fault.
+
 ### Metadata text gets its own 11px step
 
 Badges, timestamps and helper text now render at 11px (`text-2xs`),

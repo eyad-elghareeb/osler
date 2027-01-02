@@ -253,6 +253,14 @@ ok(/onDrawingChange=\{setPdfToolArmed\}/.test(library)
    && /onDrawingChange=\{onPdfToolArmed\}/.test(library)
    && /onPdfToolArmed=\{setPdfToolArmed\}/.test(library),
   "both library readers (desktop and mobile) report the armed tool up");
+// The mobile reader still rides the draggable NavigationStack subpage
+// (swipe-back is deliberate there), so disarming the root was not
+// enough: the layer's inline user-select: none computed down to every
+// paragraph at 412px and selection came back empty (review r5). The
+// article container names itself selectable, paid no-select excepted.
+const globalsCss = read("src/app/globals.css");
+ok(/html:not\(\[data-osler-no-select\]\) \.library-article \{[^}]*user-select: text/.test(globalsCss),
+  "library article text stays selectable under the mobile swipe-back layer, paid no-select excepted");
 const articleModal = read("src/components/osler/article-modal.tsx");
 ok(/disabled: !isPhone \|\| showSidebar \|\| pdfToolArmed/.test(articleModal)
    && /onDrawingChange=\{setPdfToolArmed\}/.test(articleModal),

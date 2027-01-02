@@ -143,8 +143,18 @@ check(/notesCrossTabDirty = true/.test(storage) && /while \(notesCrossTabDirty\)
 // flush them into the body when the editor mounts.
 check(/bodyHandoverRef/.test(shared) && /handOverToBody/.test(shared),
   "title Enter must hand over to the body editor even before it mounts");
-check(/pending\.buffer \+= value\.slice\(note\.title\.length\)/.test(shared),
+check(/pending\.buffer \+= inserted/.test(shared),
   "keystrokes during the handover must buffer into the body, not the title");
+// The handover is bound to its note (review r5): EditorView is reused
+// across notes with no key, so an unbound buffer flushed through the
+// latest onUpdate landed typed body text in the next note opened, and
+// closing the editor first dropped it (cleanup only cleared the timer).
+check(/noteId: string; buffer: string/.test(shared) && /pending\.noteId === note\.id/.test(shared),
+  "the pending handover must be bound to the note it started on");
+check(/flushOrphanHandover/.test(shared) && /notesStore\.get\(pending\.noteId\)/.test(shared),
+  "a handover orphaned by a note switch must append to its own stored note, not the open one");
+check(/current\.id !== pending\.noteId/.test(shared),
+  "flushing must refuse to write the buffer into a different open note");
 check(/conflictOf: mine\.id/.test(shared), "keeping the student's text must mark it as a conflicted copy");
 check(/role="status"/.test(shared) && /notes\.conflict\.loadNewer/.test(shared) && /notes\.conflict\.keepMine/.test(shared), "the editor must offer both choices in a live region");
 for (const surface of ["src/components/osler/notes-panel.tsx", "src/components/osler/notes-studio.tsx"]) {
