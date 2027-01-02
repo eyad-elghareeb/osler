@@ -460,8 +460,15 @@ async function handleVoiceSession(request: Request, env: AiEnv): Promise<Respons
 /* ── Auth and contract ─────────────────────────────────────────────────── */
 
 function authorize(request: Request, env: AiEnv): Response | null {
-  if (!env.AI_WORKER_TOKEN) {
-    return json({ error: "not_configured", message: "AI_WORKER_TOKEN is not set" }, 503);
+  // A short token is a guessable token: this shared secret is the only
+  // lock between a mis-wired binding (or a workers_dev hostname an
+  // operator re-enables) and every provider key this worker holds.
+  // The email relay already refuses to run under 16 characters for
+  // the same reason; refuse here too rather than relay on a password
+  // someone chose. A missing/short secret is a misconfigured
+  // instance, not a caller error, so it answers 503.
+  if (!env.AI_WORKER_TOKEN || env.AI_WORKER_TOKEN.trim().length < 16) {
+    return json({ error: "not_configured", message: "AI_WORKER_TOKEN is not set (or shorter than 16 characters)" }, 503);
   }
   const presented = request.headers.get(TOKEN_HEADER) ?? "";
   if (!timingSafeEqual(presented, env.AI_WORKER_TOKEN)) {

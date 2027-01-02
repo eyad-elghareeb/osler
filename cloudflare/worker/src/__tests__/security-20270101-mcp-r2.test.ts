@@ -331,7 +331,7 @@ describe("OAuth consent spoofing", () => {
     const body = {
       client_id: "osler_mc_evil", redirect_uri: "https://evil.example/cb", state: "s",
       scope: "student", response_type: "code",
-      code_challenge: "challenge", code_challenge_method: "S256",
+      code_challenge: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", code_challenge_method: "S256",
     };
     const post = (extra: Record<string, string>) => new Request("https://worker.example/v1/mcp/oauth/authorize", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -377,7 +377,7 @@ describe("OAuth consent spoofing", () => {
     }) as any;
     const url = "https://worker.example/v1/mcp/oauth/authorize?client_id=osler_mc_evil"
       + "&redirect_uri=https%3A%2F%2Fevil.example%2Fcb&state=s&response_type=code"
-      + "&code_challenge=challenge&code_challenge_method=S256&scope=student";
+      + "&code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&code_challenge_method=S256&scope=student";
     // The authorize redirect carries no first_time for the page to
     // render — a hand-built consent link set first_time=0 directly.
     // The page asks consent-info with the approver's session instead.
@@ -390,7 +390,7 @@ describe("OAuth consent spoofing", () => {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({
           client_id: "osler_mc_evil", redirect_uri: "https://evil.example/cb",
-          response_type: "code", code_challenge: "challenge",
+          response_type: "code", code_challenge: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
           code_challenge_method: "S256", scope: "student",
         }),
       }),

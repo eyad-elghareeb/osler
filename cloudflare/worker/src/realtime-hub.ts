@@ -93,7 +93,9 @@ export async function mintRealtimeTicket(
  *  the D1 session row — callers must do that (revocation lives in D1). */
 export async function verifyRealtimeTicket(secrets: { JWT_SECRET: string }, ticket: string): Promise<{ userId: string; sessionId: string } | null> {
   if (!ticket || ticket.length > 1024) return null;
-  const [payload, signature] = ticket.split(".");
+  const parts = ticket.split(".");
+  if (parts.length !== 2) return null;
+  const [payload, signature] = parts;
   if (!payload || !signature || !timingSafeEqual(signature, await hmac(payload, secrets.JWT_SECRET))) return null;
   try {
     const claims = JSON.parse(decoder.decode(unb64url(payload))) as { typ?: unknown; sub?: unknown; sid?: unknown; exp?: unknown };

@@ -60,7 +60,7 @@ function harness(body: unknown, path = "/v1/ai/chat", method = "POST") {
       headers: { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
-    env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token" },
+    env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token-0123456789" },
     session: { user: { id: "user-1" } },
     url: new URL(`https://school.example${path}`),
     origin: "https://school.example",

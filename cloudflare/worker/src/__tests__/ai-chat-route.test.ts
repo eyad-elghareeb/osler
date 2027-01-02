@@ -71,7 +71,7 @@ function harness(opts: {
         messages: [{ role: "user", content: "Explain the JVP in aortic stenosis." }],
       }),
     }),
-    env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token" },
+    env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token-0123456789" },
     session: { user: { id: "user-1" } },
     url: new URL("https://school.example/v1/ai/chat"),
     origin: "https://school.example",

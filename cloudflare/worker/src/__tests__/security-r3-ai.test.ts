@@ -31,7 +31,7 @@ import { handleVoiceRoutes, resetVoiceSchemaCache } from "../voice";
 
 const aiEnv = () => ({
   DB: (testEnv as any).DB,
-  AI_WORKER_TOKEN: "test-token",
+  AI_WORKER_TOKEN: "test-token-0123456789",
   AI_KEY_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
 });
 
@@ -40,7 +40,7 @@ const seamRequest = (path: string, body: unknown, method = "POST") =>
     method,
     headers: {
       "content-type": "application/json",
-      "x-osler-ai-token": "test-token",
+      "x-osler-ai-token": "test-token-0123456789",
       "x-osler-ai-contract": "1",
     },
     body: JSON.stringify(body),
@@ -269,7 +269,7 @@ describe("voice minutes fail closed", () => {
     });
     const ctx = {
       request,
-      env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token", VOICE_RELAY: relay },
+      env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token-0123456789", VOICE_RELAY: relay },
       session: { user: { id: "student-r3-voice-minutes" } },
       url: new URL("https://school.example/v1/ai/voice/session"),
       origin: "https://school.example",
