@@ -4127,6 +4127,7 @@ export const en = {
     "editor.slash.list": "List",
     "editor.slash.advanced": "Advanced",
     "editor.link.placeholder": "Paste link…",
+    "editor.imageAlt": "Image alt text",
     "editor.imageCaption": "Write image caption",
     "editor.imagePasteLink": "or paste link",
 

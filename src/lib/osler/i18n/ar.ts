@@ -4119,6 +4119,7 @@ export const ar = {
     "editor.slash.list": "قائمة",
     "editor.slash.advanced": "متقدم",
     "editor.link.placeholder": "الصق الرابط…",
+    "editor.imageAlt": "النص البديل للصورة",
     "editor.imageCaption": "اكتب تعليقًا على الصورة",
     "editor.imagePasteLink": "أو الصق رابطًا",
 

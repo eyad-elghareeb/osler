@@ -53,6 +53,9 @@ export const CAPS = {
   tags: 12,
   tagChars: 48,
   folderChars: 80,
+  /** Image alt text / caption cap, shared by import, manual edit,
+   *  export and render so no path stores text another path drops. */
+  imageTextChars: 300,
 } as const;
 
 export type MyQuestionType = "mcq" | "multi" | "written" | "emq" | "passage";
@@ -182,6 +185,39 @@ export function cleanText(value: unknown, maxChars: number): string {
  *  destinations out), with whitespace collapsed. Empty means refused. */
 export function cleanFolderName(value: unknown): string {
   return cleanText(value, CAPS.folderChars).replace(/\s+/g, " ").trim();
+}
+
+/** Folder identity is the cleaned name, case-insensitively — the one
+ *  rule import, the page's New folder field and the editor's inline
+ *  new-folder option all resolve through, so none of them can twin a
+ *  folder another path would have reused. */
+export function findFolderByName(
+  folders: readonly MyFolder[], name: unknown,
+): MyFolder | null {
+  const cleaned = cleanFolderName(name).toLowerCase();
+  if (!cleaned) return null;
+  return folders.find(
+    (f) => f && cleanFolderName(f.name).toLowerCase() === cleaned,
+  ) ?? null;
+}
+
+/** Alt text / caption cleaning for the manual editor: the same
+ *  destination/HTML strip and cap import applies, empty means absent. */
+export function cleanImageText(value: unknown): string | undefined {
+  return cleanText(value, CAPS.imageTextChars) || undefined;
+}
+
+/** A stored image ref with edited alt/caption applied (cleaned,
+ *  omitted when blank). Identity, mime and bytes never change here. */
+export function withImageText(
+  ref: MyImageRef, alt: unknown, caption: unknown,
+): MyImageRef {
+  const next: MyImageRef = { id: ref.id, mime: ref.mime, bytes: ref.bytes };
+  const cleanAlt = cleanImageText(alt);
+  const cleanCaption = cleanImageText(caption);
+  if (cleanAlt) next.alt = cleanAlt;
+  if (cleanCaption) next.caption = cleanCaption;
+  return next;
 }
 
 function cleanTags(value: unknown): string[] {
@@ -367,8 +403,8 @@ function cleanImages(value: unknown, errors: string[], where: string, budget: { 
     budget.bytes += decoded.bytes.length;
     out.push({
       dataUrl: raw,
-      alt: isRecord(entry) ? cleanText(entry.alt, 300) || undefined : undefined,
-      caption: isRecord(entry) ? cleanText(entry.caption, 300) || undefined : undefined,
+      alt: isRecord(entry) ? cleanImageText(entry.alt) : undefined,
+      caption: isRecord(entry) ? cleanImageText(entry.caption) : undefined,
       mime: sniffed,
       bytes: decoded.bytes.length,
     });
@@ -735,8 +771,8 @@ export function exportDocument(
     if (!image || typeof image.id !== "string") return [];
     const data = imageDataUrl(image);
     if (!data) return [];
-    const alt = cleanText(image.alt, 300);
-    const caption = cleanText(image.caption, 300);
+    const alt = cleanImageText(image.alt);
+    const caption = cleanImageText(image.caption);
     return [{ data, ...(alt ? { alt } : {}), ...(caption ? { caption } : {}) }];
   });
   const options = (value: string[] | undefined) =>
@@ -984,7 +1020,7 @@ export function itemsToContent(
     const out = list(value).flatMap((image) => {
       if (!image || typeof image.id !== "string") return [];
       const src = imageUrl(image);
-      return src ? [{ src, alt: cleanText(image.alt, 300) || undefined, caption: cleanText(image.caption, 300) || undefined }] : [];
+      return src ? [{ src, alt: cleanImageText(image.alt), caption: cleanImageText(image.caption) }] : [];
     });
     return out.length ? out : undefined;
   };
