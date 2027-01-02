@@ -212,14 +212,17 @@ export function HealthPanel() {
       ) : (
         <div className="space-y-3">
           {error ? (
-            <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
-              <p dir="auto">{error}</p>
-              {health ? <p className="mt-1 text-xs">{t("admin.health.stale")}</p> : null}
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive-soft px-3.5 py-3 text-sm text-foreground">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+              <div className="min-w-0">
+                <p dir="auto">{error}</p>
+                {health ? <p className="mt-1 text-xs text-muted-foreground">{t("admin.health.stale")}</p> : null}
+              </div>
             </div>
           ) : null}
 
           {health ? (
-            <div className="rounded-lg border border-border px-3 py-1">
+            <div className="rounded-xl border border-border bg-card px-4 py-1">
               {row(
                 t("admin.health.build"),
                 health.version ? "ok" : "warn",
@@ -257,7 +260,7 @@ export function HealthPanel() {
               )}
             </div>
           ) : busy ? (
-            <div className="space-y-2 rounded-lg border border-border p-3" aria-busy="true">
+            <div className="space-y-2 rounded-xl border border-border bg-card p-4" aria-busy="true">
               {Array.from({ length: 5 }).map((_, i) => (
                 <Skeleton key={i} className="h-5 w-full" />
               ))}
