@@ -87,6 +87,10 @@ for (const needle of ["data-dash-editable", "osler-dashboard-edit", "osler-dash-
   if (!dash.includes(needle)) failures.push(`dashboard edit mode missing ${needle}`);
 }
 if (dash.includes("dash.resetLayout")) failures.push("edit mode must not offer reset (owner decision)");
+// S/M/L are Latin size letters: Arabic disables text-transform globally, so
+// relying on the `uppercase` class rendered them s/m/l in Arabic (measured
+// screenshot, QC flows r3). The label itself must be capital.
+if (!dash.includes("{s.toUpperCase()}")) failures.push("dashboard size labels must be literal capitals, not text-transform");
 // Sizes must bite on phones too: no breakpoint-gated span may come back.
 if (/md:col-span/.test(dash)) failures.push("dashboard sizes must not be md:-gated (phones rendered full width)");
 // Edit toolbar sits in flow above the card; overlaying it covered titles.
