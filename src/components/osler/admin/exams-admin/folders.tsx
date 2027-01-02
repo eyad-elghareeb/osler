@@ -367,7 +367,7 @@ export function ExamsAdminNotConfigured() {
   const { t } = useI18n();
   return (
     <AdminPageFrame title={t("admin.exams.title")} subtitle={t("admin.exams.subtitle")}>
-      <div className="p-4 lg:p-6">
+      <div>
         <EmptyState icon={FileBadge} title={t("admin.exams.notConfiguredTitle")} description={t("admin.exams.notConfiguredBody")} />
       </div>
     </AdminPageFrame>

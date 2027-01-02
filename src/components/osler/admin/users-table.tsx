@@ -297,38 +297,29 @@ export function UsersTable() {
 
   return (
     <>
-      {/* Search + count */}
-      <div className="mb-4 flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:max-w-xs">
+      {/* One toolbar row: search, the filters toggle and the count.
+          Search and filters used to stack as two full rows with the
+          count floating beside the search, so the list started a row
+          lower and the toolbar read as two unrelated controls. */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-48 flex-1 sm:max-w-xs">
           <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
           <Input
             id="admin-users-search"
             placeholder={t("admin.users.search")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            className="ps-9"
+            className="h-11 ps-9 sm:h-9"
             aria-label={t("admin.users.search")}
           />
         </div>
-        <span className="text-sm text-muted-foreground tabular-nums flex items-center gap-1.5">
-          {loading && users.length > 0 && (
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
-          )}
-          {t("admin.users.total", { n: String(total) })}
-          {guestTotal > 0 && (
-            <span className="ms-2">· {t("admin.users.guestsCount", { n: String(guestTotal) })}</span>
-          )}
-        </span>
-      </div>
-
-      {/* Attribute filters + sort — server-side via GET /v1/admin/users params.
-          Seven stacked selects pushed the list below the fold, so they
-          collapse behind a toggle that carries the active count. */}
-      <div className="mb-2">
+        {/* Attribute filters + sort — server-side via GET /v1/admin/users
+            params. Seven stacked selects pushed the list below the fold,
+            so they collapse behind a toggle that carries the active count. */}
         <Button
           variant="outline"
           size="sm"
-          className="w-full justify-between sm:w-auto sm:min-w-40"
+          className="min-h-11 justify-between sm:min-h-9 sm:min-w-40"
           aria-expanded={filtersOpen}
           aria-controls="admin-users-filters"
           onClick={() => { haptic("selection"); setFiltersOpen((o) => !o); }}
@@ -344,6 +335,15 @@ export function UsersTable() {
           </span>
           <ChevronDown className={cn("size-3.5 transition-transform", filtersOpen && "rotate-180")} />
         </Button>
+        <span className="ms-auto flex items-center gap-1.5 text-sm tabular-nums text-muted-foreground">
+          {loading && users.length > 0 && (
+            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+          )}
+          {t("admin.users.total", { n: String(total) })}
+          {guestTotal > 0 && (
+            <span className="ms-2">· {t("admin.users.guestsCount", { n: String(guestTotal) })}</span>
+          )}
+        </span>
       </div>
 
       <div id="admin-users-filters" className={cn(
