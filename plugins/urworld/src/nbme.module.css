@@ -20,7 +20,7 @@
   --nbme-flag: #d0021b;
 
   /* Arial_for_NBME is bundled with the original, so this stack is the closest
-     available, not the same metrics. See docs/nbme-skin.md. */
+     available, not the same metrics. See plugins/urworld/NBME-SKIN.md. */
   --nbme-font: "Arial Unicode MS", Arial, "Liberation Sans", Helvetica, "Lucida Sans Unicode", "Trebuchet MS", sans-serif;
 
   /* The mode takes the whole screen, the way the original does: no app chrome
@@ -598,7 +598,7 @@
 .menuRowOn { font-weight: 700; }
 .submenu { border-top: 1px solid #d2d2d2; border-bottom: 1px solid #d2d2d2; background: #fff; }
 
-/* Block review: reconstructed, see nbme-screen.tsx and docs/nbme-skin.md */
+/* Block review: reconstructed, see nbme-screen.tsx and plugins/urworld/NBME-SKIN.md */
 .reviewSkin {
   display: flex;
   flex-direction: column;

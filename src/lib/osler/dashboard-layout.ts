@@ -32,9 +32,10 @@ export function isPluginDashSection(id: string): id is `plugin:${string}` {
   return /^plugin:[a-z0-9][a-z0-9._-]{2,127}:[a-z0-9][a-z0-9._-]{2,127}$/.test(id);
 }
 
-/** Card width on the dashboard grid: S = third, M = half, L = full row,
- *  on every screen size — a phone renders the same fractions as a desktop,
- *  and each card's inner layout adapts to its own width (container
+/** Card width on the 12-column dashboard grid: below lg S = 5/12 and
+ *  M = 7/12 (an S and an M pack into one phone row, neither squeezed
+ *  to a third); from lg S = a third, M = a half; L = the full row.
+ *  Each card's inner layout adapts to its own width (container
  *  queries), so S/M visibly shrink the card on mobile too. */
 export type DashSize = "s" | "m" | "l";
 export const DASH_SIZES = ["s", "m", "l"] as const;

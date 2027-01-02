@@ -175,13 +175,22 @@ for (const { path, plugin, hits } of found) {
     );
   }
 }
+// A stale entry (file moved/deleted, mention gone) silently re-allows
+// a future file at that path to mention the plugin up to the recorded
+// count, so the ratchet only shrinks if stale entries fail here.
+for (const entry of allowlist) {
+  if (!found.some((f) => f.path === entry.path && f.plugin === entry.plugin)) {
+    failures.push(
+      `${entry.path} no longer mentions plugin "${entry.plugin}": remove its stale ` +
+      `allowlist entry (scripts/plugin-boundaries-allowlist.json) so the ratchet shrinks.`,
+    );
+  }
+}
 if (failures.length) {
   console.error(`FAIL audit-plugin-boundaries (${failures.length}):\n- ${failures.join("\n- ")}`);
   process.exit(1);
 }
-const stale = allowlist.filter((e) => !found.some((f) => f.path === e.path && f.plugin === e.plugin));
 console.log(
   `plugin-boundaries ok: ${found.length} recorded mentions across ` +
-  `${new Set(found.map((f) => f.path)).size} files, none unrecorded or grown` +
-  (stale.length ? ` (${stale.length} stale allowlist entries can be removed)` : ""),
+  `${new Set(found.map((f) => f.path)).size} files, none unrecorded, grown or stale`,
 );

@@ -385,6 +385,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
       <div className="osler-page__inner flex flex-col gap-4">
         <PageHeader
           inline
+          stackActions
           inlineIcon={BookOpen}
           title={tr("myContent.title")}
           subtitle={tr("myContent.subtitle")}
