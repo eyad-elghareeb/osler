@@ -18,7 +18,9 @@ import {
   UPSILON_PLUGIN_ID, upsilonSettings, type UpsilonSettings,
 } from "@plugins/upsilon/src/upsilon";
 
-const SNAPSHOT_KEY = "osler-upsilon-install-v1";
+import { UPSILON_SNAPSHOT_KEY } from "@plugins/upsilon/src/widget-events";
+
+const SNAPSHOT_KEY = UPSILON_SNAPSHOT_KEY;
 const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 export interface UpsilonInstall {

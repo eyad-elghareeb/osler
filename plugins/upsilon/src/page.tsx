@@ -15,7 +15,7 @@ import {
   PLUGIN_PAGE_PILL_BUTTON, useImmersivePluginPage,
 } from "@plugins/_host/page-chrome";
 import { UpsilonSurface } from "@plugins/upsilon/src/surface";
-import { openUpsilonWidget } from "@plugins/upsilon/src/widget";
+import { openUpsilonWidget } from "@plugins/upsilon/src/widget-events";
 import "./page.css";
 
 /**

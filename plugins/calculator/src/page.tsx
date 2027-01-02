@@ -24,7 +24,7 @@ import type { CalculatorSettings } from "@plugins/calculator/src/calculator";
 import {
   CalculatorActionButtons, CalculatorSurface,
 } from "@plugins/calculator/src/surface";
-import { openCalculatorWidget } from "@plugins/calculator/src/widget";
+import { openCalculatorWidget } from "@plugins/calculator/src/widget-events";
 import { useCalculatorInstall } from "@plugins/calculator/src/install";
 import { CalculatorCoverReference } from "@plugins/calculator/src/cover-reference";
 import { useCalculatorCopy } from "@plugins/calculator/src/strings";

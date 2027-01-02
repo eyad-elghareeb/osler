@@ -85,7 +85,7 @@ import { ACCOUNT_SCOPE_EVENT, getPluginsState, PLUGINS_CHANGED_EVENT } from "@pl
 import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import { EXCALIDRAW_PLUGIN_ID, quotaState } from "@plugins/excalidraw/src/scene";
 import { sceneIndexTotalBytes } from "@plugins/excalidraw/src/data";
-import { CalculatorNotesButton } from "@plugins/calculator/src/widget";
+import { CalculatorNotesButton } from "@plugins/calculator/src/notes-button";
 import { readLocal, writeLocal } from "@/lib/osler/local";
 import {
   ExcalidrawSurface,

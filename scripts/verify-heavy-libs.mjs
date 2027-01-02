@@ -61,6 +61,14 @@ const LIBS = [
   // source. This is the same question asked of the build output, with
   // the same markers report-chunks watches for.
   { name: "jspdf", markers: [/getFontList/, /jsPDF/] },
+  // Floating plugin widgets: lazy chunks mounted only for students
+  // who installed each plugin. Callers that merely open a widget
+  // import its widget-events module, so the markers pair a
+  // widget-only layout class with a second token only the widget
+  // (or its lazy page) carries.
+  { name: "calc-widget", markers: [/inset-x-\[38%\]/, /container-type:inline-size/] },
+  { name: "graph-widget", markers: [/inset-x-\[38%\]/, /webkit-touch-callout/] },
+  { name: "timer-widget", markers: [/text-4xl font-semibold tabular-nums/, /osler-pomodoro-state-v1/] },
   // Deliberately absent: mermaid and html5-qrcode. Mermaid is not in the
   // chunks at all — it ships as a vendor script behind
   // public/mermaid-frame.html (scripts/copy-mermaid-vendor.mjs), and the
