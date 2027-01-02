@@ -207,12 +207,12 @@ export function ContentQuestionStatsDialog({
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto osler-scroll p-4">
           {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="size-6 animate-spin text-muted-foreground" />
+            <div role="status" aria-label={t("common.loading")} className="flex items-center justify-center py-12">
+              <Loader2 aria-hidden className="size-6 animate-spin text-muted-foreground" />
             </div>
           ) : error ? (
-            <div className="flex flex-col items-center gap-2 py-12 text-center">
-              <AlertTriangle className="size-8 text-warning" />
+            <div role="alert" className="flex flex-col items-center gap-2 py-12 text-center">
+              <AlertTriangle aria-hidden className="size-8 text-warning" />
               <p className="text-sm font-medium">{t("admin.content.qstats.error")}</p>
               <p className="max-w-sm text-xs text-muted-foreground">{error}</p>
             </div>

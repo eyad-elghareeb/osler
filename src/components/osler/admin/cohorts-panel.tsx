@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/select";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminIdentityOptional } from "@/components/osler/admin/admin-context";
-import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
+import { EmptyState, LoadingState, SectionHeading } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -250,7 +250,7 @@ export function CohortsPanel() {
       ) : null}
       {isInstance ? (
       <section className="rounded-xl border border-border bg-card p-4 md:p-5">
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.cohorts.createTitle")}</h2>
+        <SectionHeading>{t("admin.cohorts.createTitle")}</SectionHeading>
         <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-start">
           <div className="space-y-1.5">
             <Label htmlFor="cohort-new-id">{t("admin.cohorts.id")}</Label>

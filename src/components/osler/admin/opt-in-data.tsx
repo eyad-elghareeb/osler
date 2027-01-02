@@ -76,7 +76,7 @@ export function OptInBlock({ icon: Icon, title, description, busy = false, faile
       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 flex-1 basis-48">
         <div className="truncate text-sm font-medium">{title}</div>
-        <div className="truncate text-xs text-muted-foreground" title={failed ? t("admin.onDemand.failed") : description ?? t("admin.onDemand.hint")}>
+        <div className="line-clamp-2 text-xs text-muted-foreground" title={failed ? t("admin.onDemand.failed") : description ?? t("admin.onDemand.hint")}>
           {failed ? t("admin.onDemand.failed") : description ?? t("admin.onDemand.hint")}
         </div>
       </div>
