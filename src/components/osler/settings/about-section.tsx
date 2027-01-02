@@ -20,11 +20,37 @@ import {
 const TOS_URL = "/docs/terms-of-service.md";
 const PRIVACY_URL = "/docs/privacy-policy.md";
 
+/**
+ * The site links come from the instance config. The write side refuses
+ * a non-http(s) repo URL and a header-smuggling support address
+ * (config-validation.ts), but a document stored before that rule — or
+ * imported whole — still reaches this href, so the sink re-checks:
+ * anything that is not a plain http(s) URL / single address renders
+ * as text, never as a navigable `javascript:`/`mailto:?cc=` link.
+ */
+function safeSiteLink(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim());
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSupportEmail(raw: string | undefined): string | null {
+  const value = raw?.trim() ?? "";
+  return /^[A-Za-z0-9.!#$%'*+\-/^_`{|}~]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(value) ? value : null;
+}
+
 export function AboutSettingsSection() {
   const { t } = useI18n();
   const { availableThemes, theme: activeTheme } = useOslerTheme();
   const cfg = React.useMemo(() => getConfig(), []);
   const repo = getGithubRepo();
+  const repoHref = safeSiteLink(repo);
+  const supportEmail = safeSupportEmail(cfg.site.supportEmail);
 
   const [openDoc, setOpenDoc] = React.useState<"tos" | "privacy" | null>(null);
   const [docContent, setDocContent] = React.useState<string>("");
@@ -86,9 +112,13 @@ export function AboutSettingsSection() {
           {cfg.site.supportEmail ? (
             <div>
               <div className="text-2xs uppercase text-muted-foreground">{t("settings.about.supportEmail")}</div>
-              <a href={`mailto:${cfg.site.supportEmail}`} className="font-medium text-primary hover:underline">
-                {cfg.site.supportEmail}
-              </a>
+              {supportEmail ? (
+                <a href={`mailto:${supportEmail}`} className="font-medium text-primary hover:underline">
+                  {supportEmail}
+                </a>
+              ) : (
+                <span className="font-medium">{cfg.site.supportEmail}</span>
+              )}
             </div>
           ) : null}
         </div>
@@ -138,15 +168,19 @@ export function AboutSettingsSection() {
         label={t("settings.about.github")}
         icon={Code2}
       >
-        <a
-          href={repo}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
-        >
-          {repo}
-          <ExternalLink className="size-3" />
-        </a>
+        {repoHref ? (
+          <a
+            href={repoHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
+          >
+            {repo}
+            <ExternalLink className="size-3" />
+          </a>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 text-sm">{repo}</span>
+        )}
         <div className="text-xs text-muted-foreground mt-2">
           {t("settings.about.githubDesc")}
         </div>

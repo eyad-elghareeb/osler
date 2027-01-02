@@ -136,6 +136,15 @@ describe("aggregateShiftSources", () => {
     expect(out[1]).toEqual({ selector: "img.poster", count: 1, total: 0.05 });
   });
 
+  it("ignores non-finite values instead of poisoning a selector total", () => {
+    const out = aggregateShiftSources([
+      clsRow(0.4, "/a", ["div.sticky-bar"]),
+      clsRow(Number.NaN, "/a", ["div.sticky-bar"]),
+      clsRow(Number.POSITIVE_INFINITY, "/a", ["div.sticky-bar"]),
+    ]);
+    expect(out).toEqual([{ selector: "div.sticky-bar", count: 1, total: 0.4 }]);
+  });
+
   it("ignores rows with no attribution and rows that are not CLS", () => {
     const out = aggregateShiftSources([
       clsRow(0.5, "/a"),

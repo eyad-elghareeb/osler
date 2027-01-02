@@ -152,14 +152,22 @@ function escapeAttr(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/** Block dangerous URL schemes; anything not http(s)/mailto/data:image or relative path is dropped. */
+/** Block dangerous URL schemes; anything not http(s)/mailto/data:image or relative path is dropped.
+ *  Judged on the compact form, like safe-url.ts: the URL parser strips
+ *  tabs/newlines anywhere and leading C0 controls, so a control-prefixed
+ *  or tab-split javascript: spelling is that scheme wearing a control
+ *  character — the anchored scheme test read both as relative paths
+ *  and let them through. The original spelling returns (a relative
+ *  filename may legitimately carry spaces); only the verdict reads
+ *  the compact copy. */
 function safeUrl(url: string): string | null {
   const trimmed = url.trim();
-  if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed;
-  if (/^\/\//i.test(trimmed)) return trimmed;
-  if (/^data:image\/(png|jpeg|jpg|gif|webp|avif|bmp|svg\+xml);/i.test(trimmed)) return trimmed;
+  const compact = trimmed.replace(/[\u0000-\u0020\u007f]/g, "");
+  if (/^(https?:|mailto:)/i.test(compact)) return trimmed;
+  if (/^\/\//i.test(compact)) return trimmed;
+  if (/^data:image\/(png|jpeg|jpg|gif|webp|avif|bmp|svg\+xml);/i.test(compact)) return trimmed;
   // Allow relative filenames and paths (not containing an explicit scheme like javascript:)
-  if (!/^[a-z0-9+.-]+:/i.test(trimmed)) return trimmed;
+  if (!/^[a-z0-9+.-]+:/i.test(compact)) return trimmed;
   return null;
 }
 
