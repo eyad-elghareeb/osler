@@ -9,15 +9,27 @@
  *
  * A separator that cannot occur in the data is written as the "\u0000" escape:
  * the same string at runtime, and the file stays greppable.
+ *
+ * The roots are the whole repository, not only src/scripts/plugins:
+ * `lite/js/markdown.js` — the lite renderer's scheme guard, edited in
+ * security rounds — carried ten literal NUL token sentinels while this
+ * audit reported ok, because lite/ (and cloudflare/, functions/, tools/)
+ * were outside the walk and grep skipped the file as binary.
  */
 import fs from "node:fs";
 import path from "node:path";
 
-const ROOTS = ["src", "scripts", "plugins"];
-const TEXT_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|txt)$/;
+const ROOTS = [
+  "src", "scripts", "plugins", "lite", "cloudflare", "functions", "tools",
+  "config", "crates", "native-instance-manager", "public", "docs", "skills",
+  ".github",
+];
+const TEXT_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|txt|yml|yaml|toml|rs|html|sql)$/;
+const SKIP_DIRS = new Set(["node_modules", ".next", ".next-e2e", "out", ".git", ".wrangler", "dist", "target"]);
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && SKIP_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walk(full, out);
     else if (TEXT_EXT.test(entry.name)) out.push(full);

@@ -13,7 +13,7 @@ import { choiceLetter, engineMeta } from "./config.js";
 import { renderMarkdown } from "./markdown.js";
 import { assetUrl } from "./api.js";
 import { recordAnswer, setFlag, saveSettings } from "./store.js";
-import { escapeHtml, formatTime, formatMs, haptic, uid } from "./util.js";
+import { escapeHtml, formatTime, formatMs, haptic, uid, safeCount } from "./util.js";
 
 const PROX_MIN_RATIO = 0.3;
 const PROX_MAX_RATIO = 0.75;
@@ -38,7 +38,7 @@ export function createSession({ node, questions, settings, onExit, onFinish }) {
     order: settings.order,
     scrolling: settings.scrolling,
     explanationMode: settings.explanationMode,
-    fontSize: settings.fontSize,
+    fontSize: [15, 17, 20].includes(settings.fontSize) ? settings.fontSize : 17,
     secPerQuestion: settings.secPerQuestion ?? 60,
     questions,
     answers: {},
@@ -187,7 +187,7 @@ export function createSession({ node, questions, settings, onExit, onFinish }) {
             q.emqInstruction ||
               "For each scenario, choose the single most likely answer. Each option may be used once, more than once, or not at all.",
           )}</div>
-          ${(q.emqTotal ?? 0) > 1 ? `<div class="q-emq__stem-of">Stem ${(q.emqIndex ?? 0) + 1} of ${q.emqTotal}</div>` : ""}
+          ${safeCount(q.emqTotal) > 1 ? `<div class="q-emq__stem-of">Stem ${safeCount(q.emqIndex) + 1} of ${safeCount(q.emqTotal)}</div>` : ""}
         </div>`);
     }
 
