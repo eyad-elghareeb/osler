@@ -324,6 +324,7 @@ function SearchSection({
                   const link = resultToLink(r);
                   if (!link) return null;
                   const Icon = PICK_ICON[link.kind];
+                  const meta = localiseResultMeta(r, t, lang);
                   return (
                     <li key={r.id}>
                       <button
@@ -333,7 +334,7 @@ function SearchSection({
                       >
                         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                         <span className="min-w-0 flex-1 truncate text-sm font-medium">{localiseResultTitle(r, t, lang)}</span>
-                        {localiseResultMeta(r, t, lang) && <span className="hidden truncate text-xs text-muted-foreground sm:block">{localiseResultMeta(r, t, lang)}</span>}
+                        {meta && <span className="hidden truncate text-xs text-muted-foreground sm:block">{meta}</span>}
                       </button>
                     </li>
                   );

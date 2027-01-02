@@ -9,9 +9,12 @@
  * pack content beyond shape, so none of that could fail.
  *
  * What this checks, over every JSON pack under public/osler-content:
- *   - meta declares lang, description and tags (ContentMeta in
- *     src/lib/osler/types.ts carries all three; lang drives `dir` on the
- *     rendered body, description and tags reach the manifest cards);
+ *   - meta declares uid, title, lang, description and tags (uid and
+ *     title are ContentMeta's required fields in src/lib/osler/types.ts;
+ *     progress and search key by uid, the manifest leaf title prefers
+ *     the authored title, lang drives `dir` on the rendered body, and
+ *     description and tags reach the manifest cards), and no two packs
+ *     declare the same uid;
  *   - no duplicate question stems within a pack;
  *   - answer-position skew: in a pack with 10+ single-answer items, no
  *     one option index holds more than 60% of the keys — a testwise
@@ -35,7 +38,7 @@
  */
 const CLAIM = "source: the shipped packs under public/osler-content, checked for meta completeness, duplicate stems, answer-position skew, empty explanations and invalid difficulty";
 import { readFileSync, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 const ROOT = "public/osler-content";
 // Generated or bookkeeping files that live beside the packs, not packs.
@@ -47,34 +50,34 @@ const NOT_A_PACK = new Set(["manifest.json", "qid-index.json", "qid-ledger.json"
  * never add one for a new pack.
  */
 const META_BASELINE = {
-  "flashcard/clinical-rotation/internal-medicine/cardiology/cards.json": ["lang", "description", "tags"],
-  "flashcard/clinical-rotation/internal-medicine/pulmonology/cards.json": ["lang", "description", "tags"],
-  "flashcard/clinical-rotation/surgery/orthopedics/cards.json": ["lang", "description", "tags"],
-  "flashcard/clinical-rotation/surgery/trauma/cards.json": ["lang", "description", "tags"],
-  "flashcard/medical-board-review/cardiology/cards.json": ["lang", "description", "tags"],
-  "flashcard/medical-board-review/gastroenterology/cards.json": ["lang", "description", "tags"],
-  "flashcard/medical-board-review/neurology/cards.json": ["lang", "description", "tags"],
-  "flashcard/medical-board-review/pharmacology/cards.json": ["lang", "description", "tags"],
-  "flashcard/medical-board-review/pulmonology/cards.json": ["lang", "description", "tags"],
-  "flashcard/medical-board-review-ar/cardiology/cards.json": ["lang", "description", "tags"],
-  "flashcard/sample-deck/cards.json": ["lang", "description", "tags"],
-  "osce/cardiology/stations.json": ["lang", "description", "tags"],
-  "osce/clinical-skills/stations.json": ["lang", "description", "tags"],
-  "osce/data-interpretation/stations.json": ["lang", "description", "tags"],
-  "osce/emergency-medicine/stations.json": ["lang", "description", "tags"],
-  "osce/neurology/stations.json": ["lang", "description", "tags"],
-  "qbank/cardiology/acute-coronary/questions.json": ["lang", "description", "tags"],
-  "qbank/cardiology/arrhythmias/passages.json": ["lang", "description", "tags"],
-  "qbank/clinical-vignettes/passages.json": ["lang", "description", "tags"],
-  "qbank/clinical-written/prompts.json": ["lang", "description", "tags"],
-  "qbank/nephrology/acute-kidney-injury/prompts.json": ["lang", "description", "tags"],
-  "qbank/neurology/seizures/prompts.json": ["lang", "description", "tags"],
-  "qbank/neurology/stroke/questions.json": ["lang", "description", "tags"],
-  "videos/cardiology/clinical-skills/videos.json": ["lang", "description", "tags"],
-  "videos/cardiology/lectures/videos.json": ["lang", "description", "tags"],
-  "videos/nephrology/dialysis/videos.json": ["lang", "description", "tags"],
-  "videos/neurology/stroke/videos.json": ["lang", "description", "tags"],
-  "videos/pharmacology/antibiotics/videos.json": ["lang", "description", "tags"],
+  "flashcard/clinical-rotation/internal-medicine/cardiology/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/clinical-rotation/internal-medicine/pulmonology/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/clinical-rotation/surgery/orthopedics/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/clinical-rotation/surgery/trauma/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/medical-board-review/cardiology/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/medical-board-review/gastroenterology/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/medical-board-review/neurology/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/medical-board-review/pharmacology/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/medical-board-review/pulmonology/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/medical-board-review-ar/cardiology/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "flashcard/sample-deck/cards.json": ["uid", "title", "lang", "description", "tags"],
+  "osce/cardiology/stations.json": ["uid", "title", "lang", "description", "tags"],
+  "osce/clinical-skills/stations.json": ["uid", "title", "lang", "description", "tags"],
+  "osce/data-interpretation/stations.json": ["uid", "title", "lang", "description", "tags"],
+  "osce/emergency-medicine/stations.json": ["uid", "title", "lang", "description", "tags"],
+  "osce/neurology/stations.json": ["uid", "title", "lang", "description", "tags"],
+  "qbank/cardiology/acute-coronary/questions.json": ["uid", "title", "lang", "description", "tags"],
+  "qbank/cardiology/arrhythmias/passages.json": ["uid", "title", "lang", "description", "tags"],
+  "qbank/clinical-vignettes/passages.json": ["uid", "title", "lang", "description", "tags"],
+  "qbank/clinical-written/prompts.json": ["uid", "title", "lang", "description", "tags"],
+  "qbank/nephrology/acute-kidney-injury/prompts.json": ["uid", "title", "lang", "description", "tags"],
+  "qbank/neurology/seizures/prompts.json": ["uid", "title", "lang", "description", "tags"],
+  "qbank/neurology/stroke/questions.json": ["uid", "title", "lang", "description", "tags"],
+  "videos/cardiology/clinical-skills/videos.json": ["uid", "title", "lang", "description", "tags"],
+  "videos/cardiology/lectures/videos.json": ["uid", "title", "lang", "description", "tags"],
+  "videos/nephrology/dialysis/videos.json": ["uid", "title", "lang", "description", "tags"],
+  "videos/neurology/stroke/videos.json": ["uid", "title", "lang", "description", "tags"],
+  "videos/pharmacology/antibiotics/videos.json": ["uid", "title", "lang", "description", "tags"],
 };
 
 function packFiles(dir) {
@@ -110,6 +113,12 @@ function mcqItems(data) {
 
 function missingMetaFields(meta) {
   const missing = [];
+  // uid and title are the two required ContentMeta fields: progress,
+  // search payloads and content caches key by uid, and the manifest
+  // leaf title now prefers the authored meta.title over the folder
+  // name, so a pack without either is not fully declared.
+  if (typeof meta?.uid !== "string" || !meta.uid.trim()) missing.push("uid");
+  if (typeof meta?.title !== "string" || !meta.title.trim()) missing.push("title");
   if (meta?.lang !== "en" && meta?.lang !== "ar") missing.push("lang");
   if (typeof meta?.description !== "string" || !meta.description.trim()) missing.push("description");
   if (!Array.isArray(meta?.tags) || meta.tags.length === 0 || meta.tags.some((tag) => typeof tag !== "string" || !tag.trim())) {
@@ -121,9 +130,12 @@ function missingMetaFields(meta) {
 const files = packFiles(ROOT);
 let itemTotal = 0;
 const seenBaseline = new Set();
+const seenUids = new Map();
 
 for (const file of files) {
-  const rel = relative(ROOT, file);
+  // Baseline keys are written with forward slashes; on Windows relative()
+  // returns backslashes, so normalise before any lookup or message.
+  const rel = relative(ROOT, file).split(sep).join("/");
   let data;
   try {
     data = JSON.parse(readFileSync(file, "utf8"));
@@ -139,9 +151,15 @@ for (const file of files) {
   if (missing.length === 0 && baselined) {
     fail(rel, "meta is complete now - delete its META_BASELINE entry so the ratchet keeps its grip");
   } else if (missing.length > 0 && !baselined) {
-    fail(rel, `meta is missing ${missing.join(", ")} - new packs declare lang, description and tags`);
+    fail(rel, `meta is missing ${missing.join(", ")} - new packs declare uid, title, lang, description and tags`);
   } else if (missing.length > 0 && JSON.stringify(missing) !== JSON.stringify(baselined)) {
     fail(rel, `meta is missing ${missing.join(", ")} but META_BASELINE records ${baselined.join(", ")} - shrink the entry to match`);
+  }
+
+  const declaredUid = typeof data.meta?.uid === "string" ? data.meta.uid.trim() : "";
+  if (declaredUid) {
+    if (seenUids.has(declaredUid)) fail(rel, `meta.uid ${declaredUid} is also declared by ${seenUids.get(declaredUid)} - progress and search key by uid, so it must be unique`);
+    else seenUids.set(declaredUid, rel);
   }
 
   const items = mcqItems(data);
