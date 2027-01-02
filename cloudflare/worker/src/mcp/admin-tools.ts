@@ -25,7 +25,7 @@ import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, userSnapshotGuard, type Role } from "../roles";
 import { clearLegacyGlobalTier, syncMembership, syncStaffGrant } from "../scope-sync";
-import { approvalFingerprint, namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
+import { approvalFingerprint, namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireHumanApproval, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens, revokePendingCredentials } from "./auth";
 import { deletePushSubscriptions } from "../push";
@@ -35,7 +35,7 @@ import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 import { readAdminUserSessionsAndContent, readMcpUserPage } from "../admin-reads";
 import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, packPriceLabel, packScopeKey, paidPackIds, parseBillingSettings, parseGrant, parseProtection, protectionForPack, revokeEntitlement } from "../entitlements";
 import { billingSettings, invalidateWorkerPlan, isBillingConfigKnown } from "../worker-plan";
-import { invalidateWorkerConfigCache, mutateWorkerConfig, resetCacheFlags } from "../caching";
+import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, mutateWorkerConfig, resetCacheFlags } from "../caching";
 
 const str = (description: string) => ({ type: "string", description });
 const int = (description: string) => ({ type: "integer", description });
@@ -1186,7 +1186,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     name: "set_paid_pack",
     scopes: ["admin", "content_admin"],
     description:
-      "Lock or unlock one pack as paid inside one cohort, with its price label and copy-protection switches — the same control as Content's pack panel. Cohort-scoped: a namesake pack in another batch is untouched. Needs whole-batch reach (or instance admin); audited.",
+      "Lock or unlock one pack as paid inside one cohort, with its price label and copy-protection switches — the same control as Content's pack panel. Cohort-scoped: a namesake pack in another batch is untouched. Needs whole-batch reach (or instance admin). This rewrites the billing config students are gated by, so human approval is required: call once to park, then re-call with approvalId. Audited.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1202,11 +1202,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
             blockSelect: { type: "boolean" }, blockContextMenu: { type: "boolean" },
           },
         },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["cohortId", "packId", "paid"],
     },
     async run(ctx, args) {
-      refuseUnknown(args, ["cohortId", "packId", "paid", "priceLabel", "protection"]);
+      refuseUnknown(args, ["cohortId", "packId", "paid", "priceLabel", "protection", "approvalId"]);
       refuseNulls(args, ["cohortId", "packId", "paid", "priceLabel", "protection"]);
       const cohortId = exactId(args, "cohortId").toLowerCase();
       const packId = normalizePackId(args?.packId);
@@ -1228,6 +1229,42 @@ export const ADMIN_TOOLS: ToolDef[] = [
       if (!actor.isInstance && !actor.canManageBatch(cohortId)) throw new ToolError("That cohort is outside your batches.");
       if (!(ctx.env as any).CONTENT) throw new ToolError("Content storage not configured.");
       const key = packScopeKey(cohortId, packId);
+      // A billing-config write on the token's say-so alone: paid:false
+      // un-paywalls a sold pack for the whole batch, paid:true locks
+      // a free one, and price/protection rewrite what students see —
+      // the same config document update_config parks for. Read the
+      // current slice fresh from the document (never the cached
+      // billing snapshot) so the summary names the state being
+      // replaced and the binding refuses a spend after a panel edit
+      // moved it. A corrupt document refuses here, as mutate would.
+      const currentBilling = await (async () => {
+        const obj = await (ctx.env as any).CONTENT.get(WORKER_CONFIG_KEY).catch(() => null);
+        if (!obj) return parseBillingSettings(null);
+        let cfg: any;
+        try { cfg = JSON.parse(await obj.text()); } catch { throw new ToolError("Corrupt config."); }
+        if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) throw new ToolError("Corrupt config.");
+        return parseBillingSettings(cfg.worker?.billing);
+      })();
+      const current = {
+        cohortPaid: (currentBilling.cohortPaidPacks[cohortId] ?? []).includes(packId),
+        globalPaid: currentBilling.paidPacks.includes(packId),
+        priceLabel: packPriceLabel(currentBilling, cohortId, packId),
+        protection: protectionForPack(currentBilling, cohortId, packId),
+      };
+      const priceNote = args.priceLabel === undefined
+        ? `price stays ${current.priceLabel ? `"${current.priceLabel}"` : "(none)"}`
+        : args.priceLabel.trim()
+          ? `price "${current.priceLabel ?? "(none)"}" → "${args.priceLabel.trim()}"`
+          : `price "${current.priceLabel ?? "(none)"}" cleared`;
+      const protectionNote = args.protection === undefined
+        ? "protection unchanged"
+        : `protection → ${JSON.stringify(parseProtection(args.protection))}`;
+      await requireHumanApproval(ctx, "set_paid_pack", args,
+        `${args.paid ? "Lock" : "Unlock"} pack ${packId} as ${args.paid ? "paid" : "free"} in cohort ${cohortId} `
+        + `(currently ${current.cohortPaid ? "paid in this cohort" : "not paid in this cohort"}`
+        + `${current.globalPaid ? ", also paid instance-wide (that lock is untouched)" : ""}; ${priceNote}; ${protectionNote}).`,
+        { cohortId, semesterId: null },
+        { binding: approvalFingerprint("paid-pack", { cohortId, packId, ...current }) });
       const mutated = await mutateWorkerConfig(ctx.env as any, (cfg: any) => {
         const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker) ? { ...cfg.worker } : {};
         const billing = parseBillingSettings(workerSection.billing);
