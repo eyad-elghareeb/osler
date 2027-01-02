@@ -47,12 +47,6 @@ eq(T.truncWords("supercalifragilistic", 8), "superca…", "an over-long single t
 eq(T.truncWords("supercalifragilistic", 8).length, 8, "the hard cut also stays inside the budget");
 eq(T.truncWords("a bc", 0), "", "a zero budget prints nothing");
 
-/* -- ordinalSuffix: 11-13 are the classic off-by-one ---------------- */
-eq([1, 2, 3, 4].map(T.ordinalSuffix), ["st", "nd", "rd", "th"], "the first four ordinals");
-eq([11, 12, 13].map(T.ordinalSuffix), ["th", "th", "th"], "the teens are all -th");
-eq([21, 22, 23].map(T.ordinalSuffix), ["st", "nd", "rd"], "ordinals repeat after twenty");
-eq([101, 111, 112, 113].map(T.ordinalSuffix), ["st", "th", "th", "th"], "hundreds follow the same rule");
-
 /* -- clamp --------------------------------------------------------- */
 eq([T.clamp(5, 1, 10), T.clamp(-5, 1, 10), T.clamp(50, 1, 10)], [5, 1, 10], "clamp keeps, raises and lowers");
 

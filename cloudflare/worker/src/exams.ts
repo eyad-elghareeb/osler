@@ -2560,13 +2560,18 @@ export async function sweepExpiredExamAttempts(env: ExamEnv): Promise<void> {
 /* ── CSV export (server-side, bearer-authed) ───────────────────────────── */
 
 /** RFC-4180 cell escaping: quote everything, double the quotes. A string
- *  cell whose first non-space character is =, +, - or @ is prefixed with an
- *  apostrophe: written answers and display names are student-controlled
- *  text landing in an admin's spreadsheet, where a leading one of those is
- *  a formula, not text (CSV injection). Real numbers stay numeric. */
+ *  cell whose first non-blank character is =, +, -, @, | or % is prefixed
+ *  with an apostrophe: written answers and display names are
+ *  student-controlled text landing in an admin's spreadsheet, where a
+ *  leading one of those can be read as a formula, not text (spreadsheet
+ *  formula safety). The blank run is every whitespace character (\s), not
+ *  just space/tab: CR/LF (which the newline normalisation above turns into
+ *  a clean line break in front of the starter), vertical tab, form feed,
+ *  NBSP and a BOM are all trimmed by some spreadsheet reader before it
+ *  decides a cell is a formula. Real numbers stay numeric. */
 export function csvEscape(value: unknown): string {
   const text = String(value ?? "").replaceAll('"', '""').replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-  const formula = typeof value === "string" && /^[ \t]*[=+\-@]/.test(text);
+  const formula = typeof value === "string" && /^\s*[=+\-@|%]/.test(text);
   return `"${formula ? "'" : ""}${text}"`;
 }
 

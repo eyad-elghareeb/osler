@@ -272,7 +272,7 @@ async function handleSend(request: Request, env: Env, deployedHostname: string):
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
   if (!cleanAddress(env.GMAIL_USER)) {
-    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+    return Response.json({ error: "Relay is not configured" }, { status: 503 });
   }
 
   const payload = (await readJson(request)) as
@@ -308,10 +308,10 @@ async function handleSend(request: Request, env: Env, deployedHostname: string):
   // checked first; /send now reads the same decision.
   const mode = relaySendMode(env);
   if (mode === "partial") {
-    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
+    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 503 });
   }
   if (mode === "unconfigured") {
-    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+    return Response.json({ error: "Relay is not configured" }, { status: 503 });
   }
   const message = buildMessage(env, to, subject, text || html!.replace(/<[^>]+>/g, " "), html);
   const messageBytes = encoder.encode(message);
@@ -430,15 +430,15 @@ async function handleBatch(request: Request, env: Env, deployedHostname: string)
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
   if (!cleanAddress(env.GMAIL_USER)) {
-    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+    return Response.json({ error: "Relay is not configured" }, { status: 503 });
   }
 
   const mode = relaySendMode(env);
   if (mode === "partial") {
-    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
+    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 503 });
   }
   if (mode === "unconfigured") {
-    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+    return Response.json({ error: "Relay is not configured" }, { status: 503 });
   }
   const payload = (await readJson(request)) as { messages?: unknown } | null;
   if (!payload || typeof payload !== "object") {
@@ -564,8 +564,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     // not merely that the worker is up.
     const mode = relaySendMode(env);
     const configured = Boolean(cleanAddress(env.GMAIL_USER) && (mode === "oauth" || mode === "smtp") && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
-    // Mode only — never the address or which secret is missing.
-    return Response.json({ ok: configured, mode }, { status: configured ? 200 : 503 });
+    // Ok only — never the address, the connection mode, or which secret
+    // is missing: an unauthenticated caller learns nothing to aim at.
+    return Response.json({ ok: configured }, { status: configured ? 200 : 503 });
   }
   if (request.method === "POST" && url.pathname === "/send") {
     return handleSend(request, env, url.hostname);

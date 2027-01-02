@@ -57,6 +57,17 @@ Article text now stays selectable under the swipe-back layer (the
 gesture itself is unchanged), except where a paid pack's no-select
 policy applies. Desktop selection was restored in the previous round;
 this closes the phone half of the same fault.
+### Results no longer invent a peer percentile
+
+The results hero claimed "You scored higher than {n}% of users" where n was
+computed from the learner's own score, and the PDF score card carried the
+same number as a percentile column. No peer data stood behind either. The
+hero now shows the learner's best score on the pack so far beside the
+previous-attempt delta, the PDF card's middle column is pace (total and
+average time), and a new `audit:score-claims` gate in the prebuild chain
+fails if a score-derived peer claim returns. Per-question peer choice
+percentages are unchanged: they already render only from real peer data
+above a minimum sample.
 
 ### Touch and screen-reader access to controls that were mouse-only
 

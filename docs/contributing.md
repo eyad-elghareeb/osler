@@ -289,7 +289,7 @@ Every new file in `src/`, `native-instance-manager/` or `crates/` must start wit
 
 ```ts
 /**
- * QBank results dashboard — renders score, percentile, distribution chart,
+ * QBank results dashboard — renders score, score history, distribution chart,
  * per-question review, and PDF export entry point.
  * Fed by the active session in `storage`; persists results to IndexedDB.
  */
