@@ -5,7 +5,7 @@ A standalone Cloudflare Worker that sends Osler's transactional email (password 
 1. **Gmail API over OAuth (preferred)** — scope `gmail.send` only. Google submits the message itself; there is no SMTP session, no EHLO identity to invent, no `BODY=` declaration to mismatch, and no App Password. This is the connection shape Gmail's abuse systems expect from an application.
 2. **SMTP + App Password (fallback)** — the worker impersonates a mail client to `smtp.gmail.com:587`. Kept for operators who cannot create a Google Cloud OAuth client. EHLO presents `EHLO_HOSTNAME` if set, else this relay's real deployed hostname (never a loopback literal), and `MAIL FROM` declares `BODY=7BIT`/`8BITMIME` + `SIZE` from the actual message bytes.
 
-If the three OAuth secrets are set, the API path is used. A *partial* OAuth set fails loudly (health `mode:"partial"`, sends 500) instead of silently falling back to SMTP.
+If the three OAuth secrets are set, the API path is used. A *partial* OAuth set fails loudly (health 503 `{"ok":false}`, sends 503) instead of silently falling back to SMTP.
 
 No custom domain needed at all. The Gmail SMTP approach works with just a Gmail account — no DNS records, no domain registration, nothing.
 
