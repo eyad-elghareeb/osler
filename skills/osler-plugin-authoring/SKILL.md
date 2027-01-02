@@ -29,7 +29,10 @@ runtime in `plugins/_host/`, not a plugin).
   revealed and never in timed/official exams,
   `flashcard.actions`/`ui.flashcardActions` only after flip,
   `lesson.toolbar`/`ui.lessonToolbar` in the article toolbar,
-  `command.palette`/`ui.commandPalette` as global-search commands;
+  `command.palette`/`ui.commandPalette` as global-search commands,
+  `notes.actions`/`ui.notesActions` in the notes-editor menu (note id
+  only, never title/body; the official drawing host widget in that
+  slot needs no such consent);
   context is ids only, link/event/progress confirm first),
   dashboard card (≤1, opt-in hidden), quiz theme
   (≤5, numeric OKLCH + layout enums, contrast-validated, never
@@ -38,7 +41,7 @@ runtime in `plugins/_host/`, not a plugin).
   never correctness/exam). Do not promise declared-only surfaces:
   `export.content`, `import.content`, `notifications.send`,
   `ai.provider`; action slots `dashboard.widgets` / `navigation` /
-  `admin.cohortTabs` and generic notes-editor actions;
+  `admin.cohortTabs`;
   `content.published` / `user.registered` events; offline
   cache/queue/crdt; settings/data consumption by the maker (no token
   API, session-only routes, no MCP).
@@ -53,7 +56,7 @@ runtime in `plugins/_host/`, not a plugin).
 
 ```bash
 npm run plugin:init -- my-plugin --id com.example.my-plugin --name "My plugin"
-#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page|question|flashcard|article|command-palette
+#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page|question|flashcard|article|command-palette|notes
 # edit manifest.json (EN+AR, real domains, minimal permissions)
 node scripts/validate-plugin-manifest.mjs plugins/my-plugin/manifest.json
 # local ZIP (manifest.json + README + LICENSE only, <=512 KiB):

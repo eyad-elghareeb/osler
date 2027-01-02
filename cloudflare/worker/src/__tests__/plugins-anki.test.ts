@@ -1799,7 +1799,7 @@ describe("contextual action surfaces", () => {
       name: L("Contextual", "سياقي"), description: L("Contextual actions", "أكشنز سياقية"),
       author: "Example", license: "MIT", trust: "community",
       permissions: ["ui.page", "ui.action", "ui.questionActions", "ui.flashcardActions",
-        "ui.lessonToolbar", "ui.commandPalette", "progress.write", "webhooks.send", "network.declared"],
+        "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions", "progress.write", "webhooks.send", "network.declared"],
       networkDomains: ["example.com"],
       offline: { mode: "online-only" }, storageQuotaBytes: 0,
       contributes: {
@@ -1809,6 +1809,7 @@ describe("contextual action surfaces", () => {
           { id: "com.example.contextual.flashcard", slot: "flashcard.actions", label: L("Open", "افتح"), kind: "page", target: "com.example.contextual.page" },
           { id: "com.example.contextual.article", slot: "lesson.toolbar", label: L("Send article", "ابعت المقال"), kind: "webhook", target: "plugin.action" },
           { id: "com.example.contextual.command", slot: "command.palette", label: L("Open", "افتح"), kind: "page", target: "com.example.contextual.page" },
+          { id: "com.example.contextual.note", slot: "notes.actions", label: L("Send note", "ابعت الملاحظة"), kind: "webhook", target: "plugin.action" },
         ],
         pages: [{ id: "com.example.contextual.page", path: "home", label: L("Home", "الرئيسية"), blocks: [{ type: "text", body: L("Hi", "أهلًا") }] }],
         exporters: [], settings: [], webhookEvents: ["plugin.action"],
@@ -1840,7 +1841,7 @@ describe("contextual action surfaces", () => {
 
   it("validator requires each slot's own permission and caps/kinds per slot", () => {
     expect(validatePluginManifest(contextualManifest()).ok).toBe(true);
-    for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette"]) {
+    for (const permission of ["ui.questionActions", "ui.flashcardActions", "ui.lessonToolbar", "ui.commandPalette", "ui.notesActions"]) {
       const m: any = contextualManifest();
       m.permissions = m.permissions.filter((p: string) => p !== permission);
       const verdict = validatePluginManifest(m);
@@ -1868,6 +1869,19 @@ describe("contextual action surfaces", () => {
       label: L("Flag", "علّم"), kind: "progress", target: "flag",
     });
     expect(validatePluginManifest(progressOnCard).ok).toBe(false);
+    const progressOnNote: any = contextualManifest();
+    progressOnNote.contributes.actions.push({
+      id: "com.example.contextual.note-flag", slot: "notes.actions",
+      label: L("Flag", "علّم"), kind: "progress", target: "flag",
+    });
+    expect(validatePluginManifest(progressOnNote).ok).toBe(false);
+    const exportOnNote: any = contextualManifest();
+    exportOnNote.permissions.push("export.anki");
+    exportOnNote.contributes.actions.push({
+      id: "com.example.contextual.note-export", slot: "notes.actions",
+      label: L("Export", "صدّر"), kind: "anki-export",
+    });
+    expect(validatePluginManifest(exportOnNote).ok).toBe(false);
     const exportOnArticle: any = contextualManifest();
     exportOnArticle.permissions.push("export.anki");
     exportOnArticle.contributes.actions.push({
@@ -1881,11 +1895,28 @@ describe("contextual action surfaces", () => {
     await installContextual();
     const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
     const ids = state.body.actions.map((a: any) => a.id);
-    for (const id of ["question", "flag", "flashcard", "article", "command"]) {
+    for (const id of ["question", "flag", "flashcard", "article", "command", "note"]) {
       expect(ids).toContain(`com.example.contextual.${id}`);
     }
     expect((await runAction("com.example.contextual.flashcard", { surface: "flashcard", cardId: "c1", packUid: "deck-1" })).status).toBe(200);
     expect((await runAction("com.example.contextual.command", { surface: "commandPalette" })).status).toBe(200);
+    expect((await runAction("com.example.contextual.note", { surface: "notes", noteId: "note-1" })).status).toBe(200);
+    // A notes action runs from no other surface, settings included.
+    for (const surface of ["lesson", "settings", "search", "contextMenu", undefined]) {
+      const res = await runAction("com.example.contextual.note", surface ? { surface, noteId: "note-1" } : { noteId: "note-1" });
+      expect(res.status, String(surface)).toBe(404);
+    }
+    // Toggle off hides it from state and dispatch; back on restores it.
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
+      method: "PATCH", body: JSON.stringify({ notesActions: false }),
+    })));
+    const notesOff = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(notesOff.body.actions.map((a: any) => a.id)).not.toContain("com.example.contextual.note");
+    expect((await runAction("com.example.contextual.note", { surface: "notes", noteId: "note-1" })).status).toBe(404);
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/surfaces", {
+      method: "PATCH", body: JSON.stringify({ notesActions: true }),
+    })));
+    expect((await runAction("com.example.contextual.note", { surface: "notes", noteId: "note-1" })).status).toBe(200);
     // Wrong surface, settings card and search never run a contextual action.
     for (const surface of ["lesson", "settings", "search", "contextMenu", undefined]) {
       const res = await runAction("com.example.contextual.flashcard", surface ? { surface } : {});
@@ -1934,6 +1965,24 @@ describe("contextual action surfaces", () => {
     expect(actionPayload.cohortId).toBeUndefined();
     expect(actionPayload.semesterId).toBeUndefined();
     expect(actionPayload.selection).toBeUndefined();
+    // Notes context is the note id alone: title/body/selection and
+    // other surfaces' ids a crafted call adds never ride along.
+    const noteSent = await runAction("com.example.contextual.note", {
+      surface: "notes", noteId: "note-9", title: "Secret title",
+      body: "Secret body", selection: "protected text",
+      questionRef: "q7", packUid: "cardio-ecg", cohortId: "other-cohort",
+    });
+    expect(noteSent.status).toBe(200);
+    const after = await db().prepare(
+      "SELECT payload_json FROM plugin_deliveries WHERE plugin_id = 'com.example.contextual'",
+    ).all<any>();
+    const notePayload = (after.results as any[])
+      .map((r) => JSON.parse(r.payload_json))
+      .find((p) => p.actionId === "com.example.contextual.note");
+    expect(notePayload).toMatchObject({ noteId: "note-9" });
+    for (const key of ["title", "body", "selection", "questionRef", "packUid", "cohortId"]) {
+      expect(notePayload[key], key).toBeUndefined();
+    }
   });
 
   it("question progress action confirms, needs context, and writes the flag", async () => {
@@ -1962,6 +2011,17 @@ describe("contextual action surfaces", () => {
     expect(preview.status).toBe(200);
     expect(preview.body.addedPermissions).toContain("ui.commandPalette");
     expect(preview.body.updateReasons.length).toBeGreaterThan(0);
+  });
+
+  it("the official drawing widget needs no ui.notesActions consent", () => {
+    const drawing = OFFICIAL_PLUGINS.find((m) => m.id === "osler.excalidraw");
+    expect(drawing).toBeTruthy();
+    expect(drawing!.permissions).not.toContain("ui.notesActions");
+    expect(drawing!.contributes.actions.some(
+      (a) => a.slot === "notes.actions" && a.kind === "widget")).toBe(true);
+    // Valid as shipped: existing installs neither park nor re-consent.
+    expect(validatePluginManifest(drawing).ok).toBe(true);
+    expect(validatePluginManifest(drawing, { allowDeclaredOnly: true }).ok).toBe(true);
   });
 
   it("an official plugin ships a command-palette action with its permission", () => {
