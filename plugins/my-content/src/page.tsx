@@ -34,7 +34,8 @@ import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import {
   CAPS, MY_CONTENT_SOURCE_UID, buildLaunchSpec, cleanFolderName, cleanText, compactOptions,
-  exportDocument, exportExceedsImportCaps, isDue, manualImageLimit, parseTagsInput,
+  exportDocument, exportExceedsImportCaps, isDue, itemFingerprint, manualImageLimit, parseTagsInput,
+  previewText,
   poolIdsOf, validateImport, validateItem,
   type MyFolder, type MyImageRef, type MyItem, type MyQuestionType, type PendingItem,
 } from "./model";
@@ -71,7 +72,7 @@ export async function exportMyContentFile(): Promise<MyContentExportResult> {
   for (const [id, blob] of blobs) dataUrls.set(id, await blobToDataUrl(blob));
   const doc = exportDocument(folders, items, (image) => dataUrls.get(image.id) ?? null);
   const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
-  downloadBlob(blob, "osler-my-content.json");
+  downloadBlob(blob, `osler-my-content-${new Date().toISOString().slice(0, 10)}.json`);
   return {
     count: items.length,
     tooLargeToReimport: exportExceedsImportCaps(
@@ -214,6 +215,14 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     setFolderFilter(null);
     setTagFilter(null);
     if (item.kind === "article") setReader(item);
+    else {
+      // Highlighting a card the student cannot see is no landing at
+      // all: a search hit deep in a long library must scroll to it.
+      window.setTimeout(() => {
+        document.getElementById(`my-content-item-${item.id}`)
+          ?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }, 350);
+    }
   }, [library, itemId]);
 
   const questions = React.useMemo(
@@ -298,6 +307,33 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
         setImportErrors(verdict.errors);
         return;
       }
+      // Exact duplicates are skipped, not doubled: restoring a backup
+      // onto a device that already holds it (or importing one file
+      // twice) must not split progress across twin items. Read fresh:
+      // the page state may predate another tab's import.
+      const fresh = await listMyContent().catch(() => library);
+      const folderNameById = new Map((fresh?.folders ?? []).map((f) => [f.id, f.name]));
+      const seen = new Set((fresh?.items ?? []).map((item) =>
+        itemFingerprint(item, item.folderId ? folderNameById.get(item.folderId) ?? null : null)));
+      const importFolderName = new Map(verdict.folders.map((f) => [f.importKey, f.name]));
+      const pendingItems = verdict.items.filter((pending) => {
+        const print = itemFingerprint(
+          pending,
+          pending.folderId ? importFolderName.get(pending.folderId) ?? null : null,
+        );
+        if (seen.has(print)) return false;
+        seen.add(print);
+        return true;
+      });
+      const skippedDuplicates = verdict.items.length - pendingItems.length;
+      if (pendingItems.length === 0) {
+        haptic("warning");
+        toast({
+          title: tr("myContent.imported", { n: 0 }),
+          description: `${skippedDuplicates} — ${tr("myContent.err.duplicate")}`,
+        });
+        return;
+      }
       // Decode + re-encode every image before anything is written, so a
       // bad image refuses the whole import with the library untouched.
       const blobs = new Map<string, Blob>();
@@ -325,11 +361,8 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
         };
       };
       const items: MyItem[] = [];
-      for (const pending of verdict.items) items.push(await materialise(pending));
+      for (const pending of pendingItems) items.push(await materialise(pending));
       // Folders: reuse an existing folder with the same name, else create.
-      // Read fresh: the page state may predate another tab's folder, and
-      // mapping against it would create a case-twin.
-      const fresh = await listMyContent().catch(() => library);
       const existingByName = new Map((fresh?.folders ?? []).map((f) => [f.name.toLowerCase(), f]));
       const newFolders: MyFolder[] = [];
       const folderIdByRef = new Map<string, string>();
@@ -348,12 +381,17 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
           folderIdByRef.set(folder.name, created.id);
         }
       }
-      verdict.items.forEach((pending, i) => {
+      pendingItems.forEach((pending, i) => {
         if (pending.folderId) items[i].folderId = folderIdByRef.get(pending.folderId) ?? null;
       });
       await importMyContent(newFolders, items, blobs);
       haptic("success");
-      toast({ title: tr("myContent.imported", { n: items.length }) });
+      toast({
+        title: tr("myContent.imported", { n: items.length }),
+        ...(skippedDuplicates > 0
+          ? { description: `${skippedDuplicates} — ${tr("myContent.err.duplicate")}` }
+          : {}),
+      });
       await reload();
     } catch (error) {
       haptic("error");
@@ -427,10 +465,10 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
           subtitle={tr("myContent.subtitle")}
           actions={(
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => { haptic("light"); setEditor({ item: null, kind: "question" }); }}>
+              <Button size="sm" disabled={busy} onClick={() => { haptic("light"); setEditor({ item: null, kind: "question" }); }}>
                 <Plus className="size-4" /> {tr("myContent.addQuestion")}
               </Button>
-              <Button size="sm" variant="outline" onClick={() => { haptic("light"); setEditor({ item: null, kind: "article" }); }}>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => { haptic("light"); setEditor({ item: null, kind: "article" }); }}>
                 <Plus className="size-4" /> {tr("myContent.addArticle")}
               </Button>
               <Button size="sm" variant="outline" disabled={busy}
@@ -607,13 +645,14 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
               return (
                 <Card
                   key={item.id}
+                  id={`my-content-item-${item.id}`}
                   className={cn("flex flex-col gap-2 p-3.5", itemId === item.id && "border-primary")}
                 >
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <div dir="auto" className="break-words text-sm font-semibold">{item.title}</div>
                       <p dir="auto" className="mt-0.5 line-clamp-2 break-words text-xs text-muted-foreground">
-                        {item.kind === "article" ? item.body : item.stem}
+                        {previewText(item.kind === "article" ? item.body : item.stem)}
                       </p>
                     </div>
                     {progress?.due && progress.attempted > 0 ? (
@@ -768,7 +807,6 @@ function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void })
     let alive = true;
     const urls: string[] = [];
     void myImageBlobs(item.images.map((i) => i.id)).then((blobs) => {
-      if (!alive) return;
       const pairs: Array<{ url: string; alt: string; caption: string }> = [];
       for (const image of item.images) {
         const blob = blobs.get(image.id);
@@ -776,6 +814,12 @@ function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void })
         const url = URL.createObjectURL(blob);
         urls.push(url);
         pairs.push({ url, alt: image.alt ?? "", caption: image.caption ?? "" });
+      }
+      // Closed while loading: the cleanup already ran with an empty
+      // list, so revoke here instead of leaking the object URLs.
+      if (!alive) {
+        for (const url of urls) URL.revokeObjectURL(url);
+        return;
       }
       setImageUrls(pairs);
     });
@@ -1001,7 +1045,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
   );
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
@@ -1101,10 +1145,69 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                     <Textarea value={sub.optionsText} rows={4} dir="auto" aria-label={tr("myContent.field.optionsPerLine")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, optionsText: e.target.value } : s))} />
                   )) : null}
-                  {field(tr("myContent.field.correctIndex"), (
-                    <Input value={sub.correctText} dir="ltr" inputMode="numeric" aria-label={tr("myContent.field.correctIndex")}
-                      onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, correctText: e.target.value } : s))} />
-                  ))}
+                  {/* Pick the correct option itself, not its 0-based
+                      number: an index typed from memory silently
+                      grades the wrong answer. */}
+                  <div className="flex flex-col gap-1 text-sm">
+                    <span className="font-medium">{tr("myContent.field.correctAnswer")}</span>
+                    {qtype === "emq" ? (
+                      <select
+                        value={sub.correctText.split(",")[0] ?? ""}
+                        aria-label={tr("myContent.field.correctAnswer")}
+                        className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+                        onChange={(e) => setSubs(subs.map((entry, j) => j === i
+                          ? { ...entry, correctText: e.target.value } : entry))}
+                      >
+                        {options.map((option, optionIndex) => option.trim() ? (
+                          <option key={optionIndex} value={optionIndex}>
+                            {optionIndex + 1}. {option}
+                          </option>
+                        ) : null)}
+                      </select>
+                    ) : (
+                      <>
+                        {sub.optionsText.split("\n").map((option, optionIndex) => option.trim() ? (
+                          <label key={optionIndex} className="inline-flex items-center gap-2 text-sm">
+                            <input
+                              type={sub.multiple ? "checkbox" : "radio"}
+                              name={`my-content-sub-correct-${sub.id}`}
+                              checked={sub.correctText.split(",").map(Number).includes(optionIndex)}
+                              aria-label={tr("myContent.field.correctOption", { n: optionIndex + 1 })}
+                              onChange={() => setSubs(subs.map((entry, j) => {
+                                if (j !== i) return entry;
+                                const current = entry.correctText.split(",")
+                                  .filter(Boolean).map(Number);
+                                const next = entry.multiple
+                                  ? current.includes(optionIndex)
+                                    ? current.filter((c) => c !== optionIndex)
+                                    : [...current, optionIndex].sort((a, b) => a - b)
+                                  : [optionIndex];
+                                return { ...entry, correctText: next.join(",") };
+                              }))}
+                            />
+                            <span dir="auto">{optionIndex + 1}. {option}</span>
+                          </label>
+                        ) : null)}
+                        <label className="inline-flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={!!sub.multiple}
+                            aria-label={tr("myContent.type.multi")}
+                            onChange={(e) => setSubs(subs.map((entry, j) => j === i
+                              ? {
+                                ...entry,
+                                multiple: e.target.checked || undefined,
+                                correctText: e.target.checked
+                                  ? entry.correctText
+                                  : entry.correctText.split(",")[0] ?? "0",
+                              }
+                              : entry))}
+                          />
+                          {tr("myContent.type.multi")}
+                        </label>
+                      </>
+                    )}
+                  </div>
                   {field(tr("myContent.field.explanation"), (
                     <Textarea value={sub.explanation} rows={2} dir="auto" aria-label={tr("myContent.field.explanation")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, explanation: e.target.value } : s))} />
@@ -1226,7 +1329,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
           ) : null}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>{tr("common.cancel")}</Button>
+          <Button variant="outline" disabled={busy} onClick={onClose}>{tr("common.cancel")}</Button>
           <Button disabled={busy} onClick={() => void save()}>
             {busy ? <Loader2 className="size-4 animate-spin" /> : null}
             {tr("myContent.save")}
