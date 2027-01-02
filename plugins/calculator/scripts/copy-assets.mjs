@@ -8,7 +8,7 @@
  * same-origin static files out of public/, so the build/dev chains
  * copy them there first — same pattern as copy-excalidraw-assets and
  * copy-mermaid-vendor. The copy is gitignored, never committed, and
- * the served URLs are unchanged: /assets/calculator/body-v7.svg and
+ * the served URLs are unchanged: /assets/calculator/body-v8.svg and
  * the content-hashed /assets/calculator/fx991es-*-<sha256-12>.wasm
  * names (test:calculator pins the hashes against the source files).
  */

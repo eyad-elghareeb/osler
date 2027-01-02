@@ -38,7 +38,7 @@ export const CALCULATOR_ROM_WASM_URL = "/assets/calculator/fx991es-core-01f6b4ad
 // every legend as outlined paths (no <text>, no font dependency), so
 // edges and legends stay sharp at page and widget sizes; SHIFT+= is
 // printed as yellow COPY above =.
-export const CALCULATOR_BODY_URL = "/assets/calculator/body-v7.svg";
+export const CALCULATOR_BODY_URL = "/assets/calculator/body-v8.svg";
 
 export type CalculatorCopyFormat = "result" | "expression";
 
