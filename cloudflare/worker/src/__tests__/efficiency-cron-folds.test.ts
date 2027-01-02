@@ -111,10 +111,10 @@ async function runCron(utcHour: number, cohorts: string[] = ["default"]) {
 }
 
 describe("idle hourly cron statement count (steady-state markers)", () => {
-  it("an off-cadence hour sends 15 statements", async () => {
+  it("an off-cadence hour sends 16 statements", async () => {
     await runCron(5); // warm isolate caches (schema probes) first
     const seen = await runCron(5);
-    expect(seen).toHaveLength(15);
+    expect(seen).toHaveLength(16); // +1: round-5 immediate-release sweep SELECT (window-ended settled exams)
   });
 
   it("the scheduled-content sweep is one statement per cohort", async () => {
