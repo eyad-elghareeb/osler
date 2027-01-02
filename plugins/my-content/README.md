@@ -124,6 +124,10 @@ nothing is partially imported):
 - Images must be embedded data URLs whose bytes match their declared
   PNG/JPEG/WebP/GIF type; SVG is refused. Header dimensions are checked
   against a 25-megapixel cap before any decode.
+- Exact duplicates are skipped on import (same content, folder, tags
+  and image shape): restoring a backup onto a device that already
+  holds it, or importing one file twice, does not double the library.
+  The import toast reports how many were skipped.
 - Export warns when the backup exceeds one import file's caps
   (25 MB / 2,000 items / 200 folders / 100 images) and so cannot be
   re-imported in one piece.

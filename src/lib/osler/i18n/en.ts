@@ -3414,7 +3414,7 @@ export const en = {
     "myContent.field.option": "Option {n}",
     "myContent.field.correctOption": "Mark option {n} correct",
     "myContent.field.optionsPerLine": "Options (one per line)",
-    "myContent.field.correctIndex": "Correct option number(s), starting at 0 (comma-separated for multiple)",
+    "myContent.field.correctAnswer": "Correct answer",
     "myContent.field.stems": "Stems",
     "myContent.field.subQuestions": "Questions",
     "myContent.field.explanation": "Explanation",
