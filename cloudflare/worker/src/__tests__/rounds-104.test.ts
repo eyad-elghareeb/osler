@@ -37,7 +37,7 @@ function b64url(bytes: ArrayBuffer | Uint8Array): string {
 }
 
 async function challenge(): Promise<string> {
-  return b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("verifier-123")));
+  return b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("verifier-0123456789-0123456789-0123456789ab")));
 }
 
 function stubDb(onCodesInsert?: (scope: unknown) => void, inserted?: unknown[]) {
@@ -196,7 +196,7 @@ describe("rounds-104 authorize refuses a reinterpreted flow/scope", () => {
       postJson("/v1/mcp/oauth/token", {
         grant_type: ["authorization_code"],
         code: "osler_ac_x",
-        code_verifier: "verifier-123",
+        code_verifier: "verifier-0123456789-0123456789-0123456789ab",
         client_id: "osler_mc_test",
         redirect_uri: CALLBACK,
       }),

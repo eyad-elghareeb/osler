@@ -914,7 +914,9 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
 async function refreshSession(request: Request, env: Env): Promise<{ token: string; expiresAt: number; user: any } | null> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token || !env.JWT_SECRET) return null;
-  const [payload, signature] = token.split(".");
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payload, signature] = parts;
   if (!payload || !signature || !timingSafeEqual(signature, await hmac(payload, env.JWT_SECRET))) return null;
   let claims: any;
   try { claims = JSON.parse(decoder.decode(unb64url(payload))); } catch { return null; }

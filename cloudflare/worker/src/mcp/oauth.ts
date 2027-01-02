@@ -101,7 +101,7 @@ function oauthJson(body: unknown, status: number, origin: string, extraHeaders: 
 
 function corsHeaders(origin: string): Record<string, string> {
   return {
-    "access-control-allow-origin": origin || "*",
+    ...(origin ? { "access-control-allow-origin": origin } : {}),
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "authorization, content-type",
     "access-control-max-age": "86400",
@@ -125,7 +125,12 @@ const SUPPORTED_SCOPES = ["content_admin", "admin", "student"];
 export function isValidRedirectUri(raw: string): boolean {
   try {
     const u = new URL(raw);
-    if (u.hash || !u.protocol) return false;
+    // Userinfo in a redirect URI (https://claude.ai@evil.example/cb)
+    // reads as the familiar host in every place a human glances at it,
+    // while the code is delivered to the host after the @. The consent
+    // page leads with the real host, but a callback that needs embedded
+    // credentials is not a callback any MCP client registers.
+    if (u.hash || !u.protocol || u.username || u.password) return false;
     if (u.protocol === "https:") return !!u.hostname;
     if (u.protocol === "http:") return ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) || u.hostname.endsWith(".localhost");
     // Custom application schemes are needed by installed MCP clients, but
@@ -378,6 +383,13 @@ async function validateAuthorize(env: McpOAuthEnv, params: AuthorizeParams, expe
   if (!uris.includes(params.redirectUri)) return { error: "invalid_request", description: "redirect_uri is not registered for this client" };
   if (!params.codeChallenge) return { error: "invalid_request", description: "PKCE code_challenge is required" };
   if (params.codeChallengeMethod !== "S256") return { error: "invalid_request", description: "Only S256 PKCE is supported" };
+  // An S256 challenge is the base64url SHA-256 of the verifier: exactly
+  // 43 unreserved characters. Anything else can never verify at the
+  // token endpoint, so refuse it at consent time instead of parking a
+  // code whose exchange is doomed (RFC 7636 section 4.2).
+  if (!/^[A-Za-z0-9_-]{43}$/.test(params.codeChallenge)) {
+    return { error: "invalid_request", description: "code_challenge must be the base64url SHA-256 of the verifier" };
+  }
   if (params.scope && !params.scope.split(/[\s+]/).every((s) => SUPPORTED_SCOPES.includes(s))) {
     return { error: "invalid_scope", description: `Only ${SUPPORTED_SCOPES.join(", ")} is supported` };
   }
@@ -623,6 +635,15 @@ export async function handleToken(request: Request, env: McpOAuthEnv, origin: st
   const redirectUri = body.get("redirect_uri") ?? "";
   if (!code || !verifier || !clientId || !redirectUri) {
     return deny(400, "invalid_request", "code, code_verifier, client_id and redirect_uri are required", "missing_params", clientId);
+  }
+  // RFC 7636 section 4.1: the verifier is 43-128 unreserved characters.
+  // The challenge is public (it rides the authorize URL), so a short
+  // verifier is brute-forceable offline against it by anyone who
+  // intercepts the code; refusing the shape here is what makes a
+  // client generate a real one. Checked before the code is claimed,
+  // so a malformed verifier does not burn a live code.
+  if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) {
+    return deny(400, "invalid_request", "code_verifier must be 43-128 unreserved characters", "verifier_shape", clientId);
   }
 
   // Atomic single-use claim: the conditional UPDATE either claims the code

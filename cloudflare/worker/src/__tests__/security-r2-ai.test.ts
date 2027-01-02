@@ -71,7 +71,7 @@ describe("Decisions grading reservation", () => {
       },
     };
     const ctx: DecisionsCtx = {
-      env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token", DB: (testEnv as any).DB },
+      env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token-0123456789", DB: (testEnv as any).DB },
       userId: "student-1",
       // One call estimates ~100 micro-USD (2,000 chars at chars/2, priced
       // 0.1/1M); a 150-micro day cap admits exactly one of two racing calls.
@@ -162,7 +162,7 @@ describe("admin assistant reservation", () => {
       env: {
         DB: (testEnv as any).DB,
         AI_SERVICE: binding,
-        AI_WORKER_TOKEN: "test-token",
+        AI_WORKER_TOKEN: "test-token-0123456789",
         JWT_SECRET: "test-secret",
       },
       session: { user: { id: "admin-1", username: "eyad" } },

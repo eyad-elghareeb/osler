@@ -311,7 +311,7 @@ describe("MCP OAuth token exchange and scope-row roles", () => {
     // content_admin is stored as role='student' plus a scope row (roles.ts);
     // authorize already approved this grant under the effective role, so the
     // exchange re-check must read the same effective role, not the column.
-    const verifier = "verifier-123";
+    const verifier = "verifier-0123456789-0123456789-0123456789ab";
     const challenge = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)))))
       .replaceAll("+", "-")
       .replaceAll("/", "_")

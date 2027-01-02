@@ -99,7 +99,7 @@ describe("a fresh guest mint against a guest-closed default batch", () => {
 
   it("refuses an unnamed mint at the verify door too", async () => {
     const env = makeEnv();
-    const res = await post(env, "/v1/guest/verify", { turnstileToken: "test-token" });
+    const res = await post(env, "/v1/guest/verify", { turnstileToken: "test-token-0123456789" });
     expect(res.status).toBe(403);
     const body: any = await res.json();
     expect(body).toMatchObject({ code: "cohort_guest_closed" });

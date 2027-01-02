@@ -540,7 +540,9 @@ export async function verifyProposal(
   token: string,
   now: number = Date.now(),
 ): Promise<{ ok: true; payload: ProposalPayload } | { ok: false; reason: string }> {
-  const [body, signature] = String(token ?? "").split(".");
+  const parts = String(token ?? "").split(".");
+  if (parts.length !== 2) return { ok: false, reason: "malformed" };
+  const [body, signature] = parts;
   if (!body || !signature) return { ok: false, reason: "malformed" };
   const key = await hmacKey(secret);
   const valid = await crypto.subtle
