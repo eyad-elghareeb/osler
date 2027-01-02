@@ -18,6 +18,16 @@ and every attempt is graded; a released exam accepts no new attempts.
 Manual release stays an explicit admin override. The exam form's option
 is renamed from "Immediate" to "Automatic" to say what it now does.
 
+### The admin home page no longer spins forever
+
+Opening `/admin` could leave the panel on a spinner indefinitely: the
+batch workspace rewrites the bare address to include the batch
+(`?cohort=…`) once it loads, and that rewrite cancelled the redirect to
+the dashboard, with nothing left to retry it. The redirect now waits
+for and carries the batch, so `/admin` lands on the overview as
+intended. The Arabic single-attempt exam option also lost a stray
+English word.
+
 ### Article text can be selected on phones again
 
 On a phone the article reader rides a swipe-back layer, and that layer
