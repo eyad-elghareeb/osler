@@ -4024,7 +4024,6 @@ export const ar = {
     "editor.placeholder.note": "اكتب ملاحظتك بصيغة ماركداون…",
     "editor.placeholder.article": "# عنوان المقال\n\nاكتب مقالك بصيغة **Markdown**…",
     "editor.uploadImage": "رفع صورة",
-    "editor.uploading": "جارٍ الرفع…",
     "editor.mermaid.previewLabel": "معاينة",
     "editor.mermaid.previewLoading": "جارٍ عرض المخطط…",
     "editor.mermaid.previewEdit": "تحرير",
@@ -4086,6 +4085,14 @@ export const ar = {
     "editor.toolbar.math": "معادلة",
     "editor.toolbar.quote": "اقتباس",
     "editor.toolbar.divider": "فاصل",
+    "editor.toolbar.paragraph": "فقرة",
+    "editor.toolbar.headingLevel": "عنوان {n}",
+    "editor.slash.text": "نص",
+    "editor.slash.list": "قائمة",
+    "editor.slash.advanced": "متقدم",
+    "editor.link.placeholder": "الصق الرابط…",
+    "editor.imageCaption": "اكتب تعليقًا على الصورة",
+    "editor.imagePasteLink": "أو الصق رابطًا",
 
     // ── محرر JSON ─────────────────────────────────────────────────────────
     

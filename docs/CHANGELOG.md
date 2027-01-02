@@ -17,6 +17,15 @@ obey it; selection everywhere else is unchanged. The MCP guide's
 human-approval list also names `set_paid_pack`, which the previous
 round parked for approval.
 
+### The notes editor speaks Arabic all the way through
+
+In the Arabic notes editor the block-style selector still read
+"Paragraph" and its menu listed "Heading 1" to "Heading 6" in English,
+because those labels come from the editor library rather than Osler's
+own strings. The selector, the slash menu's groups and items, the link
+placeholder and the image caption placeholder are now named in the UI
+language in both dictionaries.
+
 ### Exam results open after the sitting, not on the first submit
 
 An exam set to release automatically used to publish its grades as soon
