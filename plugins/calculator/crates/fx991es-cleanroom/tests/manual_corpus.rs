@@ -1153,7 +1153,9 @@ const CASES: &[(&str, &str, &str)] = &[
     ("del after result eaten", "1 + 2 = DEL =", "3"),
     ("history up previous", "1 + 2 = 3 + 4 = up", "3"),
     ("history exact form", "1 frac 3 = AC up", "1/3"),
-    ("lineio mixed result", "S:MODE 2 1 S:frac 3 frac 4 =", "1 3/4"),
+    // Linear mixed template exact register concatenates on the
+    // device (1⌊3/4 is 13⌐4), verified black-box round 10.
+    ("lineio mixed result", "S:MODE 2 1 S:frac 3 frac 4 =", "13/4"),
     ("setup display submenu lineio", "S:MODE 1 2 1 frac 2 =", "1/2"),
     ("setup display submenu mathio", "S:MODE 1 1 1 frac 2 =", "1/2"),
     // Lane C residuals (2027-01-01, black-box ROM): VERIFY >=/<=
@@ -1223,6 +1225,20 @@ const CASES: &[(&str, &str, &str)] = &[
     ("basen hex calc inert", "MODE 4 pow hexA hexB CALC =", "000000AB"),
     ("stat calc inert", "MODE 3 1 1 = AC A:X + 1 CALC 5 =", "15"),
     ("lineio ans survives modes", "S:MODE 2 1 / 2 = MODE 2 MODE 1 Ans =", "0.5"),
+    // Round 10 render faces (black-box): STAT/MATRIX/VECTOR
+    // fraction-template S<=>D cycle exact<->decimal with no
+    // recurring form, exact-shown Ans/var origin, and the linear
+    // mixed template's concatenated exact register.
+    ("stat frac exact", "MODE 3 1 1 = AC 1 frac 2 =", "1/2"),
+    ("stat frac sd", "MODE 3 1 1 = AC 1 frac 2 = SD", "0.5"),
+    ("stat frac3 sd cycle", "MODE 3 1 1 = AC 1 frac 3 = SD SD", "1/3"),
+    ("matrix frac sd", "MODE 6 1 5 1 = 2 = 3 = 4 = AC 1 frac 2 = SD", "0.5"),
+    ("stat ans frac origin", "frac 1 down 2 = MODE 3 1 1 = AC Ans =", "1/2"),
+    ("stat ans div origin", "1 / 2 = MODE 3 1 1 = AC Ans =", "0.5"),
+    ("stat var div origin", "1 / 2 = S:RCL A MODE 3 1 1 = AC A:A =", "0.5"),
+    ("stat mixed concat", "MODE 3 1 1 = AC 1 S:frac 1 frac 2 =", "11/2"),
+    ("stat mixed concat sd", "MODE 3 1 1 = AC 1 S:frac 1 frac 2 = SD", "5.5"),
+    ("lineio abc sd true", "S:MODE 2 S:MODE down 1 3 frac 2 = SD", "1.5"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the

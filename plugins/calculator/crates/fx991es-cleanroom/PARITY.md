@@ -2382,3 +2382,44 @@ decimal S-D cycle for fraction-template results; AC-Break
 sequences pin no settled frame; unprobed combinations,
 timing, contrast and sound remain unmeasured. Still not
 whole-device 100% parity.
+
+## Round 10 render faces (2027-01-02)
+
+The three round-9 residuals, probed by class (100+ constructed
+sequences; the cancelled lane's uncommitted WIP was audited
+black-box, kept where exact, and corrected where it was not —
+its Abs/root wrapper-exit step and its form-based exact-shown
+flag both diverged from the device). Fixes by class: a
+fraction-template result in STAT/MATRIX/VECTOR shows its exact
+form inline (`1┘2` is `1⌐2`) and S⇔D cycles exact <-> wide
+decimal with no recurring form (`1┘3` is `1⌐3`, decimal, `1⌐3`);
+surd/pi exact forms are not displayable on the linear screens
+and S⇔D is inert there. Exact-shown origin is the fraction
+template, not the displayed form: Ans/a variable from `1/2`
+typed with the fraction key recalls exact in STAT, while `1÷2`
+and `0.5` recall decimal (S⇔D then toggles to exact), and the
+flag rides Ans/variables through sums. The linear mixed
+template's exact register concatenates: `1⌊1/2` displays
+`11⌐2`, S⇔D is 5.5, `1⌊1/2+1` exact is `13⌐2`, and Ans recall
+in COMP stacks 11/2, while the numeric value stays 1.5 and an
+ab/c mixed form keeps the ⌐ separator with a true decimal
+S⇔D. Abs bars span the body (fraction body: 16-row bar), the
+integral/sigma/derivative axis follows a tall integrand/
+argument, and ▼/▲ stay inside a denominator, exponent,
+radicand, function argument or fresh log base (▶ is the exit;
+▼ from a derivative exponent at the function end fills the
+x= slot, ▼ from its denominator stays). PreAns is eaten in
+STAT/MATRIX/VECTOR. 27 representative sequences entered the
+denominator as round 10 (25 exact, 2 blink): full run **703
+total, 571 exact, 38 blink-only, 94 AC Break, 0 settled
+diffs** (settled denominator 609). Frame corpus 1196 cases,
+1195 exact on a single render with one 12-dot cursor-blink
+phase (20 new final frames recorded). Manual corpus gained 10
+cases. WASM rebuilt under its content-hashed name (sha256
+da1ca657c2b1...), plugin version 1.4.1. Residuals, documented
+not hidden: the derivative/sigma Abs-of-fraction face and the
+integral Abs/root ▶▶ lower-bound face still differ (42-123
+dots; semantics correct, template width/axis off), the
+derivative power-function point-slot face differs by one cell
+(104-110 dots), PreAns in LineIO, and AC-Break sequences pin
+no settled frame. Still not whole-device 100% parity.
