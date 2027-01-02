@@ -296,6 +296,7 @@ export function CohortMenuSection() {
                   <>
                     <DropdownMenuItem
                       aria-expanded={isExpanded}
+                      aria-controls={isExpanded ? `cohort-semesters-${cohort.cohortId}` : undefined}
                       data-cohort-toggle={cohort.cohortId}
                       className="flex min-h-11 w-full items-center gap-2 px-2 py-2.5 text-start text-sm"
                       onSelect={(event) => {
@@ -332,7 +333,7 @@ export function CohortMenuSection() {
                       />
                     </DropdownMenuItem>
                     {isExpanded && (
-                      <div className="ms-4 border-s border-border ps-1">
+                      <div id={`cohort-semesters-${cohort.cohortId}`} className="ms-4 border-s border-border ps-1">
                         {open.map((choice) => (
                           <DropdownMenuRadioItem
                             key={choice.semester?.id ?? cohort.cohortId}

@@ -423,6 +423,7 @@ export function SessionStartDialog({
                         setChaptersOpen((v) => !v);
                       }}
                       aria-expanded={chaptersOpen}
+                      aria-controls={chaptersOpen ? "launch-chapters-region" : undefined}
                       className="flex items-center gap-1.5 min-w-0 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-md"
                     >
                       <BookmarkCheck className="size-3.5 text-primary shrink-0" />
@@ -494,6 +495,7 @@ export function SessionStartDialog({
                     <AnimatePresence initial={false} mode="wait">
                       {autoMode && autoStartChapter ? (
                         <Motion.div
+                          id="launch-chapters-region"
                           key="auto-preview"
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
@@ -560,6 +562,7 @@ export function SessionStartDialog({
                         </Motion.div>
                       ) : (
                         <Motion.div
+                          id="launch-chapters-region"
                           key="manual-grid"
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}

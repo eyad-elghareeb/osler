@@ -2036,6 +2036,7 @@ export function QuizView({
                       // while proximity is off is harmless: the hook is
                       // disabled then and reads nothing.
                       ref={proximityAcolRef}
+                      id="qbank-proximity-panel"
                       className={cn(
                         "osler-qbank-acol relative",
                         mobileTabsActive
@@ -2103,6 +2104,7 @@ export function QuizView({
                               className="pointer-events-auto"
                               aria-label={t("qbank.session.proximityExpand")}
                               aria-expanded={proxExpanded}
+                              aria-controls="qbank-proximity-panel"
                               title={t("qbank.session.proximityExpand")}
                               // Exempts this button from the hook's
                               // focus-to-expand: tabbing onto the rail must
@@ -2385,6 +2387,7 @@ export function QuizView({
                 title={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
                 aria-label={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
                 aria-expanded={proxExpanded}
+                aria-controls="qbank-proximity-panel"
               >
                 {proxExpanded ? <PanelRightClose className={cn("size-4", contentRtl && "-scale-x-100")} /> : <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />}
               </Button>

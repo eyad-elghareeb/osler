@@ -333,7 +333,7 @@ export function D1CustomBuilder({
       </div>
 
       {/* Topic tree per selected bank */}
-      {selectedBanks.map((bank) => {
+      {selectedBanks.map((bank, bankPos) => {
         const selection = selected.get(bank.id)!;
         return (
           <div key={bank.id} className="mt-4 border-t border-border pt-3">
@@ -388,7 +388,7 @@ export function D1CustomBuilder({
             )}
             {selection.topics && selection.topics.topics.length > 0 && (
               <div className="mt-2 max-h-72 space-y-0.5 overflow-y-auto osler-scroll pe-1">
-                {selection.topics.topics.map((topic) => {
+                {selection.topics.topics.map((topic, topicIndex) => {
                   const topicChecked = selection.chapters.has(topic.name);
                   const expanded = selection.expanded.has(topic.name);
                   const label = topic.name || t("qbank.banks.uncategorized");
@@ -421,6 +421,7 @@ export function D1CustomBuilder({
                           <button
                             type="button"
                             aria-expanded={expanded}
+                            aria-controls={expanded ? `d1-subtopics-${bankPos}-${topicIndex}` : undefined}
                             aria-label={t("qbank.banks.subtopicsOf", { name: label })}
                             onClick={() => {
                               const next = new Set(selection.expanded);
@@ -435,7 +436,7 @@ export function D1CustomBuilder({
                         )}
                       </div>
                       {expanded && topic.subtopics.length > 0 && (
-                        <div className="ms-6 space-y-0.5 border-s border-border ps-2">
+                        <div id={`d1-subtopics-${bankPos}-${topicIndex}`} className="ms-6 space-y-0.5 border-s border-border ps-2">
                           {topic.subtopics.map((subtopic) => {
                             const subKey = `${topic.name}\0${subtopic.name}`;
                             const subChecked = selection.tags.has(subKey);

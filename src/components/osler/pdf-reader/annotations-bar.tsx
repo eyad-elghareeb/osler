@@ -777,6 +777,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                   }}
                   aria-haspopup="true"
                   aria-expanded={palette}
+                  aria-controls={palette ? "pdf-annotations-palette" : undefined}
                   aria-label={labels.customColour}
                   title={labels.customColour}
                   className={barButton}
@@ -806,6 +807,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 }}
                 aria-haspopup="menu"
                 aria-expanded={menu}
+                aria-controls={menu ? "pdf-annotations-menu" : undefined}
                 aria-label={labels.more}
                 title={labels.more}
                 className={cn(barButton, menu && "bg-foreground/[0.09] text-foreground")}
@@ -816,6 +818,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
 
             {menu && (
               <div
+                id="pdf-annotations-menu"
                 data-osler-bar-ui=""
                 style={panelStyle(10)}
                 className={cn(BAR_MATERIAL, "pointer-events-auto absolute z-30 rounded-[20px]")}
@@ -826,6 +829,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
 
             {compactColours && palette && (
               <div
+                id="pdf-annotations-palette"
                 data-osler-bar-ui=""
                 style={panelStyle(10)}
                 className={cn(BAR_MATERIAL, "pointer-events-auto absolute z-30 rounded-[20px] px-1.5 py-1.5")}

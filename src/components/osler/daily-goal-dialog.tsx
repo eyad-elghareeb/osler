@@ -133,6 +133,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
               type="button"
               aria-pressed={isCustom}
               aria-expanded={isCustom}
+              aria-controls="daily-goal-custom"
               onClick={chooseCustom}
               className={cn(
                 "text-xs font-semibold hover:text-foreground transition-colors",
@@ -142,6 +143,10 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
               {t("dash.goal.customTarget")}
             </button>
 
+            {/* The controlled region stays in the DOM while collapsed so
+                aria-controls never points at a missing id (the onboarding
+                goal step's pattern). */}
+            <div id="daily-goal-custom">
             {isCustom && (
               <div className="mt-2.5 flex items-center gap-2">
                 <input
@@ -174,6 +179,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
                 <span className="text-xs text-muted-foreground">{t("dash.goal.questionsLabel", { n: "" }).trim()} / {t("dash.streak.today").toLowerCase()}</span>
               </div>
             )}
+            </div>
           </div>
         </div>
 

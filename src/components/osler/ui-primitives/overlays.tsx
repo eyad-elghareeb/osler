@@ -58,6 +58,7 @@ export function AnimatedDisclosure({
   className,
 }: AnimatedDisclosureProps) {
   const { rtl } = useI18n();
+  const regionId = `disclosure-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [internalOpen, setInternalOpen] = React.useState(defaultOpen);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : internalOpen;
@@ -75,6 +76,7 @@ export function AnimatedDisclosure({
           type="button"
           onClick={toggle}
           aria-expanded={open}
+          aria-controls={open ? regionId : undefined}
           className="flex items-center gap-2 flex-1 min-w-0 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-md"
         >
           {Icon && <Icon className="size-4 text-muted-foreground shrink-0" />}
@@ -97,6 +99,7 @@ export function AnimatedDisclosure({
       <AnimatePresence initial={false}>
         {open && (
           <Motion.div
+            id={regionId}
             key="content"
             variants={disclosureVariants}
             initial="hidden"

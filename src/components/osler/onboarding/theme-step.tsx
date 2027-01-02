@@ -102,7 +102,7 @@ export function ThemeStep() {
         </span>
         {followSystem && <Check className="size-4 shrink-0 text-primary" />}
       </button>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div id="onboarding-theme-families" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {visibleFamilies.map(renderFamily)}
       </div>
       {needsGate && (
@@ -116,6 +116,7 @@ export function ThemeStep() {
           }}
           className="w-full mt-3 gap-1.5 text-muted-foreground hover:text-foreground"
           aria-expanded={expanded}
+          aria-controls="onboarding-theme-families"
         >
           {expanded ? t("onboarding.theme.viewLess") : t("onboarding.theme.viewMore", { n: hiddenCount })}
           <ChevronDown className={cn("size-3.5 transition-transform", expanded && "rotate-180")} />
