@@ -41,7 +41,7 @@ beforeAll(async () => {
   for (const t of ["email_verify_tokens", "entitlements", "users"]) {
     await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   }
-  await db.prepare("CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE, email TEXT, display_name TEXT, email_verified_at INTEGER, updated_at INTEGER)").run();
+  await db.prepare("CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE, email TEXT, display_name TEXT, email_verified_at INTEGER, updated_at INTEGER, has_password INTEGER NOT NULL DEFAULT 0, password_hash TEXT, password_salt TEXT)").run();
   await db.prepare("CREATE TABLE email_verify_tokens (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL, email TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, created_at INTEGER NOT NULL)").run();
   await db.prepare(`CREATE TABLE entitlements (
     id TEXT PRIMARY KEY, subject_type TEXT NOT NULL, subject_id TEXT NOT NULL,
