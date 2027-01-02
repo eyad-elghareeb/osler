@@ -10,7 +10,7 @@
  *    closes it too.
  *  - sendPush fetched the push service with no timeout: one hung
  *    endpoint held the cron fan-out page (and the admin/test send)
- *    open indefinitely, where the webhook dispatcher and every
+ *    open indefinitely, where the outbound dispatcher and every
  *    email provider already bound their fetches.
  *  - Analytics PII scrubbing knew other vendors' credential
  *    prefixes but not Osler's own: an osler_mcp_/osler_ac_ token

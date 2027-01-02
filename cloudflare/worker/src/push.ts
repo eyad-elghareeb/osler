@@ -490,7 +490,7 @@ export async function sendPush(
       // VAPID authorization must not travel to wherever a crafted
       // endpoint path bounces, and a 3xx is simply a failed send.
       redirect: "manual",
-      // Bound the attempt like the webhook dispatcher and every email
+      // Bound the attempt like the outbound dispatcher and every email
       // provider bound theirs: one hung push endpoint otherwise held
       // the fan-out page (and the admin/test send) open indefinitely,
       // stalling every recipient behind it in the page. A timeout
