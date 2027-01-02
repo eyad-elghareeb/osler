@@ -1448,11 +1448,11 @@ function InstalledPlugin(props: {
         // as executable buttons.
         const modalActions = manifest.contributes.actions.filter((a) =>
           !DECLARED_ONLY_SLOTS.has(a.slot)
-          // Contextual-surface actions run from their own surface
-          // (question/flashcard/article/command palette), not here —
-          // the anki-export door below is the legacy exception.
-          && (a.kind === "anki-export"
-            || !["question.actions", "flashcard.actions", "lesson.toolbar", "command.palette"].includes(a.slot))
+          // Contextual-surface widget actions run from their own
+          // surface (question/flashcard/article/command palette),
+          // not here; the export door below is the legacy exception.
+          && !(a.kind === "widget"
+            && ["question.actions", "flashcard.actions", "lesson.toolbar", "command.palette"].includes(a.slot))
           && (a.slot === "settings.sections"
             || (manifest.trust === "first-party" && (a.kind === "widget" || a.kind === "anki-export")))
           // Calculator/Upsilon render their own settings section with

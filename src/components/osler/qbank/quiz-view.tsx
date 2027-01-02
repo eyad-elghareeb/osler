@@ -417,7 +417,7 @@ export function QuizView({
     [bindings],
   );
 
-  // My Content questions are the student's own local content: no Anki
+  // Local custom questions are the student's own content: no Anki
   // export (the server has no such pack to export from), no report
   // ticket (reporting your own question would send it to the admins),
   // and no AI assistant / AI written grading — both would send the
@@ -425,6 +425,8 @@ export function QuizView({
   // breaking the plugin's never-leaves-the-device promise. Manual and
   // rubric grading stay available.
   const isMyContent = q?.sourceUid === "osler.my-content";
+  // Contextual plugin actions: tutor/review only, never exams/preview/local.
+  const questionActionsAllowed = !preview && !isExamMode && !isMyContent;
 
   // Auto-attached report context: pack identity, question id, a plain-text
   // stem excerpt for the summary line, and the FULL question (same shape the
@@ -2302,7 +2304,7 @@ export function QuizView({
               </>
             )}
 
-            {!preview && !isExamMode && !isMyContent && (
+            {questionActionsAllowed && (
               <PluginActionMenu
                 surface="question"
                 placement="top"
@@ -2448,7 +2450,7 @@ export function QuizView({
               <MessageSquareWarning className="size-4" />
             </Button>}
 
-            {!preview && !isExamMode && !isMyContent && (
+            {questionActionsAllowed && (
               <PluginActionMenu
                 surface="question"
                 placement="top"

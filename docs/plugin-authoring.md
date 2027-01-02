@@ -40,7 +40,7 @@ Rules that bite:
 - **Every label needs English AND Arabic** (`{"en": "...", "ar": "..."}`).
 - `id` is yours (`com.example.my-plugin`); `osler.*` is reserved. External
   and local installs are always **community** trust, whatever you declare.
-- Link/webhook hosts must be in `networkDomains` (+ `network.declared`).
+- Link/event hosts must be in `networkDomains` (+ `network.declared`).
   Declare a specific registrable domain (`hooks.example.com`,
   `myname.github.io`): public suffixes and shared-hosting platforms
   (`github.io`, `co.uk`, `workers.dev`, `netlify.app`, …) are refused.
@@ -90,7 +90,7 @@ each send):
 
 **Contextual actions** — one slot + one permission each, max 3 per
 slot, rendered by the host menu with your plugin's name beside every
-label. Link/webhook/progress actions confirm first, naming the
+label. Link/event/progress actions confirm first, naming the
 destination. Context is identifiers only, never content:
 
 ```json
@@ -114,7 +114,7 @@ Permissions: `ui.questionActions`, `ui.flashcardActions`,
 `ui.lessonToolbar`, `ui.commandPalette` (plus `ui.action`, and the
 kind's own permission). Question actions appear **only after the
 answer is revealed** (tutor/review) and never in a timed or official
-exam; flashcard actions only after the card is flipped. The webhook
+exam; flashcard actions only after the card is flipped. The event
 context is `{questionRef, packUid}`, `{cardId, packUid}`,
 `{articleRef}` (percent-encoded path) or empty for commands — no
 question/card/article text, no selection, no cohort ids. Progress

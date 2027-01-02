@@ -145,10 +145,10 @@ never emit.)
 | --- | --- |
 | `settings.sections` | live — buttons in the plugin's settings modal |
 | `context.menu` | live — ≤3 items below a separator; page/link/webhook/progress kinds (plus a host `widget` action for official plugins, e.g. the calculator opens its floating surface; no selection is passed); selection only with `ui.contextSelection` + per-send preview |
-| `question.actions` | live — ≤3 per plugin in the question toolbar menu, **only after the answer is revealed** (tutor mode or review; the button stays disabled before that) and never while a restricted (timed/official exam) session runs; page/link/webhook/progress kinds plus official host widgets; context is `{questionRef, packUid}` ids only, and link/webhook/progress actions confirm first naming the plugin and destination |
-| `flashcard.actions` | live — ≤3 per plugin in the flashcard study header, **only after the card is flipped**; page/link/webhook kinds plus official host widgets (progress writes belong to questions); context is `{cardId, packUid}` ids only |
-| `lesson.toolbar` | live — ≤3 per plugin in the article reader toolbar (desktop header, mobile floating toolbar, floating article modal); page/link/webhook kinds; context is `{articleRef}` (percent-encoded article path) only — never the article body or a selection |
-| `command.palette` | live — ≤3 per plugin as command rows in global search (including the Spotlight variant, same panel), matched locally by label/description/plugin name, ≤4 rows shown; page/link/webhook kinds plus official host widgets; no context |
+| `question.actions` | live — ≤3 per plugin in the question toolbar menu, **only after the answer is revealed** (tutor mode or review; the button stays disabled before that) and never while a restricted (timed/official exam) session runs; page/link/event/progress kinds plus official host widgets; context is `{questionRef, packUid}` ids only, and link/event/progress actions confirm first naming the plugin and destination |
+| `flashcard.actions` | live — ≤3 per plugin in the flashcard study header, **only after the card is flipped**; page/link/event kinds plus official host widgets (progress writes belong to questions); context is `{cardId, packUid}` ids only |
+| `lesson.toolbar` | live — ≤3 per plugin in the article reader toolbar (desktop header, mobile floating toolbar, floating article modal); page/link/event kinds; context is `{articleRef}` (percent-encoded article path) only — never the article body or a selection |
+| `command.palette` | live — ≤3 per plugin as command rows in global search (including the Spotlight variant, same panel), matched locally by label/description/plugin name, ≤4 rows shown; page/link/event kinds plus official host widgets; no context |
 | `dashboard.widgets`, `navigation`, `admin.cohortTabs` | **declared-only** action slots — dashboard/navigation surfaces are `contributes.dashboardCards` / `pages[].navigation`, not these slots |
 | `floating.widgets` | live for official plugins only — a `widget` action naming a host widget (`target: "pomodoro"` floating timer, `target: "calculator"` floating scientific calculator, also reachable from `context.menu` and `settings.sections`), rendered by Osler's own surfaces when the student installs and enables it. Community manifests cannot claim the `osler.` namespace or a `widget` action (validation refuses both), and no third-party code runs in the page |
 | `notes.actions` | live for the official drawing plugin only — a `widget` action naming the host surface (`target: "excalidraw"`), rendered by Osler's own lazy Excalidraw editor as drawing pages inside Notes when the student installs and enables it. Same first-party-only validation as `floating.widgets`; the scene lives in `plugin.data` (1 MiB total, chunked under the 64 KiB per-value cap), images/embeds/libraries are off, and uninstalling deletes the drawings. See [`plugins/excalidraw/NOTES-SPIKE.md`](../plugins/excalidraw/NOTES-SPIKE.md) |
@@ -319,8 +319,8 @@ allowed and ignored by the Worker. Full field rules are in
   navigation pages→`ui.navigation`, searchItems→`ui.search`,
   context-menu actions→`ui.contextMenu`, question/flashcard/article/
   command-palette actions→`ui.questionActions`/`ui.flashcardActions`/
-  `ui.lessonToolbar`/`ui.commandPalette` (the `anki-export` kind is the
-  exception: its consent is `export.anki` and it keeps its dedicated
+  `ui.lessonToolbar`/`ui.commandPalette` (the export kind is the
+  exception: its consent is the export permission and it keeps its dedicated
   host button, never the generic menu; progress actions run only from
   `question.actions` or the context menu), dashboardCards→`ui.dashboard`,
   quizThemes→`ui.quizTheme`, progress actions→`progress.write`,

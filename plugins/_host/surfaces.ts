@@ -147,7 +147,7 @@ export type ActionSurface = keyof typeof ACTION_SURFACES;
  * Actions eligible on one contextual surface, defense-in-depth over
  * the server's advertising filter: right slot, consented permission,
  * toggle left on, and a kind the generic host menu can run (the
- * anki-export kind keeps its dedicated host door). Fair cap:
+ * export kind keeps its dedicated host door). Fair cap:
  * round-robin per plugin, 3 total, so one plugin cannot crowd the
  * others out of a study toolbar.
  */
@@ -157,7 +157,7 @@ export function eligibleSurfaceActions(
   const def = ACTION_SURFACES[surface];
   const eligible = actions.filter((action) =>
     action.slot === def.slot && action.pluginId
-    && action.kind !== "anki-export"
+    && ["page", "link", "webhook", "progress", "widget"].includes(action.kind)
     && (action.pluginPermissions?.includes(def.permission) ?? false)
     && action.pluginSurfaces?.[def.toggle] !== false);
   const byPlugin = new Map<string, PluginAction[]>();
@@ -266,7 +266,7 @@ export async function runSurfaceAction(
     const surfaces = await loadPluginSurfaces();
     known = surfaces.actions.find((a) => a.pluginId === pluginId && a.id === actionId);
   }
-  // Link and webhook actions always confirm, on every surface (search
+  // Link and event actions always confirm, on every surface (search
   // included): they leave Osler or contact a third party. An action
   // the host cannot attribute confirms too — never run it blind.
   const needsConfirm = !!options.selection

@@ -468,7 +468,7 @@ describe("plugin governance negatives", () => {
     expect(untrusted.install.status).toBeGreaterThanOrEqual(400);
   });
 
-  it("webhook secret is shown once, list redacts it, test queues a delivery", async () => {
+  it("endpoint secret is shown once, list redacts it, test queues a delivery", async () => {
     const { install } = await installOfficial("osler.webhooks");
     expect(install.status).toBe(201);
     const created = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/osler.webhooks/webhooks", {
@@ -494,7 +494,7 @@ describe("plugin governance negatives", () => {
     expect(other.status).toBe(404);
   });
 
-  it("disabling a plugin stops queued webhook deliveries", async () => {
+  it("disabling a plugin stops queued event deliveries", async () => {
     const { install } = await installOfficial("osler.webhooks");
     expect(install.status).toBe(201);
     const created = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/osler.webhooks/webhooks", {
@@ -696,7 +696,7 @@ describe("plugin foundation hardening", () => {
     expect(page.status).toBe(200);
   });
 
-  it("data KV quota, settings save and webhook action queue scoped delivery", async () => {
+  it("data KV quota, settings save and event action queue scoped delivery", async () => {
     await insertInstall(baseManifest());
     const put = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/note", {
       method: "PUT", body: JSON.stringify({ value: { a: 1 } }),
@@ -796,7 +796,7 @@ describe("plugin foundation hardening", () => {
     expect(apply.body.code).toBe("source_missing");
   });
 
-  it("delivery fails closed when the webhook secret cannot be decrypted", async () => {
+  it("delivery fails closed when the endpoint secret cannot be decrypted", async () => {
     await insertInstall(baseManifest());
     await db().prepare(
       `INSERT INTO plugin_webhooks (id, install_id, user_id, plugin_id, url, events_json, secret_enc, enabled, failures, created_at, updated_at)
@@ -867,7 +867,7 @@ describe("plugin foundation hardening", () => {
     expect(reservation.status).toBe(404);
   });
 
-  it("webhook cap holds under concurrent creates; sources are capped per student", async () => {
+  it("endpoint cap holds under concurrent creates; sources are capped per student", async () => {
     await insertInstall(baseManifest());
     for (let i = 0; i < 9; i += 1) {
       await db().prepare(
@@ -1011,7 +1011,7 @@ describe("plugin foundation hardening", () => {
     expect((left.results as any[]).map((r) => r.id)).toEqual(["d-new-delivered", "d-old-pending"]);
   });
 
-  it("settled Anki reservations older than 30 days are pruned", async () => {
+  it("settled export reservations older than 30 days are pruned", async () => {
     await installAnki();
     const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
     for (const [id, created] of [["res-old", old], ["res-new", Date.now()]] as const) {
@@ -1028,7 +1028,7 @@ describe("plugin foundation hardening", () => {
     expect((left.results as any[]).map((r) => r.id)).toEqual(["res-new"]);
   });
 
-  it("daily Anki counters older than 40 days are pruned by the sweep", async () => {
+  it("daily export counters older than 40 days are pruned by the sweep", async () => {
     await installAnki();
     const old = Date.now() - 41 * 24 * 60 * 60 * 1000;
     for (const [day, updated] of [["2000-01-01", old], ["2999-01-01", Date.now()]] as const) {
@@ -1910,7 +1910,7 @@ describe("contextual action surfaces", () => {
     expect((await runAction("com.example.contextual.article", { surface: "lesson", articleRef: "cardio%2Fecg.md" })).status).toBe(404);
   });
 
-  it("webhook context carries only the invoking surface's identifiers", async () => {
+  it("event context carries only the invoking surface's identifiers", async () => {
     await installContextual();
     const hook = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.contextual/webhooks", {
       method: "POST",

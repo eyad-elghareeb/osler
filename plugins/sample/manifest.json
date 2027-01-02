@@ -8,8 +8,8 @@
     "ar": "مؤقّت مذاكرة"
   },
   "description": {
-    "en": "Declarative example: custom page + navigation, settings, search entry, context-menu action, dashboard card, quiz theme, question/flashcard/article/command-palette actions, progress read/write, and a webhook your own service receives.",
-    "ar": "مثال تعريفي: صفحة مخصصة وتنقّل وإعدادات وعنصر بحث وأكشن قائمة سياق وكارت داشبورد وسمة أسئلة وأكشنز أسئلة وفلاش كاردز ومقالات وأوامر بحث وقراءة/كتابة تقدم، وwebhook تستقبله خدمتك الخاصة."
+    "en": "Declarative example: custom page + navigation, settings, search entry, context-menu action, dashboard card, quiz theme, question/flashcard/article/command-palette actions, progress read/write, and an event your own service receives.",
+    "ar": "مثال تعريفي: صفحة مخصصة وتنقّل وإعدادات وعنصر بحث وأكشن قائمة سياق وكارت داشبورد وسمة أسئلة وأكشنز أسئلة وفلاش كاردز ومقالات وأوامر بحث وقراءة/كتابة تقدم، وحدث تستقبله خدمتك الخاصة."
   },
   "author": "Example",
   "license": "MIT",
@@ -99,8 +99,8 @@
           "ar": "ابعت السؤال ده لمؤقّت المذاكرة"
         },
         "description": {
-          "en": "After you reveal the answer, sends only the question and pack ids to your webhook, after you confirm.",
-          "ar": "بعد ما تكشف الإجابة، بيبعت بس معرّفات السؤال والحزمة للـwebhook بتاعك، بعد ما تأكد."
+          "en": "After you reveal the answer, sends only the question and pack ids to your service, after you confirm.",
+          "ar": "بعد ما تكشف الإجابة، بيبعت بس معرّفات السؤال والحزمة لخدمتك، بعد ما تأكد."
         },
         "kind": "webhook",
         "target": "plugin.action"

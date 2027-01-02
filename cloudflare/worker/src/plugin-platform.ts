@@ -92,7 +92,7 @@ export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
  * state route's advertising and action dispatch all read this table —
  * a new surface is one row here plus its host mount, never a second
  * hand-rolled check. `contextKeys` is the whole context that surface
- * may carry into a webhook/audit record: identifiers only, never
+ * may carry into an event/audit record: identifiers only, never
  * content bodies, titles or selections (selection stays context-menu
  * only, behind ui.contextSelection). Remaining declared-only slots
  * (dashboard.widgets, navigation, admin.cohortTabs) and the
@@ -126,6 +126,8 @@ export const PLUGIN_ACTION_SURFACES = {
   },
 } as const;
 export type PluginActionSurface = keyof typeof PLUGIN_ACTION_SURFACES;
+/** The dedicated official export action kind (its own host door). */
+const EXPORT_ACTION_KIND = "anki-export";
 /** Per-plugin cap per contextual slot, mirroring the context menu. */
 export const MAX_ACTIONS_PER_CONTEXTUAL_SLOT = 3;
 
@@ -425,7 +427,7 @@ export function parsePluginSettings(raw: unknown): PluginPlatformSettings {
   };
 }
 
-/** Effective Anki limits for one cohort/semester: semester override beats cohort beats instance. */
+/** Effective export limits for one cohort/semester: semester override beats cohort beats instance. */
 export function effectiveAnkiLimits(
   settings: PluginPlatformSettings,
   cohortId: string | null,
@@ -1272,28 +1274,25 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
   // name a slot without the permission (allowDeclaredOnly read path):
   // it stays valid, but the action is neither advertised nor
   // executable until an update adds the permission and the student
-  // re-consents. The anki-export kind is the one exception: it is the
-  // dedicated official export door (consent is export.anki), rendered
-  // by its own host button, never by the generic action menu.
+  // re-consents. The export kind is the one exception: it is the
+  // dedicated official export door, rendered by its own host button,
+  // never by the generic action menu.
   for (const surface of Object.values(PLUGIN_ACTION_SURFACES)) {
     const inSlot = actions.filter((a) => a.slot === surface.slot);
     if (inSlot.length > MAX_ACTIONS_PER_CONTEXTUAL_SLOT) {
       errors.push(`contributes.actions may place at most ${MAX_ACTIONS_PER_CONTEXTUAL_SLOT} actions in ${surface.slot}`);
     }
     if (!options.allowDeclaredOnly
-      && inSlot.some((a) => a.kind !== "anki-export")
+      && inSlot.some((a) => a.kind !== EXPORT_ACTION_KIND)
       && !permissions.includes(surface.permission)) {
       errors.push(`${surface.slot} actions require the ${surface.permission} permission`);
     }
     for (const action of inSlot) {
-      if (!["page", "link", "webhook", "progress", "widget", "anki-export"].includes(action.kind)) {
-        errors.push(`action ${action.id} is in ${surface.slot}; only page, link, webhook, progress, host-widget and anki-export actions can run there`);
-      }
       if (action.kind === "progress" && surface.slot !== "question.actions") {
         errors.push(`action ${action.id} writes progress; progress actions run only from question.actions (or the context menu), where a question is in context`);
       }
-      if (action.kind === "anki-export" && surface.slot !== "question.actions" && surface.slot !== "flashcard.actions") {
-        errors.push(`action ${action.id} is an anki-export action; it belongs in question.actions or flashcard.actions`);
+      if (action.kind === EXPORT_ACTION_KIND && surface.slot !== "question.actions" && surface.slot !== "flashcard.actions") {
+        errors.push(`action ${action.id} is an export action; it belongs in question.actions or flashcard.actions`);
       }
     }
   }

@@ -30,7 +30,7 @@ runtime in `plugins/_host/`, not a plugin).
   `flashcard.actions`/`ui.flashcardActions` only after flip,
   `lesson.toolbar`/`ui.lessonToolbar` in the article toolbar,
   `command.palette`/`ui.commandPalette` as global-search commands;
-  context is ids only, link/webhook/progress confirm first),
+  context is ids only, link/event/progress confirm first),
   dashboard card (≤1, opt-in hidden), quiz theme
   (≤5, numeric OKLCH + layout enums, contrast-validated, never
   auto-applied), progress read (aggregate-first) and progress write
