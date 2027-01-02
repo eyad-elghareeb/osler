@@ -28,8 +28,9 @@ import type { RateLimitBucket } from "../rate-buckets";
 import { verifyApiToken } from "./auth";
 import { bindingAllowsTool, bindingWorkspaceRefusal } from "./token-binding";
 import { consumeApproval, createApproval } from "./approvals";
+import { cohortOf, namedWorkspaceSemester, workspaceIsExplicit, workspaceIsNamed } from "./approval-gate";
 import { ImageTooLargeError } from "../image-probe";
-import { MAX_UPLOAD_BYTES, collectListedObjects, deleteUpload, listUploads, stageUpload, type UploadStore } from "./uploads";
+import { MAX_UPLOAD_BYTES, collectListedObjects, deleteUpload, listUploads, stageUpload, stagedUploadApprovalFacts, type UploadStore } from "./uploads";
 import { readBinaryBody } from "../upload-multipart";
 
 export interface UploadRouteDeps {
@@ -211,16 +212,21 @@ export async function handleMcpUploadRequest(
     }
     // delete_upload parks for human approval; its HTTP twin must not
     // be the ungated spelling of the same destructive act. Same tool
-    // name, same args ({ uploadId }), same workspace slice as
-    // requireHumanApproval, so an approval parked through either
-    // door spends through the other — and only there.
+    // name, same args ({ uploadId }), same summary + body binding
+    // (stagedUploadApprovalFacts) and same workspace slice as
+    // requireHumanApproval — named workspace, then token binding,
+    // then the explicitly selected default batch — so an approval
+    // parked through either door spends through the other, and only
+    // there. (The explicit-default leg was missing here: the twin
+    // parked cohort-less rows the batch's deciders could not see,
+    // and cross-door spends refused as mismatches.)
     const slice = {
-      cohortId: env.WORKSPACE_NAMED === true && typeof env.COHORT === "string" ? env.COHORT : auth.binding.cohortId,
-      semesterId:
-        env.WORKSPACE_NAMED === true && env.WORKSPACE_SEMESTER_NAMED
-          ? (env.WORKSPACE_SEMESTER ?? null)
-          : auth.binding.semesterId,
+      cohortId: workspaceIsNamed({ env }) ? cohortOf(env)
+        : auth.binding.cohortId
+        ?? (workspaceIsExplicit({ env }) ? cohortOf(env) : null),
+      semesterId: namedWorkspaceSemester({ env }) ?? auth.binding.semesterId,
     };
+    const facts = await stagedUploadApprovalFacts(store, auth.userId, uploadId);
     const approvalId = url.searchParams.get("approvalId");
     if (!approvalId) {
       let approval;
@@ -230,9 +236,10 @@ export async function handleMcpUploadRequest(
           userId: auth.userId,
           tool: "delete_upload",
           args: { uploadId },
-          summary: `the staged upload "${uploadId}" will be deleted.`,
+          summary: facts.summary,
           cohortId: slice.cohortId,
           semesterId: slice.semesterId,
+          binding: facts.binding,
         });
       } catch (err) {
         if (err instanceof Error && /pending approval limit/i.test(err.message)) {
@@ -268,6 +275,7 @@ export async function handleMcpUploadRequest(
       args: { uploadId },
       cohortId: slice.cohortId,
       semesterId: slice.semesterId,
+      binding: facts.binding,
     });
     if (refusal) {
       return deps.json(

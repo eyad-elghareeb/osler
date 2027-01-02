@@ -30,6 +30,9 @@
  */
 
 import { assertImageCeiling } from "../image-probe";
+import { approvalFingerprint } from "./approval-gate";
+import { sha1Hex } from "../publish-guard";
+import { bytesToDataUri } from "../r2-keys";
 
 /** Staging keyspace root. Deliberately outside content-files/. */
 export const UPLOAD_PREFIX = "mcp-uploads/";
@@ -310,6 +313,32 @@ export async function readUpload(
   if (!bytes) return null;
   const filename = key.slice(prefix.length) || "upload.json";
   return { filename, contentType: guessUploadContentType(filename), bytes, key };
+}
+
+/**
+ * The human-approval facts for deleting one staged upload: the
+ * summary names the file (an id-only summary asked the human to
+ * approve deleting bytes they could not identify) and the binding
+ * fingerprints its body, so bytes swapped after approval refuse.
+ * ONE implementation for both doors — the delete_upload tool and
+ * its HTTP twin (DELETE /v1/mcp/upload/<id>) — because an approval
+ * parked through either must spend through the other, which needs
+ * byte-identical summary inputs and hash binding on both sides.
+ */
+export async function stagedUploadApprovalFacts(
+  store: UploadStore,
+  userId: string,
+  uploadId: string,
+): Promise<{ summary: string; binding: string }> {
+  const staged = await readUpload(store, userId, uploadId).catch(() => null);
+  return {
+    summary: staged
+      ? `Delete staged upload "${staged.filename}" (${staged.bytes.length} bytes, ${staged.contentType}, id ${uploadId}).`
+      : `Delete staged upload ${uploadId} (no staged file found under that id — the delete will refuse).`,
+    binding: approvalFingerprint("staged-upload", staged
+      ? { filename: staged.filename, size: staged.bytes.length, body: await sha1Hex(bytesToDataUri(staged.bytes, staged.contentType)) }
+      : null),
+  };
 }
 
 /** Staged files for one owner, newest first. Expired files are deleted
