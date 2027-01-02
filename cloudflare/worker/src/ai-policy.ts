@@ -255,10 +255,24 @@ export interface AiCatalogModel {
   kind: AiModelKind;
   priceIn: number;
   priceOut: number;
+  /** Time-of-day pricing, mirrored from the AI worker's catalog: the
+   *  reservation estimate must price a peak-window call at the rate the
+   *  provider will charge, or parallel calls overshoot the caps by the
+   *  multiplier before settlement sees the real cost. */
+  peak?: {
+    windows: Array<[number, number]>;
+    weekdaysOnly: boolean;
+    multiplier: number;
+  };
 }
+const DEEPSEEK_PEAK = {
+  windows: [[1, 4], [6, 10]] as Array<[number, number]>,
+  weekdaysOnly: true,
+  multiplier: 2,
+};
 export const AI_MODEL_CATALOG: readonly AiCatalogModel[] = [
-  { id: "deepseek/deepseek-flash", provider: "deepseek", kind: "chat", priceIn: 0.15, priceOut: 0.6 },
-  { id: "deepseek/deepseek-v4-pro", provider: "deepseek", kind: "chat", priceIn: 0.66, priceOut: 1.98 },
+  { id: "deepseek/deepseek-flash", provider: "deepseek", kind: "chat", priceIn: 0.15, priceOut: 0.6, peak: DEEPSEEK_PEAK },
+  { id: "deepseek/deepseek-v4-pro", provider: "deepseek", kind: "chat", priceIn: 0.66, priceOut: 1.98, peak: DEEPSEEK_PEAK },
   { id: "openai/gpt-6-luna", provider: "openai", kind: "chat", priceIn: 0.1, priceOut: 0.5 },
   { id: "google/gemini-3.5-flash-lite", provider: "google", kind: "chat", priceIn: 0.3, priceOut: 2.5 },
   { id: "google/gemini-decision-2", provider: "google", kind: "decision", priceIn: 0.1, priceOut: 0 },
@@ -275,14 +289,27 @@ export function estimateCostMicros(
   inputTokens: number,
   outputTokens: number,
   customProviders?: readonly AiCustomProvider[],
+  now: Date = new Date(),
 ): number {
   const known = modelIds
     .map((id) => catalogModel(id) ?? customCatalogModel(customProviders, id))
     .filter(Boolean) as AiCatalogModel[];
   // An unknown fallback could be the one that runs: price it at catalog max.
   const pool = known.length && known.length === modelIds.length ? known : [...known, ...AI_MODEL_CATALOG];
-  const priceIn = Math.max(...pool.map((m) => m.priceIn));
-  const priceOut = Math.max(...pool.map((m) => m.priceOut));
+  // Peak pricing is per model: a DeepSeek target inside its peak window
+  // bills double, and a reservation priced off-peak let parallel calls
+  // spend the cap twice over before settlement corrected the ledger.
+  const atPeak = (m: AiCatalogModel): number => {
+    if (!m.peak) return 1;
+    const day = now.getUTCDay();
+    if (m.peak.weekdaysOnly && (day === 0 || day === 6)) return 1;
+    const hour = now.getUTCHours();
+    return m.peak.windows.some(([start, end]) => hour >= start && hour < end)
+      ? m.peak.multiplier
+      : 1;
+  };
+  const priceIn = Math.max(...pool.map((m) => m.priceIn * atPeak(m)));
+  const priceOut = Math.max(...pool.map((m) => m.priceOut * atPeak(m)));
   return Math.max(1, Math.ceil(inputTokens * priceIn + outputTokens * priceOut));
 }
 
@@ -583,7 +610,16 @@ export function readAiSettings(raw: unknown): AiSettings {
       model: typeof override.model === "string" && override.model.trim() ? override.model.trim() : base.model,
       fallback: stringList(override.fallback) ?? base.fallback,
       temperature: num(override.temperature, base.temperature ?? 0.5),
-      maxTokens: Math.floor(num(override.maxTokens, base.maxTokens ?? 1_024)),
+      // Zero is not a spelling of "no output" for a chat feature: the
+      // AI worker clamps a non-positive cap to its 2,048 fallback, so a
+      // stored 0 reserved zero output tokens against the caps while
+      // the call billed up to the fallback. It reads as the default,
+      // like the own-key rate limit's zero. Decisions keeps 0: it has
+      // no output tokens to reserve.
+      maxTokens: (() => {
+        const parsed = Math.floor(num(override.maxTokens, base.maxTokens ?? 1_024));
+        return parsed > 0 ? parsed : (base.maxTokens ?? 1_024);
+      })(),
       prompt: typeof override.prompt === "string" && override.prompt.trim()
         ? override.prompt.trim().slice(0, 4_000)
         : base.prompt,
@@ -1169,7 +1205,9 @@ export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; erro
         ) {
           errors.push(`ai.features.${name}.temperature must be a number of at least 0`);
         }
-        intField(`ai.features.${name}.maxTokens`, feature.maxTokens, 0);
+        // A chat feature's 0 would reserve zero output while the AI
+        // worker's clamp bills its fallback; decisions alone may be 0.
+        intField(`ai.features.${name}.maxTokens`, feature.maxTokens, kind === "decision" ? 0 : 1);
         // The reader trims and clips the prompt at 4,000 chars, so a longer
         // one saved cleanly and ran truncated; a non-string ran the built-in.
         if (

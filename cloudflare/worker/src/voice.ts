@@ -20,7 +20,7 @@ import {
   callAiWorker,
   instanceProviders,
   planAccessFor,
-  readDailyCountersFor,
+  readDailyCountersStrictFor,
   recordVoiceUsage,
   studentProviders,
   type AiRouteCtx,
@@ -202,17 +202,18 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   const windows = capWindows(new Date());
   const counters = voiceCounters(funding, userId);
   const side = funding === "instance" ? "inst" : "own";
-  // Instance-funded budget reads are strict, like chat: a D1 failure must
-  // not read zero and silently remove the voice caps.
+  // Budget reads are strict, minutes included, like chat: a D1 failure
+  // must not read zero and silently remove the voice caps or the daily
+  // minute ceiling.
   let studentMicros: number, instanceMicros: number, voiceMsToday: number;
   try {
     if (funding === "instance" && ctx.sumDailyCountersByDayWithNameStrict) {
       // The student's micros row sits under the instance prefix, so
       // it rides that strict scan: two statements (scan + minutes)
-      // where three ran. The minutes read stays non-strict, as it was.
+      // where three ran.
       const [folded, ms] = await Promise.all([
         ctx.sumDailyCountersByDayWithNameStrict(env, `ai_voice_micros_${side}:`, windows.day, windows.day, counters.micros, windows.day),
-        ctx.readDailyCounter(env, counters.ms),
+        ctx.readDailyCounterStrict(env, counters.ms),
       ]);
       studentMicros = folded.named;
       instanceMicros = folded.byDay.get(windows.day) ?? 0;
@@ -221,12 +222,13 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
       [studentMicros, instanceMicros, voiceMsToday] = await Promise.all([
         ctx.readDailyCounterStrict(env, counters.micros),
         ctx.sumDailyCountersStrict(env, `ai_voice_micros_${side}:`, windows.day, windows.day),
-        ctx.readDailyCounter(env, counters.ms),
+        ctx.readDailyCounterStrict(env, counters.ms),
       ]);
     } else {
       // Own-funded: both counters are plain point reads, so they ride
-      // one IN statement where the wiring offers the plural.
-      [studentMicros, voiceMsToday] = await readDailyCountersFor(ctx, env, [counters.micros, counters.ms]);
+      // one IN statement where the wiring offers the plural. Strict
+      // like the instance side: the minute ceiling binds either way.
+      [studentMicros, voiceMsToday] = await readDailyCountersStrictFor(ctx, env, [counters.micros, counters.ms]);
       instanceMicros = 0;
     }
   } catch {
@@ -238,10 +240,17 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   // Minutes are the student's day whichever key paid: counting only
   // this funding side's counter let a student spend the day twice by
   // alternating keys. The other side's minutes join the total.
-  voiceMsToday += await ctx.readDailyCounter(
-    env,
-    voiceCounters(funding === "instance" ? "student" : "instance", userId).ms,
-  ).catch(() => 0);
+  try {
+    voiceMsToday += await ctx.readDailyCounterStrict(
+      env,
+      voiceCounters(funding === "instance" ? "student" : "instance", userId).ms,
+    );
+  } catch {
+    return ctx.json(
+      { error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true },
+      503, origin, log,
+    );
+  }
 
   const priceMicrosPerMin = voice.priceMicrosPerMin;
 
