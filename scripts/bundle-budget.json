@@ -1,0 +1,193 @@
+{
+  "comment": "Per-route first-load JS budget (gzip bytes), judged by scripts/audit-bundle-budget.mjs after `npm run build`. budgetGzipBytes is measuredGzipBytes plus headroom (5% or 10 KiB, whichever is larger, rounded up to a KiB). Regenerate with `npm run audit:bundle-budget -- --write` after a build, and review every number that moved.",
+  "routes": {
+    "/": {
+      "measuredGzipBytes": 500000,
+      "budgetGzipBytes": 525312
+    },
+    "/_not-found": {
+      "measuredGzipBytes": 373613,
+      "budgetGzipBytes": 393216
+    },
+    "/404": {
+      "measuredGzipBytes": 373613,
+      "budgetGzipBytes": 393216
+    },
+    "/admin": {
+      "measuredGzipBytes": 451030,
+      "budgetGzipBytes": 474112
+    },
+    "/admin/access": {
+      "measuredGzipBytes": 455740,
+      "budgetGzipBytes": 479232
+    },
+    "/admin/analytics": {
+      "measuredGzipBytes": 469913,
+      "budgetGzipBytes": 493568
+    },
+    "/admin/audit": {
+      "measuredGzipBytes": 463923,
+      "budgetGzipBytes": 487424
+    },
+    "/admin/billing": {
+      "measuredGzipBytes": 450944,
+      "budgetGzipBytes": 474112
+    },
+    "/admin/cards": {
+      "measuredGzipBytes": 451806,
+      "budgetGzipBytes": 475136
+    },
+    "/admin/cohorts": {
+      "measuredGzipBytes": 464526,
+      "budgetGzipBytes": 488448
+    },
+    "/admin/content": {
+      "measuredGzipBytes": 451456,
+      "budgetGzipBytes": 474112
+    },
+    "/admin/content/raw": {
+      "measuredGzipBytes": 451688,
+      "budgetGzipBytes": 475136
+    },
+    "/admin/curriculum": {
+      "measuredGzipBytes": 485430,
+      "budgetGzipBytes": 509952
+    },
+    "/admin/dashboard": {
+      "measuredGzipBytes": 453003,
+      "budgetGzipBytes": 476160
+    },
+    "/admin/email": {
+      "measuredGzipBytes": 454500,
+      "budgetGzipBytes": 478208
+    },
+    "/admin/exams": {
+      "measuredGzipBytes": 528177,
+      "budgetGzipBytes": 555008
+    },
+    "/admin/export": {
+      "measuredGzipBytes": 494114,
+      "budgetGzipBytes": 519168
+    },
+    "/admin/health": {
+      "measuredGzipBytes": 450847,
+      "budgetGzipBytes": 474112
+    },
+    "/admin/mcp-authorize": {
+      "measuredGzipBytes": 453655,
+      "budgetGzipBytes": 477184
+    },
+    "/admin/notifications": {
+      "measuredGzipBytes": 475254,
+      "budgetGzipBytes": 499712
+    },
+    "/admin/pipeline": {
+      "measuredGzipBytes": 454079,
+      "budgetGzipBytes": 477184
+    },
+    "/admin/question-flags": {
+      "measuredGzipBytes": 469796,
+      "budgetGzipBytes": 493568
+    },
+    "/admin/review": {
+      "measuredGzipBytes": 635833,
+      "budgetGzipBytes": 667648
+    },
+    "/admin/settings": {
+      "measuredGzipBytes": 495576,
+      "budgetGzipBytes": 521216
+    },
+    "/admin/tickets": {
+      "measuredGzipBytes": 484594,
+      "budgetGzipBytes": 508928
+    },
+    "/admin/users": {
+      "measuredGzipBytes": 479916,
+      "budgetGzipBytes": 504832
+    },
+    "/c/shared": {
+      "measuredGzipBytes": 499984,
+      "budgetGzipBytes": 525312
+    },
+    "/c/shared/s/shared": {
+      "measuredGzipBytes": 499984,
+      "budgetGzipBytes": 525312
+    },
+    "/cram": {
+      "measuredGzipBytes": 464966,
+      "budgetGzipBytes": 488448
+    },
+    "/flashcards": {
+      "measuredGzipBytes": 537918,
+      "budgetGzipBytes": 565248
+    },
+    "/ink-preview": {
+      "measuredGzipBytes": 483313,
+      "budgetGzipBytes": 507904
+    },
+    "/learn": {
+      "measuredGzipBytes": 469005,
+      "budgetGzipBytes": 492544
+    },
+    "/library": {
+      "measuredGzipBytes": 527992,
+      "budgetGzipBytes": 555008
+    },
+    "/login": {
+      "measuredGzipBytes": 416308,
+      "budgetGzipBytes": 437248
+    },
+    "/mcp-authorize": {
+      "measuredGzipBytes": 484196,
+      "budgetGzipBytes": 508928
+    },
+    "/nbme": {
+      "measuredGzipBytes": 381555,
+      "budgetGzipBytes": 401408
+    },
+    "/notes": {
+      "measuredGzipBytes": 500322,
+      "budgetGzipBytes": 526336
+    },
+    "/osce": {
+      "measuredGzipBytes": 566654,
+      "budgetGzipBytes": 595968
+    },
+    "/pdfs": {
+      "measuredGzipBytes": 476606,
+      "budgetGzipBytes": 500736
+    },
+    "/plan": {
+      "measuredGzipBytes": 470599,
+      "budgetGzipBytes": 494592
+    },
+    "/plugins": {
+      "measuredGzipBytes": 483062,
+      "budgetGzipBytes": 507904
+    },
+    "/profile": {
+      "measuredGzipBytes": 482028,
+      "budgetGzipBytes": 506880
+    },
+    "/qbank": {
+      "measuredGzipBytes": 650469,
+      "budgetGzipBytes": 683008
+    },
+    "/qbank/history": {
+      "measuredGzipBytes": 483076,
+      "budgetGzipBytes": 507904
+    },
+    "/settings": {
+      "measuredGzipBytes": 472543,
+      "budgetGzipBytes": 496640
+    },
+    "/study-tracker": {
+      "measuredGzipBytes": 504907,
+      "budgetGzipBytes": 530432
+    },
+    "/videos": {
+      "measuredGzipBytes": 465333,
+      "budgetGzipBytes": 489472
+    }
+  }
+}

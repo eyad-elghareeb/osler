@@ -152,6 +152,27 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # The two gates that judge the same built output, after the report so
+      # a failure here still leaves the numbers and the artifact above in
+      # the log. Neither can run in prebuild: both read out/, which only
+      # exists once the build step has finished.
+      #
+      # Heavy libraries (charts, video, EPUB, peer sync, the markdown
+      # editor, the PDF reader and exporter, maths rendering, the drawing
+      # editor) must stay on-demand chunks. This audit existed as a script
+      # no job ran, which is the same as not having it.
+      - name: Heavy libraries stay out of first load
+        run: npm run audit:heavy-libs
+
+      # Every route's first-load JS against its checked-in budget in
+      # scripts/bundle-budget.json: over budget, a new route with no
+      # entry, and an entry whose route is gone all fail. Raising a
+      # budget is a reviewed part of the change that moved the number
+      # (`npm run build && npm run audit:bundle-budget -- --write`, then
+      # read the diff), not a reflex to make this step green.
+      - name: First-load JS within budget
+        run: npm run audit:bundle-budget
+
   # Worker-only hosting, verified by serving the real build rather than by
   # reading it. `check-built-config.mjs` proves the artifact carries the baked
   # config and not the config document; this proves the Worker can *serve* that
