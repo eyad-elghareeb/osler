@@ -81,11 +81,14 @@ export async function readHandoffUser(
 
 /**
  * Stamp an address verified (keeping an earlier stamp) and answer
- * with the fresh user row, in one statement. Completing a login code
- * proves the mailbox, which is the same thing a Google link proves.
- * A failed stamp falls back to the re-read the route always did, and
- * then to the row the caller already holds — verification stamping
- * must never block the sign-in it follows.
+ * with the fresh user row, in one statement. The caller decides
+ * whether mailbox proof alone may stamp: it must not while the
+ * account holds a password set before that proof, or a
+ * pre-registered account's attacker-chosen password would be
+ * activated by the mailbox owner's code sign-in (round 8). A failed
+ * stamp falls back to the re-read the route always did, and then to
+ * the row the caller already holds — verification stamping must
+ * never block the sign-in it follows.
  */
 export async function markEmailVerified(
   db: D1Database,
@@ -143,15 +146,22 @@ export async function availableGoogleUsername(
  * holds; one LEFT JOIN answers both, and a deleted account answers
  * `current_email: null` — the same "different address" refusal the
  * second read produced. An unknown, spent or expired token answers
- * null, as before.
+ * null, as before. The account's password state rides along: the
+ * confirm route must know whether a password set before mailbox
+ * proof would be activated by the stamp (round 8).
  */
 export async function readEmailVerifyToken(
   db: D1Database,
   tokenHash: string,
   nowMs: number,
-): Promise<{ id: string; user_id: string; email: string | null; current_email: string | null } | null> {
+): Promise<{
+  id: string; user_id: string; email: string | null; current_email: string | null;
+  has_password: number | null; email_verified_at: number | null;
+  password_hash: string | null; password_salt: string | null;
+} | null> {
   return await db.prepare(
-    `SELECT t.id, t.user_id, t.email, u.email AS current_email
+    `SELECT t.id, t.user_id, t.email, u.email AS current_email,
+            u.has_password, u.email_verified_at, u.password_hash, u.password_salt
        FROM email_verify_tokens t
        LEFT JOIN users u ON u.id = t.user_id
       WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > ?`,

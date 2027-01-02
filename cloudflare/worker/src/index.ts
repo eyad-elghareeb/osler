@@ -3033,11 +3033,21 @@ export default {
         if (!user) return refused;
         const spent = await spendLoginCode(env.DB, { userId: user.id, purpose: "login", code, nowMs: now() });
         if (!spent.ok) return refused;
-        // Completing the code proves the mailbox, which is the same thing a
-        // Google link proves — so an address that was never verified is
-        // verified now. That is what lets a student whose first verification
-        // mail went to spam get in without an operator resetting anything.
-        const fresh = await markEmailVerified(env.DB, user, now());
+        // Completing the code proves the mailbox, so a passwordless
+        // account's address is verified now — that is what lets a student
+        // whose first verification mail went to spam get in without an
+        // operator resetting anything. But while the account holds a
+        // password set before mailbox proof, the stamp would activate
+        // that password: an account pre-registered with someone else's
+        // email and an attacker-chosen password would become the
+        // attacker's the moment the mailbox owner signed in by code
+        // (the same merge the Google door refuses). The owner still
+        // gets their session; verification completes only when the
+        // password is proven with the link, or replaced through a
+        // mailbox reset.
+        const fresh = Number(user.has_password) === 1 && user.email_verified_at == null
+          ? user
+          : await markEmailVerified(env.DB, user, now());
         const session = await issueSessionWithRefresh(fresh, env, request.headers.get("user-agent"));
         adminPush(ctx, env, "userLogin", {
           cohortId: fresh.cohort_id ?? null, subjectUserId: fresh.id, excludeUserId: fresh.id,
@@ -3206,7 +3216,13 @@ export default {
           // the compensation below re-opens the reset link for a retry.
           await revokeApiTokens(env.DB, row.user_id, now());
           await env.DB.batch([
-            env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
+            // The reset link proves the mailbox and the new password is
+            // chosen by whoever holds it, so both proofs arrive together:
+            // stamp the address verified (keeping an earlier stamp). For
+            // a pre-registered account this is the owner's way in — the
+            // password set before mailbox proof is replaced, not
+            // activated, and no second verification step remains.
+            env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, email_verified_at = CASE WHEN email IS NOT NULL THEN COALESCE(email_verified_at, ?) ELSE email_verified_at END, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), now(), row.user_id),
             env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
             env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
           ]);
@@ -3265,15 +3281,49 @@ export default {
         if (!currentEmail || !tokenEmail || currentEmail !== tokenEmail) {
           return json({ error: "This verification link was issued for a different email address" }, 400, origin, log);
         }
+        // A password set before mailbox proof must not be activated by
+        // the mailbox alone: an account pre-registered with someone
+        // else's email would become the registrant's the moment the
+        // owner clicked this link (the same merge the Google door
+        // refuses). While the address is unverified and the account
+        // holds a password, confirming takes that password too — the
+        // legitimate registrant knows it; the mailbox owner of a
+        // pre-registered account does not, and can instead replace it
+        // through a mailbox reset. The token is not spent on refusal,
+        // so the owner can retry; guessing is bounded by this route's
+        // rate limit and the password hash cost.
+        const passwordProofRequired = Number(row.has_password) === 1 && row.email_verified_at == null;
+        if (passwordProofRequired) {
+          const presented = typeof body.password === "string" ? body.password : "";
+          if (!presented || !(await passwordMatches(presented, row.password_salt ?? "", row.password_hash ?? ""))) {
+            return json({
+              error: presented
+                ? "That password does not match this account"
+                : "Enter your account password to confirm this email address",
+              code: "verify_password_required",
+            }, 401, origin, log);
+          }
+        }
         // Self-validating writes: if the address changed between the check
         // above and here, or another request spent the token first, the
         // guarded UPDATE touches no row and we refuse instead of stamping a
         // different (possibly attacker-controlled) address as verified.
+        // When a password was proven, the stamp is guarded on that exact
+        // credential still being current, and the token spend on the
+        // account still matching — a racing reset cannot be stamped over,
+        // and a refused stamp does not burn the link.
         const applied = await env.DB.batch([
-          env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email = ? COLLATE NOCASE")
-            .bind(now(), row.user_id, tokenEmail),
-          env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL")
-            .bind(now(), row.id),
+          passwordProofRequired
+            ? env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email = ? COLLATE NOCASE AND password_hash = ? AND password_salt = ?")
+              .bind(now(), row.user_id, tokenEmail, row.password_hash, row.password_salt)
+            : env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email = ? COLLATE NOCASE")
+              .bind(now(), row.user_id, tokenEmail),
+          passwordProofRequired
+            ? env.DB.prepare(`UPDATE email_verify_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL
+                AND EXISTS (SELECT 1 FROM users WHERE id = ? AND email = ? COLLATE NOCASE AND password_hash = ? AND password_salt = ?)`)
+              .bind(now(), row.id, row.user_id, tokenEmail, row.password_hash, row.password_salt)
+            : env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL")
+              .bind(now(), row.id),
         ]);
         if ((applied[0]?.meta?.changes ?? 0) < 1 || (applied[1]?.meta?.changes ?? 0) < 1) {
           return json({ error: "This verification link is invalid or expired" }, 400, origin, log);

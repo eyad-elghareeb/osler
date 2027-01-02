@@ -59,6 +59,18 @@ pre-clear downloads from repopulating the cache), and cache-size
 reporting sizes entries in bounded parallel so a large library no longer
 outlives the Settings stats window.
 
+### A verification click no longer activates a stranger's password
+
+An account registered with someone else's email address and an
+attacker-chosen password sat unverified, its password login gated —
+until the mailbox owner clicked the verification link or signed in
+with a mailed code. Either act stamped the address verified and
+switched the attacker's password on. Confirming a verification link
+for an unverified password account now also asks for that account
+password, a login code signs the mailbox owner in without verifying
+the address while such a password exists, and a mailbox password
+reset verifies the address as it replaces the password. Passwordless
+accounts verify from the link or code exactly as before.
 
 ### Paid no-select now covers choices and the alternate player
 

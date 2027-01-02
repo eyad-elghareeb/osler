@@ -1561,8 +1561,12 @@ export async function requestEmailVerify(email: string, turnstileToken?: string)
   return request<{ verifySent: boolean }>("/v1/auth/verify/request", { method: "POST", body: JSON.stringify({ email, turnstileToken }) });
 }
 
-export async function confirmEmailVerify(token: string): Promise<{ ok: boolean; verified: boolean }> {
-  return request<{ ok: boolean; verified: boolean }>("/v1/auth/verify/confirm", { method: "POST", body: JSON.stringify({ token }) });
+export async function confirmEmailVerify(token: string, password?: string): Promise<{ ok: boolean; verified: boolean }> {
+  // While the address is unverified and the account holds a password,
+  // the server also asks for that password (401 verify_password_required):
+  // the mailbox alone must not activate a password set before mailbox
+  // proof. The login screen prompts and retries with it.
+  return request<{ ok: boolean; verified: boolean }>("/v1/auth/verify/confirm", { method: "POST", body: JSON.stringify({ token, password }) });
 }
 
 export async function logoutCloudAccount(session: CloudSession | null): Promise<void> {

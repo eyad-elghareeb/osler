@@ -158,6 +158,43 @@ function enumField(
 }
 
 /**
+ * A site link field (`githubRepo`, `url`): empty means unset, anything
+ * else must be an http(s) URL without credentials. These strings reach
+ * an `<a href>` in every student's Settings, so a `javascript:` or
+ * `data:text/html` spelling stored here — by a mistaken paste, an
+ * imported config, or an MCP write — would execute in the reader's
+ * session on click. Judged on the parsed URL, which is also how the
+ * browser reads the href (tabs/newlines inside a scheme are stripped
+ * by the URL parser, so `java\tscript:` parses as that scheme and
+ * refuses here, not just the plain spelling).
+ */
+function siteLinkField(site: ConfigRecord, field: string, errors: Errors): void {
+  const value = site[field];
+  if (value === undefined || value === null || value === "") return;
+  if (typeof value !== "string") return; // stringFields already named it
+  let url: URL | null = null;
+  try { url = new URL(value.trim()); } catch { /* refused below */ }
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
+    errors.push(`site.${field} must be an http(s) URL without credentials, or empty`);
+  }
+}
+
+/**
+ * The support address reaches a `mailto:` href verbatim, so it must be
+ * one plain address: a value carrying `?subject=`/`&cc=` would smuggle
+ * mail headers into every student's mail client, and whitespace or a
+ * second `@` is not an address the panel can mean. Empty means unset.
+ */
+function supportEmailField(site: ConfigRecord, errors: Errors): void {
+  const value = site.supportEmail;
+  if (value === undefined || value === null || value === "") return;
+  if (typeof value !== "string") return; // stringFields already named it
+  if (!/^[A-Za-z0-9.!#$%'*+\-/^_`{|}~]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(value.trim())) {
+    errors.push("site.supportEmail must be a single email address, or empty");
+  }
+}
+
+/**
  * The public sections, typed. Only known fields are checked (see the
  * module header); `engines` is already covered whole by
  * `validateInstanceConfig`, including unknown engine ids.
@@ -171,6 +208,9 @@ function validatePublicSections(raw: ConfigRecord, errors: Errors): void {
   const site = section(raw, "site", errors);
   if (site) {
     stringFields("site", site, ["name", "shortName", "tagline", "githubRepo", "organisation", "supportEmail", "url"], errors);
+    siteLinkField(site, "githubRepo", errors);
+    siteLinkField(site, "url", errors);
+    supportEmailField(site, errors);
   }
 
   // `engines` shape/ids/enabled/label/singular are validateInstanceConfig's;
@@ -309,6 +349,24 @@ export function validateConfigDocument(raw: unknown): ConfigVerdict {
       return {
         ok: false,
         errors: ["Invalid worker.ai.gatewayUrl: use a public https URL without credentials"],
+        code: "invalid_gateway_url",
+      };
+    }
+  }
+
+  // defaults.ai.gatewayUrl is the same key-routing field one door over:
+  // the browser-direct Gemini base every student's own key is sent to
+  // (gemini-url.ts). It was only type-checked, so a private, plain-http,
+  // credential-carrying or query-smuggling base saved cleanly here
+  // while its worker twin refused — the two spellings of one
+  // destination must answer to the one rule.
+  const defaultsAi = isConfigRecord(raw.defaults) ? raw.defaults.ai : undefined;
+  const defaultsGatewayUrl = isConfigRecord(defaultsAi) ? defaultsAi.gatewayUrl : undefined;
+  if (defaultsGatewayUrl !== undefined && defaultsGatewayUrl !== null && defaultsGatewayUrl !== "") {
+    if (typeof defaultsGatewayUrl !== "string" || !validGatewayBaseUrl(defaultsGatewayUrl.trim()).ok) {
+      return {
+        ok: false,
+        errors: ["Invalid defaults.ai.gatewayUrl: use a public https URL without credentials"],
         code: "invalid_gateway_url",
       };
     }

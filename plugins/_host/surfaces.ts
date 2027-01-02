@@ -236,7 +236,12 @@ export async function runSurfaceAction(
   }
   const result = await runPluginAction(pluginId, actionId, {
     surface: options.surface,
-    ...(options.selection ? { selection: options.selection.slice(0, 1000) } : {}),
+    // The cap can split a surrogate pair; a lone half breaks
+    // encodeURIComponent downstream (the translate widget) and
+    // stores as a replacement character everywhere else.
+    ...(options.selection
+      ? { selection: options.selection.slice(0, 1000).replace(/([\uD800-\uDBFF][\uDC00-\uDFFF])|[\uD800-\uDFFF]/g, "$1") }
+      : {}),
     ...(options.packUid ? { packUid: options.packUid } : {}),
     ...(options.questionRef ? { questionRef: options.questionRef } : {}),
   }, confirm);

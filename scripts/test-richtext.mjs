@@ -81,6 +81,13 @@ eq(render("![A](https://cdn.test/a.png)"), img("https://cdn.test/a.png", "A"), "
 eq(render("![A](/img/a.png)"), img("/img/a.png", "A"), "root-relative url untouched");
 has(render("![A](data:image/png;base64,AAA)"), "data:image/png;base64,AAA", "data:image is allowed");
 eq(render("![x](javascript:alert(1))"), ")", "a javascript: image is dropped (the regex stops at the first paren)");
+// Control-character spellings: the URL parser strips tabs/newlines and
+// leading C0 controls, so these ARE javascript:/data:text/html to the
+// browser — the scheme verdict must read the compact form.
+eq(render("![x](\u0001javascript:alert)"), "", "a control-prefixed javascript: image is dropped");
+eq(render('<img src="java\tscript:alert(1)">'), "", "a tab-split javascript: image is dropped");
+eq(render('<img src="\u0001data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">'), "", "a control-prefixed data:text/html image is dropped");
+eq(render('<img src="my image.png">'), img(packUrl("images/my image.png")), "a relative filename with spaces still resolves");
 eq(render('<img alt="A" src="ecg.png">'), img(packUrl("images/ecg.png"), "A"), "html img with an alt");
 eq(render('<img src="ecg.png">'), img(packUrl("images/ecg.png")), "html img without an alt");
 eq(render("![A](ecg.png)", { resolveAsset: () => null }), "", "resolveAsset returning null drops the image");

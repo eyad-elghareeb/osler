@@ -30,8 +30,14 @@ export async function googleTranslate(
   target: GoogleTranslateTarget,
   signal?: AbortSignal,
 ): Promise<string> {
+  // Truncation can split a surrogate pair (an emoji straddling the
+  // cap, or one already split by the host's selection cap): a lone
+  // surrogate makes encodeURIComponent throw URIError and the whole
+  // translation fails. Drop unpaired halves before encoding.
+  const capped = text.slice(0, GOOGLE_TRANSLATE_MAX_CHARS)
+    .replace(/([\uD800-\uDBFF][\uDC00-\uDFFF])|[\uD800-\uDFFF]/g, "$1");
   const url = "https://translate.googleapis.com/translate_a/single"
-    + `?client=gtx&sl=auto&tl=${target}&dt=t&q=${encodeURIComponent(text.slice(0, GOOGLE_TRANSLATE_MAX_CHARS))}`;
+    + `?client=gtx&sl=auto&tl=${target}&dt=t&q=${encodeURIComponent(capped)}`;
   const response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer" });
   if (!response.ok) throw new Error(`google-translate ${response.status}`);
   const parsed = parseGoogleTranslateResponse(await response.json());
