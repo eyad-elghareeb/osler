@@ -2261,6 +2261,7 @@ the tall-Abs/sqrt-fraction integrand vertical faces. Still not
 whole-device 100% parity. WASM rebuilt under its
 content-hashed name (sha256 b02aec70520c...), plugin version
 1.3.9.
+
 ## Round 8 lane B render faces (2027-01-02)
 
 The three render residuals left by the lane B section above were
@@ -2314,6 +2315,7 @@ ROM computes (tall exact CMPLX, angle-fraction `=`) can leave
 the final frame pre-result even when the settle scan matches;
 unprobed combinations, timing, contrast and sound remain
 unmeasured. Still not whole-device 100% parity.
+
 ## Round 9 lane C render faces (2027-01-02)
 
 Scope: the round 8 lane C residuals — fraction-first template
@@ -2355,3 +2357,28 @@ and S⇔D cycles small/wide decimal instead of exact
 not whole-device 100% parity. WASM rebuilt under its
 content-hashed name (sha256 363d1298d3aa...), plugin
 version 1.3.9.
+
+## Round 9 integration (2027-01-02)
+
+Lanes A (TABLE/integral/log faces), B (CMPLX tall/angle/S-D
+wrap) and C (linear entry, Fix/Norm) integrated on the
+round-8 base: denominator sequences unioned (18 + 16 + 30 new,
+regenerated deterministically), frame/manual corpora unioned,
+and the one semantic conflict resolved in lane B's favour —
+its removal of the misread S-D polar-overlay state stands, and
+lane C's result-form reset no longer touches that removed
+state. One WASM rebuilt for the integrated engine under its
+content-hashed name (sha256 5308aa568821...), plugin version
+1.3.9; the three lane WASM assets are gone.
+
+Full black-box harness on the integrated build: **676 total,
+548 exact, 34 blink-only, 94 AC Break, 0 settled diffs**
+(settled denominator 582). Frame corpus 1176 cases, 1175
+exact on a single render with one 12-dot cursor-blink phase
+(MAX_TOTAL_DOT_DIFF 12). Residuals, documented not hidden:
+lane A's derivative-fraction ▼ face and tall-Abs/sqrt-fraction
+integrand vertical faces; lane C's STAT/MATRIX small-band
+decimal S-D cycle for fraction-template results; AC-Break
+sequences pin no settled frame; unprobed combinations,
+timing, contrast and sound remain unmeasured. Still not
+whole-device 100% parity.

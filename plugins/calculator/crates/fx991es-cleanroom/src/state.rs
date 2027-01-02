@@ -511,7 +511,6 @@ impl Calc {
             ResultForm::Decimal
         };
         self.sd_wrap = false;
-        self.sd_polar_re = false;
     }
     fn clear_result(&mut self) {
         self.result = None;
