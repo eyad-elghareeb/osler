@@ -106,7 +106,7 @@ export function EmailAdmin() {
         title={t("admin.email.loadFailed")}
         description={error ?? t("admin.email.loadFailed")}
         actions={
-          <Button size="sm" variant="outline" onClick={() => { haptic("selection"); void load(); }}>
+          <Button size="sm" variant="outline" className="min-h-11 sm:min-h-9" onClick={() => { haptic("selection"); void load(); }}>
             <RefreshCw className="me-1.5 size-3.5" />
             {t("common.refresh")}
           </Button>
@@ -133,11 +133,9 @@ export function EmailAdmin() {
     <div className="space-y-5">
       {/* Provider status */}
       <div className="rounded-xl border border-border bg-card p-4">
-        <div className="flex items-center justify-between gap-2">
-          <SectionHeading icon={Mail}>
-            {t("admin.email.providerTitle")}
-          </SectionHeading>
-          {data.provider.ready ? (
+        <SectionHeading
+          icon={Mail}
+          actions={data.provider.ready ? (
             <span className="inline-flex items-center gap-1 text-xs text-success">
               <CheckCircle2 className="size-3.5" />
               {t("admin.email.configured")}
@@ -148,7 +146,9 @@ export function EmailAdmin() {
               {t("admin.email.notConfigured")}
             </span>
           )}
-        </div>
+        >
+          {t("admin.email.providerTitle")}
+        </SectionHeading>
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
           <div className="flex justify-between sm:block">
             <dt className="text-muted-foreground">{t("admin.email.mode")}</dt>
@@ -213,30 +213,38 @@ export function EmailAdmin() {
       </div>
 
       {/* Delivery log */}
-      <div className="rounded-xl border border-border bg-card p-4">
-        <div className="flex items-center justify-between">
-          <SectionHeading>{t("admin.email.logTitle")}</SectionHeading>
-          <Button variant="ghost" size="sm" onClick={() => { haptic("light"); void load(); }}>
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-            {t("common.refresh")}
-          </Button>
+      {/* The log table sits flush in its card — no bordered box nested
+          inside a bordered card. Heading, table and privacy note are
+          divided rows of one surface. */}
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
+        <div className="px-4 pt-4">
+          <SectionHeading
+            actions={(
+              <Button variant="ghost" size="sm" className="min-h-11 sm:min-h-9" onClick={() => { haptic("light"); void load(); }}>
+                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+                {t("common.refresh")}
+              </Button>
+            )}
+          >
+            {t("admin.email.logTitle")}
+          </SectionHeading>
         </div>
         {data.log.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-8 text-center">{t("admin.email.logEmpty")}</p>
+          <EmptyState icon={Mail} title={t("admin.email.logEmpty")} className="py-8" />
         ) : (
           <>
             {/* The log is the one unbounded list in admin — a year of sends
                 rendered every row at once. Page it client-side; the newest
                 entries are the ones an admin opens this page for. */}
-            <div className="overflow-x-auto osler-scroll-x rounded-lg border border-border">
+            <div className="overflow-x-auto osler-scroll-x border-t border-border">
               <table className="osler-table w-full min-w-[36rem] text-xs">
                 <thead>
                   <tr>
-                    <th className="font-medium">{t("admin.email.col.when")}</th>
-                    <th className="font-medium">{t("admin.email.col.to")}</th>
-                    <th className="font-medium">{t("admin.email.col.subject")}</th>
-                    <th className="font-medium">{t("admin.email.col.provider")}</th>
-                    <th className="font-medium">{t("admin.email.col.status")}</th>
+                    <th scope="col" className="font-medium">{t("admin.email.col.when")}</th>
+                    <th scope="col" className="font-medium">{t("admin.email.col.to")}</th>
+                    <th scope="col" className="font-medium">{t("admin.email.col.subject")}</th>
+                    <th scope="col" className="font-medium">{t("admin.email.col.provider")}</th>
+                    <th scope="col" className="font-medium">{t("admin.email.col.status")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -263,7 +271,7 @@ export function EmailAdmin() {
               </table>
             </div>
             {logTotalPages > 1 && (
-              <div className="mt-3 flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 px-4 py-3">
                 <span className="text-xs text-muted-foreground">
                   {t("admin.email.logPage", { page: String(logPageIdx + 1), total: String(logTotalPages) })}
                 </span>
@@ -293,7 +301,7 @@ export function EmailAdmin() {
             )}
           </>
         )}
-        <p className="mt-3 text-2xs text-muted-foreground">{t("admin.email.privacyNote")}</p>
+        <p className="border-t border-border px-4 py-3 text-2xs text-muted-foreground">{t("admin.email.privacyNote")}</p>
       </div>
     </div>
   );

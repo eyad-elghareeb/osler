@@ -255,7 +255,7 @@ export function NotificationsAdmin() {
       <OptInBlock
         icon={Megaphone}
         title={t("admin.nav.notifications")}
-        busy={items === null}
+        busy={primed && items === null}
         failed={primed}
         onAction={() => (primed ? load() : setPrimed(true))}
       />

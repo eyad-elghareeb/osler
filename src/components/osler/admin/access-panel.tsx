@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { dateLocale } from "@/lib/osler/i18n";
-import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
+import { EmptyState, LoadingState, SectionHeading } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import {
@@ -81,7 +81,7 @@ function CodeCard({ code, onDismiss }: { code: string; onDismiss: () => void }) 
   }, [code, t, toast]);
 
   return (
-    <div className="rounded-lg border border-primary/30 bg-primary/5 p-4">
+    <div className="rounded-xl border border-primary/30 bg-primary-soft p-4">
       <div className="flex items-start gap-3">
         <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
         <div className="min-w-0 flex-1">
@@ -99,13 +99,13 @@ function CodeCard({ code, onDismiss }: { code: string; onDismiss: () => void }) 
               className="font-mono tracking-wider"
               aria-label={t("admin.access.codeOnce")}
             />
-            <Button type="button" variant="outline" size="sm" onClick={() => void copy()} className="shrink-0 gap-1.5">
+            <Button type="button" variant="outline" size="sm" onClick={() => void copy()} className="h-11 shrink-0 gap-1.5 sm:h-8">
               {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
               {copied ? t("admin.access.copied") : t("admin.access.copy")}
             </Button>
           </div>
         </div>
-        <Button type="button" variant="ghost" size="icon" onClick={onDismiss} aria-label={t("admin.access.dismiss")}>
+        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 sm:size-9" onClick={onDismiss} aria-label={t("admin.access.dismiss")}>
           <X className="h-4 w-4" aria-hidden />
         </Button>
       </div>
@@ -287,7 +287,7 @@ export function AccessPanel() {
         icon={ShieldAlert}
         title={t("admin.access.errorTitle")}
         description={error}
-        actions={<Button variant="outline" onClick={() => void load()}>{t("admin.access.retry")}</Button>}
+        actions={<Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => void load()}>{t("admin.access.retry")}</Button>}
       />
     );
   }
@@ -320,7 +320,7 @@ export function AccessPanel() {
           </p>
         ) : null}
         {preview?.settings.guestRenewalDays !== undefined ? (
-          <div className="mt-3 rounded-lg border border-border bg-muted/30 p-3">
+          <div className="mt-3 rounded-xl bg-muted/40 p-3.5">
             <p className="text-sm font-medium">
               {t("admin.access.guestRenewal.label", {
                 n: preview.settings.guestRenewalDays ?? GUEST_RENEWAL_DEFAULT_DAYS,
@@ -349,9 +349,10 @@ export function AccessPanel() {
           the student only — it does not move them. The list is whatever the
           Worker scoped to this admin; no client-side filtering by cohort. */}
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold">{t("admin.access.semesterRequests.title")}</h2>
-          {semesterRequests.length > 0 ? (
+        <SectionHeading
+          className="mb-0"
+          icon={GraduationCap}
+          actions={semesterRequests.length > 0 ? (
             <Badge
               variant="outline"
               className="border-warning/30 bg-warning-soft text-warning tabular-nums"
@@ -359,8 +360,10 @@ export function AccessPanel() {
             >
               {semesterRequests.length}
             </Badge>
-          ) : null}
-        </div>
+          ) : undefined}
+        >
+          {t("admin.access.semesterRequests.title")}
+        </SectionHeading>
         <p className="text-sm text-muted-foreground">{t("admin.access.semesterRequests.hint")}</p>
         {semesterError ? (
           <EmptyState
@@ -389,7 +392,7 @@ export function AccessPanel() {
             description={t("admin.access.semesterRequests.emptyHint")}
           />
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {semesterRequests.map((request) => {
               const student = request.displayName ?? request.username ?? request.email ?? request.userId ?? "—";
               const secondary = [request.username, request.email]
@@ -405,7 +408,7 @@ export function AccessPanel() {
               const target = [cohort, semester].filter(Boolean).join(" · ");
               const rowBusy = busy?.startsWith(`semester:${request.id}:`) ?? false;
               return (
-                <li key={request.id} className="osler-card--compact">
+                <li key={request.id} className="px-3.5 py-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-medium">{student}</p>
@@ -454,7 +457,7 @@ export function AccessPanel() {
 
       {/* Mint */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold">{t("admin.access.mint.title")}</h2>
+        <SectionHeading icon={KeyRound}>{t("admin.access.mint.title")}</SectionHeading>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="space-y-1.5">
             <Label htmlFor="invite-cohort">{t("admin.access.mint.cohort")}</Label>
@@ -502,7 +505,7 @@ export function AccessPanel() {
             <Input id="invite-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("admin.access.mint.notePlaceholder")} />
           </div>
         </div>
-        <Button onClick={() => void mint()} disabled={busy === "mint"} className="gap-2">
+        <Button onClick={() => void mint()} disabled={busy === "mint"} className="min-h-11 gap-2 sm:min-h-9">
           {busy === "mint" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <KeyRound className="h-4 w-4" aria-hidden />}
           {t("admin.access.mint.submit")}
         </Button>
@@ -510,21 +513,21 @@ export function AccessPanel() {
 
       {/* Invites */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold">{t("admin.access.invites.title")}</h2>
+        <SectionHeading icon={KeyRound}>{t("admin.access.invites.title")}</SectionHeading>
         {invites.length === 0 ? (
           <EmptyState icon={KeyRound} title={t("admin.access.invites.empty")} description={t("admin.access.invites.emptyHint")} />
         ) : (
           <div className="osler-card overflow-x-auto osler-scroll-x">
             <table className="w-full min-w-[34rem] text-sm">
               <thead className="bg-muted/40 text-start">
-                <tr>
-                  <th className="p-2 font-medium">{t("admin.access.col.code")}</th>
-                  <th className="p-2 font-medium">{t("admin.access.col.cohort")}</th>
-                  <th className="p-2 font-medium">{t("admin.access.col.semester")}</th>
-                  <th className="p-2 font-medium">{t("admin.access.col.uses")}</th>
-                  <th className="p-2 font-medium">{t("admin.access.col.expires")}</th>
-                  <th className="p-2 font-medium">{t("admin.access.col.status")}</th>
-                  <th className="p-2" />
+                <tr className="text-xs uppercase tracking-wider text-muted-foreground">
+                  <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.access.col.code")}</th>
+                  <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.access.col.cohort")}</th>
+                  <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.access.col.semester")}</th>
+                  <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.access.col.uses")}</th>
+                  <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.access.col.expires")}</th>
+                  <th scope="col" className="px-3 py-2.5 text-start font-medium">{t("admin.access.col.status")}</th>
+                  <th scope="col" className="px-3 py-2.5"><span className="sr-only">{t("admin.access.revoke")}</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -532,19 +535,19 @@ export function AccessPanel() {
                   const status = inviteStatus(invite, nowMs);
                   return (
                     <tr key={invite.id} className="border-t border-border">
-                      <td className="p-2 font-mono text-xs" dir="ltr" style={{ unicodeBidi: "isolate" }}>
+                      <td className="px-3 py-2.5 font-mono text-xs" dir="ltr" style={{ unicodeBidi: "isolate" }}>
                         ••••-{invite.code_hint}
                       </td>
-                      <td className="p-2" dir="ltr" style={{ unicodeBidi: "isolate" }}>{invite.cohort_id}</td>
-                      <td className="p-2" dir="ltr" style={{ unicodeBidi: "isolate" }}>{invite.semester_id ?? "—"}</td>
-                      <td className="p-2 tabular-nums">{invite.uses}/{invite.max_uses}</td>
-                      <td className="p-2 text-muted-foreground">{invite.expires_at ? formatDate(invite.expires_at, lang) : t("admin.access.never")}</td>
-                      <td className="p-2">
+                      <td className="px-3 py-2.5" dir="ltr" style={{ unicodeBidi: "isolate" }}>{invite.cohort_id}</td>
+                      <td className="px-3 py-2.5" dir="ltr" style={{ unicodeBidi: "isolate" }}>{invite.semester_id ?? "—"}</td>
+                      <td className="px-3 py-2.5 tabular-nums">{invite.uses}/{invite.max_uses}</td>
+                      <td className="px-3 py-2.5 text-muted-foreground">{invite.expires_at ? formatDate(invite.expires_at, lang) : t("admin.access.never")}</td>
+                      <td className="px-3 py-2.5">
                         <Badge variant="outline" className={STATUS_TONE[status]}>{t(`admin.access.status.${status}` as "admin.access.status.active")}</Badge>
                       </td>
-                      <td className="p-2 text-end">
+                      <td className="px-3 py-2.5 text-end">
                         {status === "active" ? (
-                          <Button variant="ghost" size="sm" onClick={() => void revoke(invite.id)} disabled={busy === invite.id}>
+                          <Button variant="ghost" size="sm" className="h-11 sm:h-8" onClick={() => void revoke(invite.id)} disabled={busy === invite.id}>
                             {t("admin.access.revoke")}
                           </Button>
                         ) : null}
@@ -560,18 +563,23 @@ export function AccessPanel() {
 
       {/* Requests */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">{t("admin.access.requests.title")}</h2>
-          <Button variant="ghost" size="sm" onClick={() => setShowHistory((v) => !v)}>
-            {showHistory ? t("admin.access.requests.pendingOnly") : t("admin.access.requests.showHistory")}
-          </Button>
-        </div>
+        <SectionHeading
+          className="mb-0"
+          icon={Mail}
+          actions={(
+            <Button variant="ghost" size="sm" className="min-h-11 sm:min-h-9" aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)}>
+              {showHistory ? t("admin.access.requests.pendingOnly") : t("admin.access.requests.showHistory")}
+            </Button>
+          )}
+        >
+          {t("admin.access.requests.title")}
+        </SectionHeading>
         {visibleRequests.length === 0 ? (
           <EmptyState icon={Mail} title={t("admin.access.requests.empty")} description={t("admin.access.requests.emptyHint")} />
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {visibleRequests.map((req) => (
-              <li key={req.id} className="osler-card--compact">
+              <li key={req.id} className="px-3.5 py-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">{req.name}</p>
