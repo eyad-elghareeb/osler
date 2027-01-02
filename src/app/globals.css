@@ -1890,7 +1890,13 @@ button.osler-stretched-link::after {
 @media (pointer: coarse) {
   input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   textarea,
-  select {
+  select,
+  /* contenteditable is a text field to iOS too: the notes editor's
+   * ProseMirror root sits at 15px (--crepe-base-font-size), so tapping
+   * into a note auto-zoomed the page and never zoomed back out. The
+   * floor covers the editable root only; headings inside keep their
+   * em-relative sizes off the raised base. */
+  [contenteditable]:not([contenteditable="false"]) {
     /* !important: element selectors lose to Tailwind text-* utilities, and
        every raw field in the app carries one — without this the floor is
        dead code exactly where it matters. */
@@ -1905,7 +1911,8 @@ button.osler-stretched-link::after {
 @supports (-webkit-touch-callout: none) {
   input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   textarea,
-  select {
+  select,
+  [contenteditable]:not([contenteditable="false"]) {
     font-size: 16px !important;
   }
   /* Native date/time fields carry a wide intrinsic minimum on iOS and an
