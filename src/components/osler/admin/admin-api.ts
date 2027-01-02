@@ -318,6 +318,7 @@ export interface AdminSupportTicket {
 }
 
 export type TicketStatusFilter = "all" | "active" | AdminSupportTicket["status"];
+export type TicketSort = "newest" | "oldest" | "updated";
 
 export interface AdminTicketPage {
   items: AdminSupportTicket[];
@@ -918,8 +919,8 @@ export const adminApi = {
 
   // Support tickets (admin + content_admin)
   getTicketThread:   (id: string)             => req<{ tickets: AdminSupportTicket[] }>(`/v1/admin/tickets/${encodeURIComponent(id)}/thread`),
-  tickets:         (page: number, status: TicketStatusFilter, limit?: number) =>
-                                                   req<AdminTicketPage>(`/v1/admin/tickets?page=${page}${limit ? `&limit=${limit}` : ""}${status !== "all" ? `&status=${status}` : ""}`),
+  tickets:         (page: number, status: TicketStatusFilter, limit?: number, sort: TicketSort = "newest") =>
+                                                   req<AdminTicketPage>(`/v1/admin/tickets?page=${page}${limit ? `&limit=${limit}` : ""}${status !== "all" ? `&status=${status}` : ""}${sort !== "newest" ? `&sort=${sort}` : ""}`),
   updateTicket:    (id: string, patch: { status?: AdminSupportTicket["status"]; reply?: string | null; expectedVersion?: number }) =>
                                                    req<{ ticket: AdminSupportTicket | null }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "PATCH", patch)
                                                      .then((r) => { invalidateAdminBadges(); return r; }),

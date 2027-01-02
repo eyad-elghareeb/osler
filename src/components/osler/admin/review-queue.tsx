@@ -659,7 +659,8 @@ export function ReviewQueue() {
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 text-xs text-muted-foreground"
+                className="min-h-11 text-xs text-muted-foreground sm:min-h-8"
+                aria-pressed={sortNewest}
                 onClick={() => { haptic("selection"); setSortNewest((v) => !v); }}
                 title={sortNewest ? t("admin.review.sortNewest") : t("admin.review.sortOldest")}
               >
