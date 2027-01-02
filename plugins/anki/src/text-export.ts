@@ -42,12 +42,18 @@ function safeContentUrl(url: string): boolean {
 export function clozeToAnkiHtml(text: string, packPath: string): string {
   if (!text) return "";
   const clozeTokens: string[] = [];
+  // A forged `\u0000CLZ0\u0000` in the card text would duplicate the
+  // deletion in the exported field; strip token-shaped source first.
+  text = text.replace(/\u0000CLZ\d+\u0000/g, "");
   const withoutCloze = text.replace(
     /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g,
     (_full, idx: string, answer: string, hint?: string) => {
       const ans = markdownToAnkiHtml(answer, packPath);
+      // The hint is authored text like the answer: render it through the
+      // same markdown/escaping path (flashcard-render does), never splice
+      // it raw into the exported HTML field.
       const token = hint
-        ? `{{c${idx}::${ans}::${hint}}}`
+        ? `{{c${idx}::${ans}::${markdownToAnkiHtml(hint, packPath)}}}`
         : `{{c${idx}::${ans}}}`;
       clozeTokens.push(token);
       return `\u0000CLZ${clozeTokens.length - 1}\u0000`;

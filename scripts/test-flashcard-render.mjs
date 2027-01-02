@@ -85,6 +85,9 @@ const card = {
 eq(collectInlineImageSrcs(card), ["one.png", "two.png", "three.png", "four.png", "five.png"], "inline and structured images, in order, deduplicated");
 eq(collectInlineImageSrcs({}), [], "a card with no images collects nothing");
 
+// A forged CLZ token in the card text must not duplicate the deletion.
+eq(renderCloze("{{c1::answer}} \u0000CLZ0\u0000", 1, false, BASE), `${BLANK} `, "forged CLZ token does not duplicate the deletion");
+
 if (failures.length) {
   console.error(`test:flashcard-render - ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);
