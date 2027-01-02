@@ -1116,7 +1116,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("base variable A", "7 = S:RCL A MODE 4 A:A =", "7"),
     ("base variable M", "5 = M+ MODE 4 AC RCL M+ =", "5"),
     ("base shift digit eaten", "MODE 4 S:1 5 =", "5"),
-    ("verify calc relation", "MODE down 2 1 CALC 2", "1=2"),
+    ("verify calc inert", "MODE down 2 1 CALC 2", "12"),
     ("stat type switch clear memory", "MODE 3 1 1 0 = S:1 1 2", "Clear Memory?"),
     ("stat type switch confirmed", "MODE 3 1 1 0 = S:1 1 2 = AC S:1 2", "        x      y\n1 >\n2\n3"),
     ("stat type switch cancelled", "MODE 3 1 1 0 = S:1 1 2 AC", "               x\n1             10\n2 >\n3"),
@@ -1195,6 +1195,17 @@ const CASES: &[(&str, &str, &str)] = &[
     ("dist shift1 list edit del-a",
      "MODE down 3 4 1 1 1 = 2 = S:1 2 2 5 = down =", "x Ans Bpd\n1 5"),
     ("dist result off on prompt", "MODE down 3 1 0 = 1 = 0 = S:AC ON = = =", "0.3989422804"),
+    // Round 8 lane C (black-box): MATRIX menu below-the-fold
+    // Ref/Rref, ENG at a typed CALC value, CALC inert outside
+    // COMP/CMPLX, LineIO Ans retention across modes.
+    ("matrix ref", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down 1 S:4 3 ) =", "[1 2; 0 1]"),
+    ("matrix rref", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down 2 S:4 3 ) =", "[1 0; 0 1]"),
+    ("eng calc typed inert", "A:X + 1 CALC 1 2 3 4 5 ENG =", "12346"),
+    ("eng calc empty display only", "A:X + 1 CALC ENG 5 =", "6"),
+    ("cmplx calc eng is i", "MODE 2 A:X + 1 CALC ENG =", "1+i"),
+    ("basen hex calc inert", "MODE 4 pow hexA hexB CALC =", "000000AB"),
+    ("stat calc inert", "MODE 3 1 1 = AC A:X + 1 CALC 5 =", "15"),
+    ("lineio ans survives modes", "S:MODE 2 1 / 2 = MODE 2 MODE 1 Ans =", "0.5"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the

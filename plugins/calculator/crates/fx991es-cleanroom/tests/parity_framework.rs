@@ -29,6 +29,8 @@ const REQUIRED_TOPICS: &[&str] = &[
     "round8-laneA",
     // Round 8 lane B CMPLX/polar/unary fixes.
     "cmplx-unary",
+    // Round 8 lane C fixes.
+    "round8-lane-c",
 ];
 
 fn ratchet_number(key: &str) -> usize {

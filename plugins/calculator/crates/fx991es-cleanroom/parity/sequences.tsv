@@ -599,3 +599,15 @@
 8	cmplx-unary	cmplx-sci-sum-i	MODE 2 1 EXP 2 0 + 1 EXP 2 0 ENG =	CMPLX sci sum one-line compression
 8	cmplx-unary	cmplx-tiny-imag	MODE 2 1 EXP NEG 2 0 + 2 EXP NEG 2 0 ENG =	tiny components both display
 8	cmplx-unary	polar-conv-neg-im	MODE 2 3 - 4 ENG = S:2 3 =	negative angle one line
+8	round8-lane-c	matrix-menu-ref	MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down	Ref/Rref below the fold
+8	round8-lane-c	matrix-ref-entry	MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down 1 S:4 3 )	Ref(MatA) entry
+8	round8-lane-c	matrix-rref-entry	MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down 2 S:4 3 )	Rref(MatA) entry
+8	round8-lane-c	matrix-menu-shift-cancel	MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 S:4	SHIFT+4 cancels menu
+8	round8-lane-c	eng-calc-typed	A:X + 1 CALC 1 2 3 4 5 ENG	ENG inert at typed CALC value
+8	round8-lane-c	eng-calc-typed-eq	A:X + 1 CALC 1 2 3 4 5 ENG =	typed ENG does not carry to result
+8	round8-lane-c	cmplx-calc-eng-i	MODE 2 A:X + 1 CALC ENG =	ENG is i in CMPLX CALC prompt
+8	round8-lane-c	basen-hex-calc-typed	MODE 4 pow hexA hexB CALC	CALC inert on typed hex
+8	round8-lane-c	stat-calc-inert	MODE 3 1 1 = AC A:X + 1 CALC 1 2 3 4	CALC inert in STAT
+8	round8-lane-c	matrix-solve-inert	MODE 6 1 5 1 = 2 = 3 = 4 = AC A:X sq - 2 S:CALC	SOLVE inert in MATRIX, linear entry
+8	round8-lane-c	stat-linear-frac	MODE 3 1 1 = AC 1 frac 2	STAT entry is linear
+8	round8-lane-c	lineio-ans-roundtrip	S:MODE 2 1 / 2 = MODE 2 MODE 1 Ans =	Ans survives mode roundtrip

@@ -188,6 +188,13 @@ pub struct Calc {
     superscript_entered: bool,
     /// Explicit engineering exponent while ENG form shows.
     eng: Option<i32>,
+    /// LineIO result line shows Ans while typing over a result;
+    /// AC, mode entry and selecting LineIO reset it to 0 even
+    /// though Ans itself survives (black-box round 8 lane C).
+    ans_bottom: bool,
+    /// SOLVE result `=` re-prompt: no Disp indicator, unlike a
+    /// first Solve-for-X prompt showing stored X (black-box).
+    solve_reprompt: bool,
     ans: Cx,
     pre_ans: Cx,
     vars: [Cx; 9], // A B C D E F M X Y
@@ -344,7 +351,7 @@ impl Calc {
             result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, ans_rat: None, pre_ans_rat: None, ans_exact: None, pre_ans_exact: None, var_exact: [None, None, None, None, None, None, None, None, None], result_exact_value: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, sd_polar_re: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true, line_output: false, superscript_entered: false,
-            eng: None, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
+            eng: None, ans_bottom: false, solve_reprompt: false, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
             stat_kind: StatType::OneVar, stat_cells: Vec::new(), stat_cursor: (0, 0),
             stat_scroll: 0, stat_input: String::new(), stat_return_editor: false, stat_freq: false, stat_fresh_type: false, pending_stat_type: None, dist_return: 0, verify_placeholder: true,
@@ -1370,7 +1377,7 @@ impl Calc {
     const MOVE_TOKENS: &[&str] = &[
         "sinh⁻¹(", "cosh⁻¹(", "tanh⁻¹(", "sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "asinh(", "acosh(", "atanh(",
         "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log_[",
-        "log(", "ln(", "Abs(", "det(", "Trn(", "Angle(", "GCD(", "LCM(", "Pol(",
+        "log(", "ln(", "Abs(", "det(", "Trn(", "Ref(", "Rref(", "Angle(", "GCD(", "LCM(", "Pol(",
         "Rec(", "RanInt#(", "Intg(", "Int(", "Rnd(", "Not(", "Neg(",
         "arg(", "Conjg(", "P(", "Q(", "R(", "▶r∠θ", "▶a+bi", "d/dx(", "√(", "∛(", "∫(", "Σ(", "∏(",
         "\u{E051}10^", "×10^", "^(1/", "√[", "10^", "e^", "MatAns", "VctAns", "MatA",
@@ -1785,6 +1792,7 @@ impl Calc {
             self.cursor = self.expr.len();
             self.exited.clear();
             self.clear_result();
+            self.ans_bottom = true;
             if wraps { return; } // prefix already includes the function
         } else if self.overwrite && !self.math_io {
             // INS overwrite (LineIO): the typed key replaces the
@@ -2421,6 +2429,7 @@ impl Calc {
             // ◀ after a result enters editing at the end; the
             // next ◀ is the first step left.
             self.clear_result();
+            self.ans_bottom = true;
             self.hist_pos = None;
             self.exited.clear();
             self.cursor = self.expr.len();
@@ -2520,6 +2529,7 @@ impl Calc {
             // ▶ after a result enters editing at the start; the
             // next ▶ is the first step right.
             self.clear_result();
+            self.ans_bottom = true;
             self.hist_pos = None;
             self.exited.clear();
             self.cursor = 0;
@@ -3812,6 +3822,7 @@ impl Calc {
                     // root now the stored X shown on the prompt
                     // (recorded continue-solving flow).
                     96 => {
+                        self.solve_reprompt = true;
                         self.pending_solve = Some(expr);
                         self.prompt_cursor = 0;
                         self.screen = Screen::Prompt {
@@ -4300,6 +4311,7 @@ impl Calc {
         if alpha && matches!(code, 70 | 37 | 53 | 69 | 85 | 19) { return; }
         match code {
             66 => { // AC: also returns INS overwrite to insert
+                self.ans_bottom = false;
                 self.verify_placeholder = true;
                 self.expr.clear(); self.cursor = 0; self.overwrite = false;
                 self.exited.clear(); self.hist_pos = None; self.clear_result();
@@ -4473,10 +4485,19 @@ impl Calc {
                 }
             }
             6 => { // CALC / SOLVE
-                if self.mode == Mode::Verify && !alpha {
+                self.solve_reprompt = false;
+                if alpha && matches!(self.mode, Mode::Comp | Mode::Cmplx | Mode::Verify) {
+                    // ALPHA+CALC is the = key in COMP/CMPLX/VERIFY;
+                    // inert in STAT/MATRIX/VECTOR/BASE-N (black-box).
                     self.insert("=");
-                } else if matches!(self.mode, Mode::Cmplx | Mode::BaseN) && shift {
-                    // SOLVE is not available in CMPLX/BASE-N (black-box).
+                } else if !matches!(self.mode, Mode::Comp | Mode::Cmplx) {
+                    // CALC prompts only in COMP/CMPLX and SOLVE only
+                    // in COMP: in STAT/MATRIX/VECTOR/BASE-N/VERIFY
+                    // the key is inert and typing continues in the
+                    // expression (black-box round 8 lane C; hex
+                    // letters are not CALC variables either).
+                } else if self.mode == Mode::Cmplx && shift {
+                    // SOLVE is not available in CMPLX (black-box).
                 } else if shift {
                     if self.expr.is_empty() && self.result.is_none() {
                         // SOLVE on a blank entry is inert (black-box).
@@ -4502,16 +4523,10 @@ impl Calc {
                         self.solve_queue.clear();
                         self.screen = Screen::Prompt { label: "X=".into(), input: String::new(), kind: PromptKind::SolveGuess };
                     }
-                } else if alpha {
-                    self.insert("=");
                 } else {
                     // CALC: prompt for each variable in the expression
                     // (in order of first appearance), then evaluate.
-                    // In BASE-N, A-F are hex digits, not variables:
-                    // CALC on `F` evaluates instead of prompting.
-                    let vars: Vec<char> = calc_variables(&self.expr).into_iter()
-                        .filter(|v| self.mode != Mode::BaseN || !"ABCDEF".contains(*v))
-                        .collect();
+                    let vars: Vec<char> = calc_variables(&self.expr);
                     if vars.is_empty() {
                         self.equals(false);
                     } else {
@@ -5021,6 +5036,7 @@ impl Calc {
         self.verify_placeholder = true;
         self.expr.clear(); self.cursor = 0; self.overwrite = false;
         self.exited.clear(); self.hist_pos = None; self.clear_result();
+        self.ans_bottom = false;
         self.screen = Screen::Expr;
         match mode {
             Mode::Stat => { self.stat_fresh_type = true; self.open_stat_type_menu() }
@@ -5159,13 +5175,32 @@ impl Calc {
             self.insert(CONVERSIONS[idx].0);
         }
     }
-    fn menu_press(&mut self, kind: MenuKind, count: usize, code: u32) {
+    fn menu_press(&mut self, kind: MenuKind, count: usize, mut code: u32) {
         // SHIFT/ALPHA inside a menu arm and eat the next key;
-        // the menu stays (black-box MODE S:1, S:MODE S:1).
+        // the menu stays (black-box MODE S:1, S:MODE S:1),
+        // except pressing the menu's own SHIFT+digit again,
+        // which cancels it like AC (black-box round 8 lane C:
+        // SHIFT+4 in the MATRIX menu, SHIFT+1 in STAT, ...).
         if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
         if code == 23 { self.alpha = !self.alpha; self.shift = false; return; }
         if self.shift || self.alpha {
-            self.shift = false; self.alpha = false; return;
+            let opener = match kind {
+                MenuKind::StatMenu | MenuKind::StatMenuEditor => Some(0),
+                MenuKind::CmplxMenu => Some(16),
+                MenuKind::BaseWhich | MenuKind::BaseOp => Some(32),
+                MenuKind::MatrixMenu | MenuKind::MatrixMenu2
+                | MenuKind::MatrixMenuEditor => Some(1),
+                MenuKind::VectorMenu | MenuKind::VectorMenuEditor => Some(17),
+                MenuKind::VerifyOp => Some(33),
+                MenuKind::Const => Some(2),
+                MenuKind::Conv => Some(18),
+                MenuKind::Clr => Some(34),
+                _ => None,
+            };
+            let cancel = self.shift && opener == Some(code);
+            self.shift = false; self.alpha = false;
+            if !cancel { return; }
+            code = 66;
         }
         if code == 66 {
             self.const_conv_first = None;
@@ -5277,12 +5312,15 @@ impl Calc {
                 _ => {}
             }
         }
-        // MATRIX menu ▼ scrolls to a single-line Dim/Data face
-        // (black-box); ▲ returns to the full menu. Only 1/2
-        // select there.
+        // MATRIX menu ▼ scrolls to the two items below the fold,
+        // renumbered on a single line, 1:Ref 2:Rref, the rest of
+        // the menu blank below it (black-box round 8 lane C:
+        // ▼ again stays, ▲ returns to the full menu, 1/2 insert
+        // Ref(/Rref(, other digits are eaten).
         if kind == MenuKind::MatrixMenu && code == 54 {
-            self.screen = Screen::Menu { title: "1:Dim   2:Data".into(),
-                items: vec![], kind: MenuKind::MatrixMenu2 };
+            self.screen = Screen::Menu { title: "MATRIX".into(),
+                items: vec!["1:Ref".into(), "2:Rref".into()],
+                kind: MenuKind::MatrixMenu2 };
             return;
         }
         if kind == MenuKind::MatrixMenu2 && code == 39 { self.open_matrix_menu(); return; }
@@ -5387,7 +5425,15 @@ impl Calc {
                 // indicator, with decimal results except
                 // fraction-template results, which stay exact.
                 1 => self.screen = Screen::Menu { title: "Result Format?".into(), items: vec!["1:MathO".into(), "2:LineO".into()], kind: MenuKind::SetupDisplay },
-                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.line_output = true; self.exited.clear(); }
+                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.line_output = true; self.exited.clear();
+                    // Selecting LineIO clears the entry/result and
+                    // the bottom line reads 0 (black-box), unlike
+                    // switching back to MathIO, which keeps them.
+                    if matches!(self.mode, Mode::Comp | Mode::Cmplx) {
+                        self.expr.clear(); self.cursor = 0;
+                        self.clear_result(); self.hist_pos = None;
+                        self.ans_bottom = false;
+                    } }
                 3 => self.angle = Angle::Deg,
                 4 => self.angle = Angle::Rad,
                 5 => self.angle = Angle::Gra,
@@ -5640,7 +5686,12 @@ impl Calc {
             // SHIFT+4 MATRIX menu. A digit the menu does not offer
             // leaves the menu open (as the STAT type menu does),
             // rather than dropping to a blank expression.
-            MenuKind::MatrixMenu | MenuKind::MatrixMenu2 | MenuKind::MatrixMenuEditor => match digit {
+            MenuKind::MatrixMenu2 => match digit {
+                1 => self.insert("Ref("),
+                2 => self.insert("Rref("),
+                _ => self.open_matrix_menu(),
+            },
+            MenuKind::MatrixMenu | MenuKind::MatrixMenuEditor => match digit {
                 1 => self.open_matrix_which(MenuKind::MatrixDimWhich),
                 2 => self.open_matrix_which(MenuKind::MatrixDataWhich),
                 3 => self.insert("MatA"),
@@ -6677,10 +6728,24 @@ impl Calc {
             }
             return;
         }
+        // In CMPLX the ENG key is i, in a CALC prompt too
+        // (black-box round 8 lane C).
+        if code == 19 && !self.alpha && self.mode == Mode::Cmplx
+            && matches!(kind, PromptKind::CalcVar(_)
+                | PromptKind::SolveVar(_) | PromptKind::SolveGuess) {
+            self.shift = false;
+            let cur = self.prompt_cursor.min(input.len());
+            input.insert(cur, 'i');
+            self.prompt_cursor = cur + 1;
+            self.screen = Screen::Prompt { label, input, kind };
+            return;
+        }
         // ENG at a CALC/SOLVE prompt steps the stored value's
         // engineering form on the bottom line (black-box: X=0
-        // prompt ENG shows `0×10^0`).
-        if code == 19 && !self.alpha && matches!(kind,
+        // prompt ENG shows `0×10^0`), but only before anything
+        // is typed: with a typed value ENG/SHIFT+ENG are inert
+        // and the stored value stays plain (round 8 lane C).
+        if code == 19 && !self.alpha && input.is_empty() && matches!(kind,
             PromptKind::CalcVar(_) | PromptKind::SolveVar(_)
             | PromptKind::SolveGuess) {
             let var = match kind {
@@ -6824,6 +6889,10 @@ impl Calc {
                 }
             }
             PromptKind::SolveVar(var) => {
+                // Prompt ENG form is display-only for the stored
+                // value; it does not carry into the result or the
+                // next prompt (black-box round 8 lane C).
+                self.eng = None;
                 // Empty = accepts the stored value shown on the
                 // prompt; a typed value replaces it.
                 if !input.is_empty() {
@@ -6839,6 +6908,7 @@ impl Calc {
                 }
             }
             PromptKind::SolveGuess => {
+                self.eng = None;
                 // Empty = the stored X shown on the prompt is the
                 // initial value (recorded stored-X solve).
                 let guess = if input.is_empty() { self.vars[7].re } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
@@ -6870,6 +6940,7 @@ impl Calc {
                 }
             }
             PromptKind::CalcVar(var) => {
+                self.eng = None;
                 // Empty = accepts the stored value shown on the prompt.
                 if !input.is_empty() {
                     let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
@@ -7776,6 +7847,30 @@ impl Calc {
                 screen[11] |= 0x80;
             }
         }
+        if !self.math_io && matches!(self.screen, Screen::Expr)
+            && matches!(self.mode, Mode::Comp | Mode::Cmplx)
+            && self.result.is_none()
+            && (self.ans_bottom || self.expr.is_empty())
+        {
+            screen[11] |= 0x80;
+        }
+        // A CALC/SOLVE prompt showing a nonzero stored value
+        // lights Disp (black-box round 8 lane C).
+        if let Screen::Prompt { kind, .. } = &self.screen {
+            let var = match kind {
+                PromptKind::CalcVar(v) | PromptKind::SolveVar(v) => Some(*v),
+                PromptKind::SolveGuess => Some('X'),
+                _ => None,
+            };
+            if let Some(idx) = var.and_then(|v| "ABCDEFMXY".find(v)) {
+                let stored = self.vars[idx];
+                if (stored.re != 0.0 || stored.im != 0.0)
+                    && !self.solve_reprompt
+                {
+                    screen[11] |= 0x80;
+                }
+            }
+        }
         if matches!(self.screen, Screen::Menu {
             kind: MenuKind::Mode | MenuKind::Setup | MenuKind::MatrixDim
                 | MenuKind::DistType | MenuKind::BaseWhich
@@ -7994,8 +8089,19 @@ impl Calc {
         // with a small base, x⁻¹ / x² as a superscript cell, a
         // mixed fraction with no separator (13/4). Wide entry
         // scrolls in 8-dot columns like MathIO.
-        if !self.math_io && matches!(self.screen, Screen::Expr)
-            && matches!(self.mode, Mode::Comp | Mode::Cmplx)
+        // STAT/MATRIX/VECTOR calculation screens are linear
+        // even in MathIO (black-box round 8 lane C: 1/2 and
+        // X² draw flat there, Ans stays on the result line).
+        if matches!(self.screen, Screen::Expr)
+            && ((!self.math_io && matches!(self.mode, Mode::Comp | Mode::Cmplx))
+                // Typed entry only: STAT token faces and result
+                // faces keep the MathIO rendering below.
+                || (matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector)
+                    && !self.expr.is_empty() && self.result.is_none()
+                    && !["Σ", "x\u{304}", "y\u{304}", "x\u{302}", "ŷ",
+                         "minX", "maxX", "minY", "maxY", "med", "Q1", "Q3",
+                         "σ", "sx", "sy", "Reg", "▶t", "P(", "Q(", "R("]
+                        .iter().any(|t| self.expr.contains(t))))
         {
             #[derive(Clone, Copy, PartialEq)]
             enum Cell { Ch(char), SciMark, TenMark, Sup(char), SupInv }
@@ -8225,7 +8331,10 @@ impl Calc {
             }
             let result = match self.result_display() {
                 Some(text) => text.replace('/', "⌐").replace(' ', "⌐"),
-                None => self.format_cx(self.ans),
+                None if self.ans_bottom
+                    || matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector) =>
+                    self.format_cx(self.ans),
+                None => "0".into(),
             };
             let result = self.disp_text(&result);
             // LineIO complex result wraps: the real part on the

@@ -631,6 +631,23 @@ for (const [id, keys, note] of [
   ["cmplx-tiny-imag", "MODE 2 1 EXP NEG 2 0 + 2 EXP NEG 2 0 ENG =", "tiny components both display"],
   ["polar-conv-neg-im", "MODE 2 3 - 4 ENG = S:2 3 =", "negative angle one line"],
 ]) add(8, "cmplx-unary", id, keys, note);
+// Round 8 lane C: matrix menu scroll (Ref/Rref below the fold),
+// mode-roundtrip retention (LineIO Ans bottom), ENG at a typed
+// CALC value, BASE-N hex CALC face (2027-01-02).
+for (const [id, keys, note] of [
+  ["matrix-menu-ref", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down", "Ref/Rref below the fold"],
+  ["matrix-ref-entry", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down 1 S:4 3 )", "Ref(MatA) entry"],
+  ["matrix-rref-entry", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 down 2 S:4 3 )", "Rref(MatA) entry"],
+  ["matrix-menu-shift-cancel", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 S:4", "SHIFT+4 cancels menu"],
+  ["eng-calc-typed", "A:X + 1 CALC 1 2 3 4 5 ENG", "ENG inert at typed CALC value"],
+  ["eng-calc-typed-eq", "A:X + 1 CALC 1 2 3 4 5 ENG =", "typed ENG does not carry to result"],
+  ["cmplx-calc-eng-i", "MODE 2 A:X + 1 CALC ENG =", "ENG is i in CMPLX CALC prompt"],
+  ["basen-hex-calc-typed", "MODE 4 pow hexA hexB CALC", "CALC inert on typed hex"],
+  ["stat-calc-inert", "MODE 3 1 1 = AC A:X + 1 CALC 1 2 3 4", "CALC inert in STAT"],
+  ["matrix-solve-inert", "MODE 6 1 5 1 = 2 = 3 = 4 = AC A:X sq - 2 S:CALC", "SOLVE inert in MATRIX, linear entry"],
+  ["stat-linear-frac", "MODE 3 1 1 = AC 1 frac 2", "STAT entry is linear"],
+  ["lineio-ans-roundtrip", "S:MODE 2 1 / 2 = MODE 2 MODE 1 Ans =", "Ans survives mode roundtrip"],
+]) add(8, "round8-lane-c", id, keys, note);
 
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

@@ -191,7 +191,7 @@ struct Parser {
 
 const FUNCTIONS: &[&str] = &[
     "sin", "cos", "tan", "sinh", "cosh", "tanh", "sinh⁻¹", "cosh⁻¹", "tanh⁻¹", "asinh", "acosh", "atanh", "log", "ln", "Abs",
-    "GCD", "LCM", "Pol", "Rec", "RanInt#", "Intg", "Int", "Rnd", "arg", "Conjg", "det", "Trn", "Neg", "Not",
+    "GCD", "LCM", "Pol", "Rec", "RanInt#", "Intg", "Int", "Rnd", "arg", "Conjg", "det", "Trn", "Ref", "Rref", "Neg", "Not",
     "Angle",
 ];
 /// Longest-first names the editor can insert; anything else alphabetic is
@@ -219,7 +219,7 @@ const NAMES: &[&str] = &[
     "PreAns", "MatAns", "VctAns", "RanInt#", "sin⁻¹", "cos⁻¹", "tan⁻¹", "asinh", "acosh",
     "atanh", "sinh⁻¹", "cosh⁻¹", "tanh⁻¹", "sinh", "cosh", "tanh", "Conjg", "Angle", "Intg", "MatA", "MatB", "MatC", "VctA",
     "VctB", "VctC", "sin", "cos", "tan", "log", "Abs", "GCD", "LCM", "Pol", "Rec", "Ran#", "det",
-    "Trn", "Int", "Rnd", "Ans", "nCr", "nPr", "arg", "ln",
+    "Trn", "Rref", "Ref", "Int", "Rnd", "Ans", "nCr", "nPr", "arg", "ln",
     // Scientific-constant symbols (base_subscript; trailing _ = none).
     "λ_cp", "λ_cn", "atm_", "m_p", "m_n", "m_e", "m_µ", "a_0", "µ_N", "µ_B", "r_e",
     "λ_c", "γ_p", "R_∞", "µ_p", "µ_e", "µ_n", "µ_µ", "N_A", "V_m", "c_0", "c_1",

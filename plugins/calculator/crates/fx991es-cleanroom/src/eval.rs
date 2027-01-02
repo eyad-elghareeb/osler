@@ -427,6 +427,41 @@ fn dec_det(a: &[Vec<Decimal15>]) -> Result<Decimal15, String> {
     }
 }
 
+/// Row-echelon (Ref) / reduced row-echelon (Rref) form by
+/// Gauss-Jordan elimination; entries
+/// within 1e-12 of zero snap to 0.
+pub fn matrix_ref(m: &[Vec<f64>], reduced: bool) -> Vec<Vec<f64>> {
+    let rows = m.len();
+    let cols = m.first().map_or(0, |r| r.len());
+    let mut a = m.to_vec();
+    let mut pivot_row = 0;
+    for col in 0..cols {
+        if pivot_row >= rows { break; }
+        // First nonzero pivot (no magnitude swap): Ref of
+        // [[1,2],[3,4]] keeps its first row, [1 2; 0 1].
+        let mut best = pivot_row;
+        while best < rows && a[best][col].abs() < 1e-12 { best += 1; }
+        if best >= rows { continue; }
+        a.swap(pivot_row, best);
+        let piv = a[pivot_row][col];
+        for v in &mut a[pivot_row] { *v /= piv; }
+        let pivot = a[pivot_row].clone();
+        for r in 0..rows {
+            if r == pivot_row || (!reduced && r < pivot_row) { continue; }
+            let factor = a[r][col];
+            if factor != 0.0 {
+                for c in 0..cols { a[r][c] -= factor * pivot[c]; }
+            }
+        }
+        pivot_row += 1;
+    }
+    for row in &mut a {
+        for v in row.iter_mut() {
+            if v.abs() < 1e-12 { *v = 0.0; }
+        }
+    }
+    a
+}
 pub fn matrix_det(m: &[Vec<f64>]) -> Result<f64, String> {
     let n = m.len();
     if n == 0 || m.iter().any(|r| r.len() != n) { return Err("Dimension ERROR".into()); }
@@ -1036,7 +1071,7 @@ impl<'a> P<'a> {
         let a = self.args()?;
         // Matrix/vector functions take a non-scalar argument.
         match name {
-            "det" | "Trn" | "Abs" if a.len() != 1 => {
+            "det" | "Trn" | "Abs" | "Ref" | "Rref" if a.len() != 1 => {
                 return Err("Syntax ERROR".into());
             }
             "det" => return match a.into_iter().next() {
@@ -1047,6 +1082,14 @@ impl<'a> P<'a> {
                 Some(Value::Matrix(m)) => Ok(Value::Matrix(
                     (0..m.first().map_or(0, |r| r.len()))
                         .map(|j| m.iter().map(|r| r[j]).collect()).collect())),
+                _ => Err("Math ERROR".into()),
+            },
+            // Ref/Rref: the MATRIX menu's below-the-fold items
+            // (black-box round 8 lane C). The oracle interrupts
+            // their evaluation with AC Break, so the result is
+            // the textbook row-echelon / reduced form.
+            "Ref" | "Rref" => return match a.into_iter().next() {
+                Some(Value::Matrix(m)) => Ok(Value::Matrix(matrix_ref(&m, name == "Rref"))),
                 _ => Err("Math ERROR".into()),
             },
             "Abs" => return match a.into_iter().next() {

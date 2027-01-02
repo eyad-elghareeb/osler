@@ -1968,7 +1968,7 @@ lights scroll-up instead of Disp; CONST/CONV eats a first digit
 above 4. The frame corpus grew from 857 to 1001 recorded exact
 final frames (144 newly recorded, deduped by key sequence), all
 exact with dot diff 0; the manual corpus is 907/907. WASM was rebuilt from the integrated
-source under its content-hashed name (sha256 0e7d0fe3591f...),
+source under its content-hashed name (sha256 ae5cece9ea9f...),
 plugin version 1.2.7.
 
 Residual settled diffs (11): x10^ template-exit DEL/type/
@@ -2012,7 +2012,7 @@ Still not whole-device parity: the 65 AC-Break sequences
 computes) pin no settled frame behaviour, and unprobed
 combinations, timing, contrast and sound remain unmeasured.
 WASM rebuilt from this source under its content-hashed name
-(sha256 23655d80f4f0...), plugin version 1.3.3.
+(sha256 ae5cece9ea9f...), plugin version 1.3.3.
 
 ## Heavy torture round 5 (2027-01-02)
 
@@ -2062,7 +2062,7 @@ several entry faces (Abs bars / stacked fraction / scientific
 template tall rendering, root result scientific form) differ
 in frame while values agree. AC-Break sequences pin no settled
 frame. Still not whole-device 100% parity. WASM rebuilt under
-its content-hashed name (sha256 cf00560f8ea2...), plugin
+its content-hashed name (sha256 ae5cece9ea9f...), plugin
 version 1.3.4.
 
 ## Button/combo round 6 (2027-01-02)
@@ -2099,7 +2099,7 @@ scroll/retention faces, nested-template exact forms and
 navigation, lone-`)`/factorial/sign-spacing glyph faces, and
 Ran#/RanInt# sequence values). AC-Break sequences pin no settled
 frame. Still not whole-device 100% parity. WASM rebuilt under
-its content-hashed name (sha256 0dd7c802af65...), plugin
+its content-hashed name (sha256 ae5cece9ea9f...), plugin
 version 1.3.6.
 
 ## Remaining-diffs round 7 (2027-01-02)
@@ -2129,7 +2129,7 @@ face). 10 representative fixed sequences entered the denominator
 as round 7 (all exact): 571 total. Frame corpus re-verified
 1115/1115 exact. AC-Break sequences pin no settled frame. Still
 not whole-device 100% parity. WASM rebuilt under its
-content-hashed name (sha256 73e1339aeee0...), plugin version
+content-hashed name (sha256 ae5cece9ea9f...), plugin version
 1.3.7.
 
 ## Remaining-diffs round 8, lane A (2027-01-02)
@@ -2192,3 +2192,32 @@ Fix/Sci polar lower-line compression above, and
 sequences entered the denominator as round 8 (all exact):
 584 total. AC-Break sequences pin no settled frame. Still not
 whole-device 100% parity.
+## Remaining-diffs round 8 lane C (2027-01-02)
+
+Categories: matrix menu scroll spacing, mode-roundtrip
+retention, ENG at a typed CALC value, BASE-N hex CALC face.
+Black-box probing (190+ constructed sequences) found and fixed
+by class: the MATRIX menu ▼ face is the two below-the-fold
+items renumbered on one line, **1:Ref 2:Rref** (not Dim/Data),
+inserting Ref(/Rref( with textbook row-echelon evaluation (the
+oracle AC-Breaks their evaluation, so no settled result frame
+is pinned); pressing a menu's own SHIFT+digit again cancels it
+like AC; CALC prompts only in COMP/CMPLX and SOLVE only in
+COMP (inert in STAT/MATRIX/VECTOR/BASE-N/VERIFY, ALPHA+CALC
+is = only in COMP/CMPLX/VERIFY), so typed hex is no longer
+evaluated by CALC; ENG at a CALC/SOLVE prompt steps the stored
+value only before anything is typed and never carries into
+the result or next prompt, while in CMPLX the ENG key inserts
+i in the prompt too, and a nonzero stored value lights Disp;
+STAT/MATRIX/VECTOR entry is linear even in MathIO; the LineIO
+result line reads 0 after AC/mode entry/selecting LineIO
+(Ans itself survives the roundtrip and shows while typing
+over a result). 12 representative sequences entered the
+denominator as round 8 lane C (11 exact, 1 blink): full run
+583 total, 456 exact, 33 blink, 94 AC-Break, 0 settled diffs.
+Manual corpus 937 cases. Remaining in these categories:
+fraction-first template entry in STAT/MATRIX, CALC-prompt
+fraction geometry, and SETUP Fix/Norm result faces (outside
+this lane). Still not whole-device 100% parity. WASM rebuilt
+under its content-hashed name (sha256 ae5cece9ea9f...), plugin
+version 1.3.8.
