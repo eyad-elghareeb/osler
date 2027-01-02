@@ -135,6 +135,16 @@ check(/refreshNotesCachesFromIdb/.test(storage) && /mergeItemArraysById\(notesCa
 // until no ping arrived mid-read (review r4).
 check(/notesCrossTabDirty = true/.test(storage) && /while \(notesCrossTabDirty\)/.test(storage),
   "a cross-tab ping during refresh must force one more re-read");
+// Enter in the title hands over to the lazy Milkdown body editor. A fast
+// create -> title -> Enter lands before it mounts; without the pending
+// handover the focus query found nothing and the body text appended
+// itself to the title (measured in Chromium, QC flows r4 — stored title
+// held the body, body empty). The handover must buffer title edits and
+// flush them into the body when the editor mounts.
+check(/bodyHandoverRef/.test(shared) && /handOverToBody/.test(shared),
+  "title Enter must hand over to the body editor even before it mounts");
+check(/pending\.buffer \+= value\.slice\(note\.title\.length\)/.test(shared),
+  "keystrokes during the handover must buffer into the body, not the title");
 check(/conflictOf: mine\.id/.test(shared), "keeping the student's text must mark it as a conflicted copy");
 check(/role="status"/.test(shared) && /notes\.conflict\.loadNewer/.test(shared) && /notes\.conflict\.keepMine/.test(shared), "the editor must offer both choices in a live region");
 for (const surface of ["src/components/osler/notes-panel.tsx", "src/components/osler/notes-studio.tsx"]) {
