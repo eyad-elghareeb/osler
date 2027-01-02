@@ -702,3 +702,13 @@
 10	round10-render	logbase-down	logbase 2 down 3	log base down stays
 10	round10-render	root-down	sqrt 2 down 3	radicand down stays
 10	round10-render	int-logbase-rr	int logbase 2 right 8 right right 3	integral log-base right right to lower bound
+11	round11-abs-width	deriv-abs	S:int S:hyp 2	derivative Abs function bar position
+11	round11-abs-width	deriv-abs-frac	S:int S:hyp frac 1 down 2	derivative Abs fraction function
+11	round11-abs-width	deriv-abs-sum	S:int S:hyp 2 + 3	derivative Abs sum function
+11	round11-abs-width	deriv-2abs	S:int 2 + S:hyp 3	derivative trailing Abs
+11	round11-abs-width	deriv-absabs	S:int S:hyp S:hyp 2	derivative nested Abs
+11	round11-abs-width	sigma-abs	S:logbase S:hyp 2	sigma Abs argument bracket
+11	round11-abs-width	sigma-abs-frac	S:logbase S:hyp frac 1 2 down 3	sigma Abs fraction argument
+11	round11-abs-width	sigma-absabs	S:logbase S:hyp S:hyp 2	sigma nested Abs
+11	round11-abs-width	prod-abs	A:logbase S:hyp 2	product Abs argument bracket
+11	round11-abs-width	abs-follow-digit	S:hyp 2 right 3	standalone Abs then digit spacing
