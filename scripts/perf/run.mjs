@@ -13,6 +13,7 @@
  *      (>50ms rAF deltas) and main-thread long tasks.
  */
 import { chromium } from "playwright-core";
+import { failNoChrome, resolveChrome } from "../e2e/lib/chrome.mjs";
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -24,7 +25,7 @@ const BASE = args.base || "http://localhost:3001";
 const CPU = Number(args.cpu ?? (args.warm ? 1 : 4));
 const SESSION = "osler-local-session";
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({ executablePath: resolveChrome() ?? failNoChrome("perf-run"), headless: true });
 
 const INSTRUMENT = `
 (() => {

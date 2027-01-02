@@ -3372,8 +3372,6 @@ export const en = {
     "myContent.newFolder": "New folder",
     "myContent.addFolder": "Add folder",
     "myContent.deleteFolder": "Delete folder {name} (items stay, unfiled)",
-    "myContent.deleteFolderTitle": "Delete this folder?",
-    "myContent.deleteFolderHint": "“{name}” will be deleted. Its questions and articles stay on this device, unfiled.",
     "myContent.showMore": "Show more ({n} more)",
     "myContent.explanationImage": "Explanation image",
     "myContent.emptyQuestions": "No questions yet",

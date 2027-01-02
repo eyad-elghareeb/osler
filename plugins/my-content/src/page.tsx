@@ -247,6 +247,8 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
   const filteredQuestions = questions.filter((item) =>
     (!folderFilter || item.folderId === folderFilter)
     && (!tagFilter || item.tags.includes(tagFilter)));
+  // Session buttons act on what the student is looking at (folder + tag
+  // filters together), so their counts are the filtered counts too.
   // Progress is read once per question per library load: the counts
   // below and every card used to re-read storage five-plus times per
   // render, which a 10,000-item library feels on every keystroke.
@@ -255,8 +257,6 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     [questions],
   );
   const progressFor = (q: MyItem) => progressById.get(q.id) ?? progressOf(q);
-  // Session buttons act on what the student is looking at (folder + tag
-  // filters together), so their counts are the filtered counts too.
   const dueCount = filteredQuestions.reduce((sum, q) => sum + progressFor(q).dueCount, 0);
   const wrongCount = filteredQuestions.filter((q) => progressFor(q).wrong).length;
   const flaggedCount = filteredQuestions.filter((q) => progressFor(q).flagged).length;
@@ -367,27 +367,6 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     }
   };
 
-  const createFolder = () => {
-    // Same identity rule as import: folder names are
-    // case-insensitively unique. Re-adding an existing name
-    // selects that folder instead of creating a twin.
-    const name = cleanFolderName(newFolderName);
-    setNewFolderName("");
-    if (!name) return;
-    const existing = (library?.folders ?? [])
-      .find((f) => f.name.toLowerCase() === name.toLowerCase());
-    if (existing) { setFolderFilter(existing.id); return; }
-    if ((library?.folders.length ?? 0) >= CAPS.libraryFolders) {
-      toast({ title: tr("myContent.failed"), variant: "destructive" });
-      return;
-    }
-    haptic("light");
-    void putMyFolder({
-      id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
-    }).then(reload).catch(() =>
-      toast({ title: tr("myContent.failed"), variant: "destructive" }));
-  };
-
   const runExport = async () => {
     setBusy(true);
     try {
@@ -405,6 +384,26 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const addFolder = () => {
+    // Same identity rule as import: folder names are case-insensitively
+    // unique. Re-adding an existing name selects that folder instead of
+    // creating a twin.
+    const name = cleanFolderName(newFolderName);
+    setNewFolderName("");
+    if (!name) return;
+    const existing = (library?.folders ?? [])
+      .find((f) => f.name.toLowerCase() === name.toLowerCase());
+    if (existing) { setFolderFilter(existing.id); return; }
+    if ((library?.folders.length ?? 0) >= CAPS.libraryFolders) {
+      toast({ title: tr("myContent.failed"), variant: "destructive" });
+      return;
+    }
+    void putMyFolder({
+      id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
+    }).then(reload).catch(() =>
+      toast({ title: tr("myContent.failed"), variant: "destructive" }));
   };
 
   if (!library && !loadError) {
@@ -519,8 +518,8 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
                 onClick={() => setFolderFilter(folderFilter === folder.id ? null : folder.id)}>
                 {folder.name}
               </Button>
-              <Button size="iconSm" variant="ghost" aria-label={tr("myContent.deleteFolder", { name: folder.name })}
-                onClick={() => { haptic("warning"); setConfirmDeleteFolder(folder); }}>
+              <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.deleteFolder", { name: folder.name })}
+                onClick={() => { haptic("light"); setConfirmDeleteFolder(folder); }}>
                 <X className="size-3.5" />
               </Button>
             </span>
@@ -533,11 +532,15 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
               aria-label={tr("myContent.newFolder")}
               className="h-8 w-36"
               maxLength={CAPS.folderChars}
-              onKeyDown={(e) => { if (e.key === "Enter") createFolder(); }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                addFolder();
+              }}
             />
-            <Button size="iconSm" variant="outline" aria-label={tr("myContent.addFolder")}
+            <Button size="iconSm" variant="outline" className="osler-touch-target" aria-label={tr("myContent.addFolder")}
               disabled={!cleanFolderName(newFolderName)}
-              onClick={createFolder}>
+              onClick={addFolder}>
               <FolderPlus className="size-4" />
             </Button>
           </span>
@@ -552,7 +555,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
                 aria-pressed={tagFilter === tag}
                 onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
                 className={cn(
-                  "min-h-9 rounded-full border px-3 py-1.5 text-xs transition-colors",
+                  "osler-touch-target rounded-full border px-2.5 py-1 text-xs transition-colors",
                   tagFilter === tag
                     ? "border-primary bg-primary/10 text-foreground"
                     : "border-border text-muted-foreground hover:bg-muted/60",
@@ -707,9 +710,17 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
       <Dialog open={!!confirmDeleteFolder} onOpenChange={(open) => { if (!open) setConfirmDeleteFolder(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{tr("myContent.deleteFolderTitle")}</DialogTitle>
+            <DialogTitle dir="auto">
+              {tr("myContent.deleteFolder", { name: confirmDeleteFolder?.name ?? "" })}
+            </DialogTitle>
             <DialogDescription>
-              {tr("myContent.deleteFolderHint", { name: confirmDeleteFolder?.name ?? "" })}
+              {tr("myContent.tabQuestions", {
+                n: (library?.items ?? []).filter((i) => i.folderId === confirmDeleteFolder?.id && i.kind === "question").length,
+              })}
+              {" · "}
+              {tr("myContent.tabArticles", {
+                n: (library?.items ?? []).filter((i) => i.folderId === confirmDeleteFolder?.id && i.kind === "article").length,
+              })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -975,7 +986,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
       setErrors([
         error instanceof MyContentQuotaError
           ? tr("myContent.quota")
-          : error instanceof Error ? error.message : tr("myContent.failed"),
+          : error instanceof Error ? localizeError(error.message, lang, tr) : tr("myContent.failed"),
       ]);
     } finally {
       setBusy(false);
@@ -1058,7 +1069,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                     aria-label={tr("myContent.field.option", { n: i + 1 })}
                     onChange={(e) => setOptions(options.map((o, j) => j === i ? e.target.value : o))}
                   />
-                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeOption")}
+                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeOption")}
                     disabled={options.length <= 2}
                     onClick={() => {
                       setOptions(options.filter((_, j) => j !== i));
@@ -1101,7 +1112,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                   {sub.images.map((image) => (
                     <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                       {image.alt || image.mime} · {formatBytes(image.bytes)}
-                      <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                      <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
                         onClick={() => setSubs(subs.map((entry, j) => j === i
                           ? { ...entry, images: entry.images.filter((img) => img.id !== image.id) }
                           : entry))}>
@@ -1116,7 +1127,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                 </Card>
               ))}
               <Button size="sm" variant="outline" className="self-start"
-                disabled={subs.length >= CAPS.emqStems}
+                disabled={subs.length >= (qtype === "passage" ? CAPS.passageQuestions : CAPS.emqStems)}
                 onClick={() => setSubs([...subs, {
                   id: newId("sub"), images: [], stem: "", optionsText: "", correctText: "0", explanation: "",
                 }])}>
@@ -1172,7 +1183,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               {keptImages.map((image) => (
                 <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                   {image.alt || image.mime} · {formatBytes(image.bytes)}
-                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
                     onClick={() => setKeptImages(keptImages.filter((i) => i.id !== image.id))}>
                     <X className="size-3.5" />
                   </Button>
@@ -1181,7 +1192,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               {keptExplanationImages.map((image) => (
                 <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                   {tr("myContent.explanationImage")} · {image.alt || image.mime} · {formatBytes(image.bytes)}
-                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
                     onClick={() => setKeptExplanationImages(
                       keptExplanationImages.filter((i) => i.id !== image.id),
                     )}>
@@ -1192,7 +1203,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               {pickedFiles.map((file, i) => (
                 <span key={`${file.name}-${i}`} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                   <span dir="auto" className="max-w-56 truncate">{file.name}</span> · {formatBytes(file.size)}
-                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
                     onClick={() => setPickedFiles(pickedFiles.filter((_, j) => j !== i))}>
                     <X className="size-3.5" />
                   </Button>

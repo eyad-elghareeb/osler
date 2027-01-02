@@ -23,6 +23,7 @@
  */
 
 import { chromium } from "playwright-core";
+import { failNoChrome, resolveChrome } from "./e2e/lib/chrome.mjs";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -61,7 +62,7 @@ const FORMS = arg("forms", "desktop,phone").split(",");
 const THEMES = arg("themes", "dark,light").split(",");
 const ONLY = arg("only", "").split(",").filter(Boolean).map((s) => s.replace(/\.png$/, ""));
 const SHOWCASE = args.includes("--showcase");
-const CHROME_PATH = process.env.CHROME_PATH || undefined;
+const CHROME_PATH = resolveChrome() ?? failNoChrome("screenshot-press-kit");
 
 const FORMS_CFG = {
   desktop: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
@@ -1068,7 +1069,7 @@ const onlyWanted = (name) => ONLY.length === 0 || ONLY.includes(name);
 async function showcaseMain() {
   const browser = await chromium.launch({
     headless: true,
-    ...(CHROME_PATH ? { executablePath: CHROME_PATH } : { channel: "chrome" }),
+    executablePath: CHROME_PATH,
     args: ["--no-sandbox"],
   });
   try {
@@ -1416,7 +1417,7 @@ async function main() {
   if (SHOWCASE) return showcaseMain();
   const browser = await chromium.launch({
     headless: true,
-    ...(CHROME_PATH ? { executablePath: CHROME_PATH } : { channel: "chrome" }),
+    executablePath: CHROME_PATH,
   });
   const libraryEntries = [];
   await mkdir(LIBRARY_OUT, { recursive: true });

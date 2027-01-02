@@ -13,6 +13,7 @@
  */
 
 import { chromium } from "playwright-core";
+import { failNoChrome, resolveChrome } from "./e2e/lib/chrome.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -91,7 +92,7 @@ const SIZE_LABELS = { square: "Square", slide: "Slide", story: "Story", link: "L
 
 async function main() {
   await mkdir(OUT_ROOT, { recursive: true });
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const browser = await chromium.launch({ executablePath: resolveChrome() ?? failNoChrome("card-studio-smoke"), headless: true });
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
   await context.addInitScript(initScript(LANG));
   await context.route("**/v1/**", (route) => {
