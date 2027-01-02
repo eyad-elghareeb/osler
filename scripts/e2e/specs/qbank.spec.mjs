@@ -716,11 +716,13 @@ export const qbankSpec = {
         await page.setViewportSize({ width: 412, height: 915 });
         await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         await waitForText(page, /q-bank studio/i, { timeout: 60_000 });
-        const title = page.getByRole("button", { name: /arabic clinical quiz/i }).first();
+        // The pack displays its authored meta.title (Arabic), not the
+        // English folder name, since #1117.
+        const title = page.getByRole("button", { name: /اختبار سريري بالعربية/ }).first();
         await title.waitFor({ timeout: 30_000 });
         const card = await page.evaluate(() => {
           const btn = [...document.querySelectorAll("button.osler-stretched-link")]
-            .find((b) => /arabic clinical quiz/i.test(b.textContent || ""));
+            .find((b) => /اختبار سريري بالعربية/.test(b.textContent || ""));
           const el = btn?.closest("div.relative");
           if (!el) return null;
           el.scrollIntoView({ block: "center" });
@@ -728,7 +730,7 @@ export const qbankSpec = {
           const hit = document.elementFromPoint(r.left + 3, r.top + 3);
           return { x: r.left, y: r.top, hitIsTitle: hit === btn, hit: hit ? hit.tagName : "none" };
         });
-        if (!card) throw new Error("the Arabic Clinical Quiz card was not found");
+        if (!card) throw new Error("the Arabic sample pack card (اختبار سريري بالعربية) was not found");
         if (!card.hitIsTitle) {
           throw new Error(`the card corner hit-tests to ${card.hit}, not the card's stretched button`);
         }
@@ -753,7 +755,7 @@ export const qbankSpec = {
         // after the studio shell paints, so a single innerText taken once the
         // heading appeared measured the shell and reported "the hub does not
         // list Cardiology" for a hub that lists it a moment later.
-        for (const pack of ["Cardiology", "Arabic Clinical Quiz"]) {
+        for (const pack of ["Cardiology", "اختبار سريري بالعربية"]) {
           const control = page.getByRole("button", { name: new RegExp(pack, "i") }).first();
           const found = await control.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
           if (!found) {
