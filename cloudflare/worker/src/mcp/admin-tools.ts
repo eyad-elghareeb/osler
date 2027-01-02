@@ -1321,7 +1321,30 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const parsed = parseGrant(body, billingSettings(), Date.now());
       if (!parsed.ok) throw new ToolError(parsed.error);
       const grant = parsed.value;
-      const scopeCohort = grant.subjectType === "cohort" ? grant.subjectId.toLowerCase() : grant.cohortId;
+      // A semester names its cohort (the panel door derives it the
+      // same way): a semester-only grant stored with cohort_id NULL
+      // resolved in the same slice as the stamped spelling but was a
+      // second live row, so revoking one left the other open. An
+      // unknown semester/cohort likewise refuses here instead of
+      // storing a grant that silently never resolves — or resolves
+      // for a future cohort that reuses the id.
+      if (grant.semesterId) {
+        const semester = await ctx.env.DB.prepare("SELECT id, cohort_id FROM semesters WHERE id = ?")
+          .bind(grant.semesterId).first<{ id: string; cohort_id: string }>().catch(() => null);
+        if (!semester) throw new ToolError("semesterId does not name a known semester");
+        if (grant.subjectType === "cohort" && semester.cohort_id !== grant.subjectId) {
+          throw new ToolError("semesterId belongs to a different cohort than the subject");
+        }
+        if (grant.cohortId && grant.cohortId !== semester.cohort_id) {
+          throw new ToolError("cohortId and semesterId disagree");
+        }
+        if (!grant.cohortId) grant.cohortId = semester.cohort_id;
+      } else if (grant.cohortId) {
+        const cohort = await ctx.env.DB.prepare("SELECT id FROM cohorts WHERE id = ?")
+          .bind(grant.cohortId).first().catch(() => undefined);
+        if (cohort === null) throw new ToolError("cohortId does not name a known cohort");
+      }
+      const scopeCohort = grant.subjectType === "cohort" ? grant.subjectId : grant.cohortId;
       refuseOutsideNamedWorkspace(ctx, scopeCohort, "That grant");
       refuseOutsideNamedSemester(ctx, grant.semesterId, "That grant");
       if (!actor.isInstance) {
@@ -1364,7 +1387,8 @@ export const ADMIN_TOOLS: ToolDef[] = [
       refuseUnknown(args, ["subjectType", "subjectId"]);
       refuseNulls(args, ["subjectType", "subjectId"]);
       if (args?.subjectType !== "user" && args?.subjectType !== "cohort") throw new ToolError("subjectType must be user or cohort.");
-      const subjectId = exactId(args, "subjectId");
+      // Cohort subjects are stored under the canonical lowercase slug.
+      const subjectId = args.subjectType === "cohort" ? exactId(args, "subjectId").toLowerCase() : exactId(args, "subjectId");
       const actor = await requireBatchAdmin(ctx);
       if (args.subjectType === "cohort") refuseOutsideNamedWorkspace(ctx, subjectId.toLowerCase(), "That cohort");
       if (!actor.isInstance && args.subjectType === "cohort" && !actor.canManageBatch(subjectId.toLowerCase())) {
@@ -1374,8 +1398,21 @@ export const ADMIN_TOOLS: ToolDef[] = [
         throw new ToolError("That student is outside your batches.");
       }
       const rows = await listEntitlements(ctx.env.DB, args.subjectType, subjectId);
+      // A legacy semester grant may carry cohort_id NULL; its
+      // semester names the cohort, and judging it as global hid it
+      // from the batch admin whose slice it opens in.
+      const semesterCohorts = new Map<string, string>();
+      const orphanSemesters = [...new Set(rows.filter((r) => !r.cohort_id && r.semester_id).map((r) => r.semester_id as string))];
+      if (orphanSemesters.length) {
+        const found = await ctx.env.DB.prepare(
+          `SELECT id, cohort_id FROM semesters WHERE id IN (${orphanSemesters.map(() => "?").join(", ")})`,
+        ).bind(...orphanSemesters).all<{ id: string; cohort_id: string }>().catch(() => ({ results: [] as Array<{ id: string; cohort_id: string }> }));
+        for (const s of found.results ?? []) semesterCohorts.set(s.id, s.cohort_id);
+      }
       const visible = rows.filter((row) => {
-        const rowCohort = row.cohort_id ?? (args.subjectType === "cohort" ? subjectId.toLowerCase() : null);
+        const rowCohort = row.cohort_id
+          ?? (args.subjectType === "cohort" ? subjectId.toLowerCase() : null)
+          ?? (row.semester_id ? semesterCohorts.get(row.semester_id) ?? null : null);
         if (!namedPairCovers(namedWorkspacePair(ctx), rowCohort, row.semester_id ?? null)) return false;
         if (actor.isInstance) return true;
         return !!rowCohort && actor.canManageBatch(rowCohort, row.semester_id ?? null);
@@ -1399,7 +1436,13 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const actor = await requireBatchAdmin(ctx);
       const row = await ctx.env.DB.prepare("SELECT * FROM entitlements WHERE id = ? AND revoked_at IS NULL").bind(id).first<any>().catch(() => null);
       if (!row) throw new ToolError("No such grant");
-      const rowCohort = row.cohort_id ?? (row.subject_type === "cohort" ? String(row.subject_id).toLowerCase() : null);
+      // Legacy semester spelling: cohort_id NULL, semester names it.
+      let rowCohort = row.cohort_id ?? (row.subject_type === "cohort" ? String(row.subject_id).toLowerCase() : null);
+      if (!rowCohort && row.semester_id) {
+        const semester = await ctx.env.DB.prepare("SELECT cohort_id FROM semesters WHERE id = ?")
+          .bind(row.semester_id).first<{ cohort_id: string }>().catch(() => null);
+        rowCohort = semester?.cohort_id ?? null;
+      }
       if (!namedPairCovers(namedWorkspacePair(ctx), rowCohort, row.semester_id ?? null)) throw new ToolError("No such grant");
       if (!actor.isInstance && (!rowCohort || !actor.canManageBatch(rowCohort, row.semester_id ?? null))) {
         throw new ToolError("That grant is outside your batches.");

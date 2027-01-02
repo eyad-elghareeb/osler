@@ -506,7 +506,14 @@ so no existing purchase breaks. The billing panel's grant form takes the
 optional scope; the Worker validates it against the cohort/semester
 registry (a semester names its cohort) and audits it. The live-row
 unique index includes the scope: the same pack sold for two batches is
-two purchases.
+two purchases. One purchase has one identity on every door, though: a
+cohort subject's `cohort_id` is stamped with the subject itself (the
+MCP/instance door used to leave it `NULL` while the batch panel stamped
+it, stacking two live rows for one grant — revoking one left the twin
+open), and a semester grant always carries its semester's cohort (the
+MCP door now derives it from the registry like the panel). Rows written
+under the old spellings are the same grant to the extend and revoke
+paths, so an already-split pair moves and dies together.
 
 Every verdict is judged against the **resolved request scope**
 (`env.COHORT`/`env.SEMESTER` after the seam), never the reader's active

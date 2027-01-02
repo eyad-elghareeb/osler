@@ -6122,9 +6122,24 @@ function parseAuditDetail(raw: unknown): unknown {
       // cohort grant check answered "no entitlements" for the wrong subject.
       const subjectType = parseOptionalEnum(url.searchParams.get("subjectType") ?? undefined, ["user", "cohort"] as const);
       if (subjectType === null) return json({ error: 'subjectType must be "user" or "cohort"' }, 400, origin, log);
-      const subjectId = (url.searchParams.get("subjectId") ?? "").trim();
-      if (!subjectId) return json({ error: "subjectId is required" }, 400, origin, log);
+      const subjectIdRaw = (url.searchParams.get("subjectId") ?? "").trim();
+      if (!subjectIdRaw) return json({ error: "subjectId is required" }, 400, origin, log);
+      // Cohort subjects are stored under the canonical lowercase slug.
+      const subjectId = (subjectType ?? "user") === "cohort" ? subjectIdRaw.toLowerCase() : subjectIdRaw;
       const rows = await listEntitlements(env.DB, subjectType ?? "user", subjectId);
+      // A legacy semester grant may carry cohort_id NULL; its
+      // semester names the cohort it opens in.
+      const semesterCohorts = new Map<string, string>();
+      const orphanSemesters = [...new Set(rows.filter((r: any) => !r.cohort_id && r.semester_id).map((r: any) => r.semester_id as string))];
+      if (orphanSemesters.length) {
+        const found = await env.DB.prepare(
+          `SELECT id, cohort_id FROM semesters WHERE id IN (${orphanSemesters.map(() => "?").join(", ")})`,
+        ).bind(...orphanSemesters).all<{ id: string; cohort_id: string }>().catch(() => ({ results: [] as Array<{ id: string; cohort_id: string }> }));
+        for (const s of found.results ?? []) semesterCohorts.set(s.id, s.cohort_id);
+      }
+      const rowCohortOf = (r: any): string | null =>
+        r.cohort_id ?? ((subjectType ?? "user") === "cohort" ? subjectId : null)
+        ?? (r.semester_id ? semesterCohorts.get(r.semester_id) ?? null : null);
       if (namedWorkspace) {
         // Only the named batch's grants; global rows stay on the
         // instance door. A cohort subject outside the workspace is
@@ -6134,7 +6149,7 @@ function parseAuditDetail(raw: unknown): unknown {
           && !(await targetIsCohortMember(env.DB, subjectId, namedWorkspace).catch(() => false))) return forbidden();
         if (namedSemester && (subjectType ?? "user") === "user"
           && !(await targetInSemester(env.DB, subjectId, namedWorkspace, namedSemester).catch(() => false))) return forbidden();
-        return json({ entitlements: rows.filter((r: any) => namedPairCovers(namedPair, r.cohort_id ?? ((subjectType ?? "user") === "cohort" ? subjectId : null), r.semester_id ?? null)) }, 200, origin, log);
+        return json({ entitlements: rows.filter((r: any) => namedPairCovers(namedPair, rowCohortOf(r), r.semester_id ?? null)) }, 200, origin, log);
       }
       if (actor.isInstance) return json({ entitlements: rows }, 200, origin, log);
       if ((subjectType ?? "user") === "cohort") {
@@ -6146,9 +6161,11 @@ function parseAuditDetail(raw: unknown): unknown {
           ? targetInSemester(env.DB, subjectId, pair.cohortId, pair.semesterId).catch(() => false)
           : targetIsCohortMember(env.DB, subjectId, pair.cohortId).catch(() => false)));
       if (!memberOf.some(Boolean)) return forbidden();
-      // Only this slice's grants: a global (NULL-cohort) grant is the
-      // instance admin's record, not a scoped admin's to inspect.
-      return json({ entitlements: rows.filter((r: any) => r.cohort_id && actor.canManageBatch(r.cohort_id, r.semester_id ?? null)) }, 200, origin, log);
+      // Only this slice's grants: a global (NULL-cohort, no semester)
+      // grant is the instance admin's record, not a scoped admin's to
+      // inspect. A legacy semester grant's cohort comes from its
+      // semester, so it is this slice's grant and shows.
+      return json({ entitlements: rows.filter((r: any) => { const c = rowCohortOf(r); return !!c && actor.canManageBatch(c, r.semester_id ?? null); }) }, 200, origin, log);
     }
     if (request.method === "POST") {
       // A grant judged against an unknown catalogue would refuse every
@@ -6193,7 +6210,6 @@ function parseAuditDetail(raw: unknown): unknown {
           && !(await targetIsCohortMember(env.DB, parsed.value.subjectId, namedWorkspace).catch(() => false))) return forbidden();
         if (namedSemester && parsed.value.subjectType === "user"
           && !(await targetInSemester(env.DB, parsed.value.subjectId, namedWorkspace, namedSemester).catch(() => false))) return forbidden();
-        if (parsed.value.subjectType === "cohort" && !parsed.value.cohortId) parsed.value.cohortId = effectiveCohort;
       }
       if (!actor.isInstance) {
         // A batch_admin grants paid access inside their batch only: the
@@ -6208,7 +6224,6 @@ function parseAuditDetail(raw: unknown): unknown {
           && !(await targetIsCohortMember(env.DB, parsed.value.subjectId, effectiveCohort).catch(() => false))) return forbidden();
         if (parsed.value.subjectType === "user" && parsed.value.semesterId && !actor.canManageBatch(effectiveCohort)
           && !(await targetInSemester(env.DB, parsed.value.subjectId, effectiveCohort, parsed.value.semesterId).catch(() => false))) return forbidden();
-        if (parsed.value.subjectType === "cohort" && !parsed.value.cohortId) parsed.value.cohortId = effectiveCohort;
       }
       const grantId = id();
       const result = await grantEntitlement(env.DB, parsed.value, { id: grantId, actorId: session.user.id, nowMs: now() });
@@ -6239,7 +6254,15 @@ function parseAuditDetail(raw: unknown): unknown {
     const row = await env.DB.prepare("SELECT * FROM entitlements WHERE id = ? AND revoked_at IS NULL")
       .bind(entitlementId).first<any>().catch(() => null);
     if (!row) return json({ error: "Not found" }, 404, origin, log);
-    const rowCohort = row.cohort_id ?? (row.subject_type === "cohort" ? row.subject_id : null);
+    // Legacy semester spelling: cohort_id NULL, semester names it —
+    // without the derivation the batch admin who owns that slice
+    // could see the grant (billing/access) but never revoke it.
+    let rowCohort = row.cohort_id ?? (row.subject_type === "cohort" ? row.subject_id : null);
+    if (!rowCohort && row.semester_id) {
+      const semester = await env.DB.prepare("SELECT cohort_id FROM semesters WHERE id = ?")
+        .bind(row.semester_id).first<{ cohort_id: string }>().catch(() => null);
+      rowCohort = semester?.cohort_id ?? null;
+    }
     if (outsideNamed(rowCohort) || outsideNamedSemester(row.semester_id ?? null)) return json({ error: "Not found" }, 404, origin, log);
     if (!actor.isInstance && (!rowCohort || !actor.canManageBatch(rowCohort, row.semester_id ?? null))) return forbidden();
     const revoked = await revokeEntitlement(env.DB, entitlementId, session.user.id, now());
@@ -6250,7 +6273,7 @@ function parseAuditDetail(raw: unknown): unknown {
       subjectId: row.subject_id,
       kind: row.kind,
       item: row.item_key,
-      cohortId: row.cohort_id ?? null,
+      cohortId: rowCohort,
       semesterId: row.semester_id ?? null,
     }, log);
     return json({ ok: true }, 200, origin, log);
