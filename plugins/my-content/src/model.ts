@@ -139,7 +139,16 @@ export interface PendingItem extends Omit<MyItem, "images" | "explanationImages"
   subs?: Array<Omit<MySubQuestion, "images"> & { images: PendingImage[] }>;
 }
 
-const INVISIBLE_RE = /[\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+// The same invisible/format set identity names refuse (worker
+// request-helpers validDisplayName), minus nothing: soft hyphen,
+// combining grapheme joiner, Hangul fillers, Mongolian variation
+// selectors, deprecated format controls, braille blank, halfwidth
+// filler, specials and shorthand/musical format controls render as
+// nothing while splitting a familiar word in an imported file.
+// ZWNJ/ZWJ stay — Arabic/Persian orthography and emoji sequencing
+// in a student's own article are content, not spoofing. Keep the
+// sets in step.
+const INVISIBLE_RE = /[\u00AD\u034F\u061C\u115F\u1160\u180B-\u180E\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u2800\u3164\uFFA0\uFFF0-\uFFF8\uFEFF\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu;
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
