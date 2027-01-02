@@ -1002,6 +1002,7 @@ impl Calc {
                         self.evaluate(arg_text)?.re
                     };
                     let cdf = norm_cdf(arg);
+                    let tail = norm_tail(arg.abs());
                     // Recorded device values carry five significant
                     // digits (P(1)=0.84134, Q(1)=0.34134,
                     // R(1)=0.15866, P(5)=1), and Q is the unsigned
@@ -1013,6 +1014,12 @@ impl Calc {
                     // differs in the last digit (Q(0.1) device
                     // 0.039827 vs approx 0.039828).
                     let raw = match marker {
+                        // P/R far tails are computed directly,
+                        // not as 1-CDF: R(8)=6.2847x10^-16 and
+                        // R(10)=7.7703x10^-24 on the device
+                        // (the A&S tail itself, black-box),
+                        // where 1-CDF cancels to noise/zero.
+                        "P(" if arg < 0.0 => tail,
                         "P(" => cdf,
                         // Small-t Q follows the true CDF, not
                         // the A&S approximation (whose +5e-7
@@ -1033,7 +1040,8 @@ impl Calc {
                             }
                         }
                         "Q(" => (cdf - 0.5).abs(),
-                        _ => 1.0 - cdf,
+                        _ if arg >= 0.0 => tail,
+                        _ => 1.0 - tail,
                     };
                     let value = if raw == 0.0 {
                         0.0
@@ -1850,9 +1858,23 @@ impl Calc {
                 // exponent box still contains the cursor, wrap that
                 // too, or the typed text would land outside it
                 // (`2^((3^2)4)`, not `(2^(3^2))4`).
-                let outer = *self.exited.iter()
-                    .max_by_key(|s| s.outer_end - s.outer_start)
-                    .unwrap();
+                // An exited x10^ wraps only the scientific
+                // notation itself, even inside Abs bars:
+                // Abs((1x10^99)+1x10^99i), not a wrap of the
+                // whole unclosed Abs( template (Syntax ERROR,
+                // measured black-box in CMPLX).
+                let outer = if sci_exit {
+                    *self.exited.iter().find(|s| {
+                        s.kind == SlotKind::Exponent
+                            && self.expr[..s.start]
+                                .trim_end_matches(GROUP_OPEN)
+                                .ends_with("\u{d7}10^")
+                    }).unwrap()
+                } else {
+                    *self.exited.iter()
+                        .max_by_key(|s| s.outer_end - s.outer_start)
+                        .unwrap()
+                };
                 let remaining_exp = self.slots_at_cursor().into_iter().find(|s| {
                     s.kind == SlotKind::Exponent && !self.exited.contains(s)
                 });
@@ -2458,6 +2480,17 @@ impl Calc {
                             && self.expr[..slot.start]
                                 .trim_end_matches(GROUP_OPEN)
                                 .ends_with("\u{d7}10^")
+                            // Inside Abs bars / a function argument
+                            // / an e^ box, ▶ only leaves the x10^
+                            // exponent; the wrap-to-start is for a
+                            // trailing top-level notation only
+                            // (Abs(1x10^99+1x10^99i) and
+                            // e^(1x10^-12)-1, black-box).
+                            && !template_slots(&self.expr).into_iter().any(|s| {
+                                s != slot
+                                    && s.start <= slot.outer_start
+                                    && slot.outer_end <= s.end
+                            })
                         {
                             // ▶ out of a trailing ×10^ exponent
                             // wraps straight to the start of the
@@ -9167,6 +9200,18 @@ fn norm_cdf(x: f64) -> f64 {
         + 0.254829592;
     let erf = sign * (1.0 - poly * u * (-a * a).exp());
     0.5 * (1.0 + erf)
+}
+/// Upper tail R(x) for x >= 0 from the same A&S approximation,
+/// evaluated as the tail product itself so far tails keep
+/// their digits instead of cancelling against 1.
+fn norm_tail(x: f64) -> f64 {
+    let a = x / std::f64::consts::SQRT_2;
+    let u = 1.0 / (1.0 + 0.3275911 * a);
+    let poly = (((1.061405429 * u - 1.453152027) * u + 1.421413741) * u
+        - 0.284496736)
+        * u
+        + 0.254829592;
+    0.5 * poly * u * (-a * a).exp()
 }
 fn matching_paren(s: &str, open: usize) -> Option<usize> {
     let mut depth = 0;

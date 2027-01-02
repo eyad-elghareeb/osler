@@ -87,6 +87,29 @@ check(/conflictOf\?: string;/.test(storage), "the note record must carry the mar
   check(isExternalNoteChange(open, { ...newer, deletedAt: 2_500 }) === false, "a deleted note is handled by the delete path, not as a text change");
   check(isExternalNoteChange(open, null) === false, "no stored copy is not a change");
   check(isExternalNoteChange(null, newer) === false, "no open note is not a change");
+
+  // The editor's own autosave is not another device (QC flows r2: a fresh
+  // note grew the conflict banner mid-sentence and autosave stopped). The
+  // store stamps a fresh updatedAt on save, so storage is newer than the
+  // loaded version and, while typing continues, its text differs from the
+  // screen. The baseline (loaded / last own save) is the comparison point.
+  const loaded = { id: "n1", title: "t", body: "", updatedAt: 1_000 };
+  const ownSave = { id: "n1", title: "t", body: "first sentence", updatedAt: 2_000 };
+  const stillTyping = { id: "n1", title: "t", body: "first sentence and more", updatedAt: 1_000 };
+  check(isExternalNoteChange(stillTyping, ownSave, ownSave) === false,
+    "the editor's own autosave plus continued typing is not an external change");
+  check(isExternalNoteChange(stillTyping, ownSave, loaded) === true,
+    "without the saved baseline the same state would false-positive (the r2 bug)");
+  const otherDevice = { id: "n1", title: "t", body: "edited on the laptop", updatedAt: 3_000 };
+  check(isExternalNoteChange(stillTyping, otherDevice, ownSave) === true,
+    "a genuinely newer stored body past the baseline still counts");
+  check(isExternalNoteChange(stillTyping, { ...ownSave, updatedAt: 2_500 }, ownSave) === false,
+    "a newer stamp carrying the baseline text is a metadata touch, not a change");
+  const sharedSrc = readFileSync("src/components/osler/notes/shared.tsx", "utf8");
+  check(/baselineRef\.current = await notesStore\.save\(next\)/.test(sharedSrc),
+    "the debounced autosave must move the baseline to its own saved record");
+  check(/isExternalNoteChange\(open, stored, baselineRef\.current\)/.test(sharedSrc),
+    "the external-change watch must compare against the baseline");
 }
 
 // ── the editor is wired to hold, not to overwrite ──────────────────────────
