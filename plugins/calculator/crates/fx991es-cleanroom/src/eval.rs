@@ -2073,7 +2073,7 @@ impl ExactCx {
         let bracket_theta = |text: String| {
             if text.contains('/') || text.contains(' ') { format!("({})", text) } else { text }
         };
-        if self.is_zero() { return Some("0∠0".into()); }
+        if self.is_zero() { return Some("0".into()); } // bare modulus at θ=0 (black-box)
         let r = bracket(self.abs_exact()?.display_component(mixed)?);
         let deg = self.arg_degrees()?;
         let theta = match angle {
@@ -2082,6 +2082,9 @@ impl ExactCx {
                 .display(mixed)?,
             Angle::Gra => Exact::rat(Rat::new(deg as i128 * 10, 9)?).display(mixed)?,
         };
+        if deg == 0 {
+            return Some(r); // bare modulus at θ=0 (black-box)
+        }
         Some(format!("{}∠{}", r, bracket_theta(theta)))
     }
 }

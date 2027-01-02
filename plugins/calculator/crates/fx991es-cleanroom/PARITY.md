@@ -2162,3 +2162,33 @@ denominator (settled denominator 492). AC-Break sequences pin
 no settled frame. Still not whole-device 100% parity. WASM
 rebuilt under its content-hashed name (sha256
 f7f13ffe3507...), plugin version 1.3.8.
+## Remaining-diffs round 8 lane B: CMPLX/polar/unary (2027-01-02)
+
+Black-box probes (127 sequences: unary-minus positions, CMPLX
+entry/result widths, polar conversion/setup/Fix/Sci/angle units)
+against the round-7 build: 92 exact, 10 blink-only, 17 diff,
+7 big, 1 AC Break. Fixes landed by class: a narrow unary minus
+after a binary +/- or a leading sign now actually parses as
+unary (it was re-read as a wide binary minus: `3+-5`, `--5`,
+`-3+-4i`) and keeps the full 6-dot advance with a 3-dot glyph;
+a fresh ▶r∠θ conversion / polar-setup result stays on one line
+and only S⇔D wraps it `r` / `∠θ` (the S⇔D Fix/Sci polar
+conversion keeps the device face `3.00` / `+∠53.13i`, still
+~100 dots off in the lower line's compression); a zero angle
+shows the bare modulus (`4`, not `4∠0`); Fix0 polar components
+keep their decimal points (`5.∠53.`); a factor after a ×10^
+exponent binds to the whole scientific term in entry too
+(`2×10^3i`, `2×10^3X`, `1×10^20+1×10^20i` one line instead of
+the flat parenthesised two-line face); complex components drop
+only when exactly zero (`1×10^-20+2×10^-20i` both display).
+
+Probe re-run: 114 exact, 10 blink-only, 1 diff, 1 big,
+1 AC Break. Residuals, documented not hidden: tall exact
+fraction result under a tall fraction expression
+(`41/152+263/41i`, device shifts the expression up and shows
+no result line), `1/2∠1/3` Syntax ERROR face, the S⇔D
+Fix/Sci polar lower-line compression above, and
+`NEG 2∠30` interrupted by AC Break. 13 representative fixed
+sequences entered the denominator as round 8 (all exact):
+584 total. AC-Break sequences pin no settled frame. Still not
+whole-device 100% parity.

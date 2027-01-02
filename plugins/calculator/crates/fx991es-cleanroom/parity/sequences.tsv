@@ -586,3 +586,16 @@
 8	round8-laneA	lone-rparen-digit	) 5	lone close paren then digit
 8	round8-laneA	lone-factorial	S:xinv	lone factorial full-size
 8	round8-laneA	lone-factorial-digit	S:xinv 5	lone factorial then digit
+8	cmplx-unary	unary-after-plus	3 + NEG 5 =	narrow unary minus after binary +
+8	cmplx-unary	unary-after-minus	3 - NEG 5 =	narrow unary minus after binary -
+8	cmplx-unary	unary-double-neg	NEG NEG 5 =	narrow second leading sign
+8	cmplx-unary	cmplx-neg-both	MODE 2 NEG 3 + NEG 4 ENG =	CMPLX unary minus after +
+8	cmplx-unary	polar-conv-oneline	MODE 2 3 + 4 ENG = S:2 3 =	fresh polar conversion stays one line
+8	cmplx-unary	polar-conv-sd-wrap	MODE 2 3 + 4 ENG = S:2 3 = SD	S<=>D polar wraps r / angle
+8	cmplx-unary	polar-theta0	MODE 2 4 = S:2 3 =	zero angle shows bare modulus
+8	cmplx-unary	polar-fix0	S:MODE 6 0 S:MODE down 3 2 MODE 2 3 + 4 ENG =	Fix0 polar keeps decimal points
+8	cmplx-unary	sci-factor-i	MODE 2 2 EXP 3 ENG =	i leaves the x10^ exponent slot
+8	cmplx-unary	sci-factor-x	2 EXP 3 A:X	factor leaves the x10^ exponent slot
+8	cmplx-unary	cmplx-sci-sum-i	MODE 2 1 EXP 2 0 + 1 EXP 2 0 ENG =	CMPLX sci sum one-line compression
+8	cmplx-unary	cmplx-tiny-imag	MODE 2 1 EXP NEG 2 0 + 2 EXP NEG 2 0 ENG =	tiny components both display
+8	cmplx-unary	polar-conv-neg-im	MODE 2 3 - 4 ENG = S:2 3 =	negative angle one line

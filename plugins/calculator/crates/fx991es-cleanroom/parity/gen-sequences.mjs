@@ -615,6 +615,22 @@ for (const [id, keys, note] of [
   ["lone-factorial", "S:xinv", "lone factorial full-size"],
   ["lone-factorial-digit", "S:xinv 5", "lone factorial then digit"],
 ]) add(8, "round8-laneA", id, keys, note);
+// Round 8 lane B: CMPLX two-line/polar render + unary-minus spacing.
+for (const [id, keys, note] of [
+  ["unary-after-plus", "3 + NEG 5 =", "narrow unary minus after binary +"],
+  ["unary-after-minus", "3 - NEG 5 =", "narrow unary minus after binary -"],
+  ["unary-double-neg", "NEG NEG 5 =", "narrow second leading sign"],
+  ["cmplx-neg-both", "MODE 2 NEG 3 + NEG 4 ENG =", "CMPLX unary minus after +"],
+  ["polar-conv-oneline", "MODE 2 3 + 4 ENG = S:2 3 =", "fresh polar conversion stays one line"],
+  ["polar-conv-sd-wrap", "MODE 2 3 + 4 ENG = S:2 3 = SD", "S<=>D polar wraps r / angle"],
+  ["polar-theta0", "MODE 2 4 = S:2 3 =", "zero angle shows bare modulus"],
+  ["polar-fix0", "S:MODE 6 0 S:MODE down 3 2 MODE 2 3 + 4 ENG =", "Fix0 polar keeps decimal points"],
+  ["sci-factor-i", "MODE 2 2 EXP 3 ENG =", "i leaves the x10^ exponent slot"],
+  ["sci-factor-x", "2 EXP 3 A:X", "factor leaves the x10^ exponent slot"],
+  ["cmplx-sci-sum-i", "MODE 2 1 EXP 2 0 + 1 EXP 2 0 ENG =", "CMPLX sci sum one-line compression"],
+  ["cmplx-tiny-imag", "MODE 2 1 EXP NEG 2 0 + 2 EXP NEG 2 0 ENG =", "tiny components both display"],
+  ["polar-conv-neg-im", "MODE 2 3 - 4 ENG = S:2 3 =", "negative angle one line"],
+]) add(8, "cmplx-unary", id, keys, note);
 
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

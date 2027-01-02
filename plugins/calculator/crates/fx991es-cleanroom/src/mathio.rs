@@ -170,7 +170,6 @@ struct Parser {
     chars: Vec<(usize, char)>,
     pos: usize,
     end: usize,
-    sci_entry: bool,
     flat_slash: bool,
     depth: usize,
     /// MATRIX/VECTOR entry: `Abs(` is flat text, not bars.
@@ -234,7 +233,6 @@ impl Parser {
             chars: s.char_indices().collect(),
             pos: 0,
             end: s.len(),
-            sci_entry: false,
             flat_slash: false,
             depth: 0,
             flat_abs: false,
@@ -381,12 +379,13 @@ impl Parser {
                         exp: Box::new(exp),
                         op: b,
                     };
-                    // A result's imaginary unit follows the whole
-                    // scientific term (`4.0×10^0i`, black-box Sci
-                    // complex result); a typed entry's exponent
-                    // slot captures instead, so entry parsing
-                    // keeps the old shape.
-                    if !self.sci_entry && self.starts_atom() {
+                    // A following factor binds to the whole
+                    // scientific term, result or typed entry
+                    // (`4.0×10^0i`, `2×10^3X`, `2×10^3(4)`,
+                    // black-box): the ×10^ exponent is an
+                    // integer slot a factor leaves, unlike a
+                    // plain power exponent.
+                    if self.starts_atom() {
                         let right = self.parse_implicit();
                         left = row(vec![left, right]);
                     }
@@ -527,7 +526,8 @@ impl Parser {
             return Ast::PermComb { letter, span: (start, start + 3), between: false };
         }
         if !self.starts_atom()
-            && !(boxed && matches!(self.peek(), Some('-' | '−' | '+')))
+            && !((boxed || self.narrow_sign)
+                && matches!(self.peek(), Some('-' | '−' | '+')))
         {
             if boxed {
                 return self.placeholder();
@@ -1147,7 +1147,6 @@ fn parse_expr_entry(s: &str) -> Option<Ast> {
 
 fn parse_expr_entry_flat_abs(s: &str, flat_abs: bool) -> Option<Ast> {
     let mut parser = Parser::new(s);
-    parser.sci_entry = true;
     parser.flat_abs = flat_abs;
     parser.parse_top()
 }
@@ -1156,7 +1155,6 @@ fn parse_expr_entry_flat_abs(s: &str, flat_abs: bool) -> Option<Ast> {
 /// fraction key stays a flat slash (recorded prompt faces).
 fn parse_expr_prompt(s: &str) -> Option<Ast> {
     let mut parser = Parser::new(s);
-    parser.sci_entry = true;
     parser.flat_slash = true;
     parser.parse_top()
 }
@@ -1661,9 +1659,11 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                 text.chars().count() as i32
             };
             Layout {
-                // A lone unary minus is a 3-dot cell, not a full
-                // 5-dot one (`5+-3`, `--5` entry faces, black-box).
-                w: if text == "\u{E050}" { 3 } else if n == 0 { 0 } else { n * size.adv() - 1 },
+                // A narrow unary minus is a 3-dot glyph in a
+                // full 5-dot cell (same 6-dot advance as the
+                // binary minus, blank to its right): `5+-3`,
+                // `--5` entry faces, black-box.
+                w: if text == "\u{E050}" { 5 } else if n == 0 { 0 } else { n * size.adv() - 1 },
                 h: size.h(),
                 axis: size.axis(),
                 node: LNode::Text(text.clone(), size, *span),
