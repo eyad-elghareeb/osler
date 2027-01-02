@@ -34,13 +34,14 @@ import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import {
   CAPS, MY_CONTENT_SOURCE_UID, buildLaunchSpec, cleanFolderName, cleanText, compactOptions,
-  exportDocument, exportExceedsImportCaps, isDue, manualImageLimit, parseTagsInput,
-  poolIdsOf, validateImport, validateItem,
+  exportDocument, exportExceedsImportCaps, findFolderByName, isDue, manualImageLimit,
+  parseTagsInput, poolIdsOf, validateImport, validateItem, withImageText,
   type MyFolder, type MyImageRef, type MyItem, type MyQuestionType, type PendingItem,
 } from "./model";
 import {
   MyContentQuotaError, deleteMyFolder, deleteMyItem, importMyContent, listMyContent,
-  myImageBlobs, newId, putMyFolder, putMyItem, setMyContentEnabledFlag,
+  myImageBlobs, newId, putMyFolder, putMyItem, resolveOrCreateMyFolder,
+  setMyContentEnabledFlag,
   type MyContentLibrary,
 } from "./db";
 import { blobToDataUrl, storePendingImage, storePickedImage } from "./images";
@@ -393,8 +394,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     const name = cleanFolderName(newFolderName);
     setNewFolderName("");
     if (!name) return;
-    const existing = (library?.folders ?? [])
-      .find((f) => f.name.toLowerCase() === name.toLowerCase());
+    const existing = findFolderByName(library?.folders ?? [], name);
     if (existing) { setFolderFilter(existing.id); return; }
     if ((library?.folders.length ?? 0) >= CAPS.libraryFolders) {
       toast({ title: tr("myContent.failed"), variant: "destructive" });
@@ -832,6 +832,10 @@ interface DraftSub {
   explanation: string;
 }
 
+/** Folder-picker sentinel for "create a folder inline". Never a real
+ *  folder id (those are `folder-<uuid>`), and resolved to one on save. */
+const NEW_FOLDER_VALUE = "__new__";
+
 function ItemEditor({ item, kind, folders, onClose, onSaved }: {
   item: MyItem | null;
   kind: "question" | "article";
@@ -872,13 +876,16 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
       : [{ id: newId("sub"), images: [], stem: "", optionsText: "", correctText: "0", explanation: "" }],
   );
   const [folderId, setFolderId] = React.useState<string>(item?.folderId ?? "");
+  const [newFolderName, setNewFolderName] = React.useState("");
   const [tagsText, setTagsText] = React.useState((item?.tags ?? []).join(", "));
   const [difficulty, setDifficulty] = React.useState(item?.difficulty ? String(item.difficulty) : "");
   const [keptImages, setKeptImages] = React.useState<MyImageRef[]>(item?.images ?? []);
   const [keptExplanationImages, setKeptExplanationImages] = React.useState<MyImageRef[]>(
     item?.explanationImages ?? [],
   );
-  const [pickedFiles, setPickedFiles] = React.useState<File[]>([]);
+  const [pickedFiles, setPickedFiles] = React.useState<
+    Array<{ file: File; alt: string; caption: string }>
+  >([]);
   const [errors, setErrors] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
 
@@ -886,6 +893,12 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
     setBusy(true);
     setErrors([]);
     try {
+      // Inline new folder: a blank/invalid name refuses the save up
+      // front, before validation or any write, like the page field.
+      if (folderId === NEW_FOLDER_VALUE && !cleanFolderName(newFolderName)) {
+        setErrors([tr("myContent.err.folder")]);
+        return;
+      }
       const parseCorrect = (text: string) => text.split(/[,\s]+/).filter(Boolean).map(Number);
       // Blank option rows are placeholders: drop them AND remap the
       // correct indices, or a blank above the answer silently repoints
@@ -954,25 +967,39 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
       }
       const blobs = new Map<string, Blob>();
       const newRefs: MyImageRef[] = [];
-      for (const file of pickedFiles) {
-        const stored = await storePickedImage(file);
+      for (const picked of pickedFiles) {
+        const stored = await storePickedImage(picked.file);
         blobs.set(stored.ref.id, stored.blob);
-        newRefs.push(stored.ref);
+        newRefs.push(withImageText(stored.ref, picked.alt, picked.caption));
       }
+      // Resolve/create the inline folder only once the item itself is
+      // valid and its images stored, so a refused save creates nothing.
+      // A same-name folder (this tab or another) is reused, never twinned.
+      const resolvedFolderId = folderId === NEW_FOLDER_VALUE
+        ? (await resolveOrCreateMyFolder(newFolderName)).id
+        : folderId || null;
       const now = Date.now();
       const saved: MyItem = {
         ...pending,
         id: item?.id ?? newId(kind === "article" ? "art" : "q"),
-        folderId: folderId || null,
-        images: [...keptImages, ...newRefs],
-        // Explanation images arrive via import; manual edits keep them.
-        explanationImages: keptExplanationImages,
+        folderId: resolvedFolderId,
+        images: [
+          ...keptImages.map((image) => withImageText(image, image.alt, image.caption)),
+          ...newRefs,
+        ],
+        // Explanation images arrive via import; manual edits keep them
+        // (their alt/caption are editable below like any other image).
+        explanationImages: keptExplanationImages.map(
+          (image) => withImageText(image, image.alt, image.caption),
+        ),
         // Identity/images ride with the draft sub, so deleting a
         // sibling does not hand its progress/images to the next one.
         subs: pending.subs?.map((sub, i) => ({
           ...sub,
           id: subs[i]?.id ?? newId("sub"),
-          images: subs[i]?.images ?? [],
+          images: (subs[i]?.images ?? []).map(
+            (image) => withImageText(image, image.alt, image.caption),
+          ),
         })),
         createdAt: item?.createdAt ?? now,
         updatedAt: now,
@@ -998,6 +1025,33 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
       <span className="font-medium">{label}</span>
       {node}
     </label>
+  );
+
+  // Alt text + caption for one image (kept, explanation, sub-question
+  // or newly picked). Values ride in editor state and are cleaned by
+  // withImageText on save, exactly as import cleans them.
+  const imageTextFields = (
+    image: { alt?: string; caption?: string },
+    onChange: (patch: { alt?: string; caption?: string }) => void,
+  ) => (
+    <div className="grid gap-2 sm:grid-cols-2">
+      <Input
+        value={image.alt ?? ""}
+        dir="auto"
+        maxLength={CAPS.imageTextChars}
+        placeholder={tr("editor.imageAlt")}
+        aria-label={tr("editor.imageAlt")}
+        onChange={(e) => onChange({ alt: e.target.value })}
+      />
+      <Input
+        value={image.caption ?? ""}
+        dir="auto"
+        maxLength={CAPS.imageTextChars}
+        placeholder={tr("editor.imageCaption")}
+        aria-label={tr("editor.imageCaption")}
+        onChange={(e) => onChange({ caption: e.target.value })}
+      />
+    </div>
   );
 
   return (
@@ -1110,15 +1164,24 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, explanation: e.target.value } : s))} />
                   ))}
                   {sub.images.map((image) => (
-                    <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                      {image.alt || image.mime} · {formatBytes(image.bytes)}
-                      <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
-                        onClick={() => setSubs(subs.map((entry, j) => j === i
-                          ? { ...entry, images: entry.images.filter((img) => img.id !== image.id) }
-                          : entry))}>
-                        <X className="size-3.5" />
-                      </Button>
-                    </span>
+                    <div key={image.id} className="flex flex-col gap-1.5">
+                      <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                        {image.alt || image.mime} · {formatBytes(image.bytes)}
+                        <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
+                          onClick={() => setSubs(subs.map((entry, j) => j === i
+                            ? { ...entry, images: entry.images.filter((img) => img.id !== image.id) }
+                            : entry))}>
+                          <X className="size-3.5" />
+                        </Button>
+                      </span>
+                      {imageTextFields(image, (patch) => setSubs(subs.map((entry, j) => j === i
+                        ? {
+                          ...entry,
+                          images: entry.images.map((img) => img.id === image.id
+                            ? { ...img, ...patch } : img),
+                        }
+                        : entry)))}
+                    </div>
                   ))}
                   <Button size="sm" variant="ghost" className="self-start" disabled={subs.length <= 1}
                     onClick={() => setSubs(subs.filter((_, j) => j !== i))}>
@@ -1151,17 +1214,32 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
           ) : null}
           <div className="grid gap-3 sm:grid-cols-3">
             {field(tr("myContent.field.folder"), (
-              <select
-                value={folderId}
-                onChange={(e) => setFolderId(e.target.value)}
-                className="h-9 rounded-md border border-border bg-background px-2 text-sm"
-                aria-label={tr("myContent.field.folder")}
-              >
-                <option value="">{tr("myContent.noFolder")}</option>
-                {folders.map((folder) => (
-                  <option key={folder.id} value={folder.id}>{folder.name}</option>
-                ))}
-              </select>
+              <span className="flex flex-col gap-2">
+                <select
+                  value={folderId}
+                  onChange={(e) => setFolderId(e.target.value)}
+                  className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+                  aria-label={tr("myContent.field.folder")}
+                >
+                  <option value="">{tr("myContent.noFolder")}</option>
+                  {folders.map((folder) => (
+                    <option key={folder.id} value={folder.id}>{folder.name}</option>
+                  ))}
+                  <option value={NEW_FOLDER_VALUE}>{tr("myContent.newFolder")}</option>
+                </select>
+                {folderId === NEW_FOLDER_VALUE ? (
+                  <Input
+                    value={newFolderName}
+                    dir="auto"
+                    autoFocus
+                    maxLength={CAPS.folderChars}
+                    placeholder={tr("myContent.newFolder")}
+                    aria-label={tr("myContent.newFolder")}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+                  />
+                ) : null}
+              </span>
             ))}
             {field(tr("myContent.field.tags"), (
               <Input value={tagsText} onChange={(e) => setTagsText(e.target.value)} dir="auto" aria-label={tr("myContent.field.tags")} />
@@ -1178,47 +1256,67 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               </select>
             )) : null}
           </div>
-          {field(tr("myContent.field.images"), (
+          <div className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">{tr("myContent.field.images")}</span>
             <div className="flex flex-col gap-2">
               {keptImages.map((image) => (
-                <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                  {image.alt || image.mime} · {formatBytes(image.bytes)}
-                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
-                    onClick={() => setKeptImages(keptImages.filter((i) => i.id !== image.id))}>
-                    <X className="size-3.5" />
-                  </Button>
-                </span>
+                <div key={image.id} className="flex flex-col gap-1.5">
+                  <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                    {image.alt || image.mime} · {formatBytes(image.bytes)}
+                    <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
+                      onClick={() => setKeptImages(keptImages.filter((i) => i.id !== image.id))}>
+                      <X className="size-3.5" />
+                    </Button>
+                  </span>
+                  {imageTextFields(image, (patch) => setKeptImages(
+                    keptImages.map((i) => i.id === image.id ? { ...i, ...patch } : i),
+                  ))}
+                </div>
               ))}
               {keptExplanationImages.map((image) => (
-                <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                  {tr("myContent.explanationImage")} · {image.alt || image.mime} · {formatBytes(image.bytes)}
-                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
-                    onClick={() => setKeptExplanationImages(
-                      keptExplanationImages.filter((i) => i.id !== image.id),
-                    )}>
-                    <X className="size-3.5" />
-                  </Button>
-                </span>
+                <div key={image.id} className="flex flex-col gap-1.5">
+                  <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                    {tr("myContent.explanationImage")} · {image.alt || image.mime} · {formatBytes(image.bytes)}
+                    <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
+                      onClick={() => setKeptExplanationImages(
+                        keptExplanationImages.filter((i) => i.id !== image.id),
+                      )}>
+                      <X className="size-3.5" />
+                    </Button>
+                  </span>
+                  {imageTextFields(image, (patch) => setKeptExplanationImages(
+                    keptExplanationImages.map((i) => i.id === image.id ? { ...i, ...patch } : i),
+                  ))}
+                </div>
               ))}
-              {pickedFiles.map((file, i) => (
-                <span key={`${file.name}-${i}`} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                  <span dir="auto" className="max-w-56 truncate">{file.name}</span> · {formatBytes(file.size)}
-                  <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
-                    onClick={() => setPickedFiles(pickedFiles.filter((_, j) => j !== i))}>
-                    <X className="size-3.5" />
-                  </Button>
-                </span>
+              {pickedFiles.map((picked, i) => (
+                <div key={`${picked.file.name}-${i}`} className="flex flex-col gap-1.5">
+                  <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                    <span dir="auto" className="max-w-56 truncate">{picked.file.name}</span>
+                    {" · "}{formatBytes(picked.file.size)}
+                    <Button size="iconSm" variant="ghost" className="osler-touch-target" aria-label={tr("myContent.removeImage")}
+                      onClick={() => setPickedFiles(pickedFiles.filter((_, j) => j !== i))}>
+                      <X className="size-3.5" />
+                    </Button>
+                  </span>
+                  {imageTextFields(picked, (patch) => setPickedFiles(
+                    pickedFiles.map((entry, j) => j === i ? { ...entry, ...patch } : entry),
+                  ))}
+                </div>
               ))}
               <Input
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/gif"
                 multiple
                 aria-label={tr("myContent.field.images")}
-                onChange={(e) => setPickedFiles((prev) => [...prev, ...(e.target.files ?? [])])}
+                onChange={(e) => setPickedFiles((prev) => [
+                  ...prev,
+                  ...[...(e.target.files ?? [])].map((file) => ({ file, alt: "", caption: "" })),
+                ])}
               />
               <span className="text-xs text-muted-foreground">{tr("myContent.imagesHint")}</span>
             </div>
-          ))}
+          </div>
           {errors.length ? (
             <ul className="list-disc space-y-1 ps-5 text-sm text-destructive">
               {errors.map((error, i) => <li key={i} dir="auto">{localizeError(error, lang, tr)}</li>)}

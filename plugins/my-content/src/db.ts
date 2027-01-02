@@ -24,7 +24,7 @@ import {
 } from "@/lib/osler/local";
 import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import {
-  CAPS, MY_CONTENT_CHANGED_EVENT, cleanFolderName, itemBytes,
+  CAPS, MY_CONTENT_CHANGED_EVENT, cleanFolderName, findFolderByName, itemBytes,
   scrubbedSearchRecents,
   type MyFolder, type MyImageRef, type MyItem, type MyQuestionType, type MySubQuestion,
 } from "./model";
@@ -552,6 +552,46 @@ export async function putMyFolder(folder: MyFolder): Promise<void> {
     tx.objectStore("meta").put({ ...meta, generation: meta.generation + 1 });
   });
   dispatchChanged();
+}
+
+/**
+ * Resolve a folder by name for the editor's inline "new folder"
+ * option, creating it when absent. The twin check and the folder cap
+ * run inside the transaction against the library as it is now, so a
+ * same-name folder created in another tab is reused (never twinned)
+ * and the caller always gets the real folder to file the item under —
+ * putMyFolder alone cannot promise that, since creating an existing
+ * name there is a silent no-op under the caller's invented id.
+ */
+export async function resolveOrCreateMyFolder(nameInput: string): Promise<MyFolder> {
+  const name = cleanFolderName(nameInput);
+  if (!name) throw new Error("folder name is required");
+  const holder: { folder: MyFolder | null; created: boolean } = {
+    folder: null, created: false,
+  };
+  await transact(["folders", "meta"], "readwrite", async (tx) => {
+    const folders = tx.objectStore("folders");
+    const all = await request(folders.getAll()) as MyFolder[];
+    const existing = findFolderByName(Array.isArray(all) ? all : [], name);
+    if (existing) {
+      holder.folder = existing;
+      return;
+    }
+    if ((Array.isArray(all) ? all.length : 0) >= CAPS.libraryFolders) {
+      throw new MyContentQuotaError(
+        `My Content is limited to ${CAPS.libraryFolders} folders on this device`,
+      );
+    }
+    const now = Date.now();
+    holder.folder = { id: newId("folder"), name, createdAt: now, updatedAt: now };
+    holder.created = true;
+    folders.put(holder.folder);
+    const meta = await readMeta(tx);
+    tx.objectStore("meta").put({ ...meta, generation: meta.generation + 1 });
+  });
+  if (holder.created) dispatchChanged();
+  if (!holder.folder) throw new Error("folder could not be created");
+  return holder.folder;
 }
 
 /** Delete a folder; its items become unfiled in the same transaction. */

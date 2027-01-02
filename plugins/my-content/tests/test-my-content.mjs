@@ -10,7 +10,7 @@
  * mismatched/oversized-pixel images, HTML); reads: the page header
  * stacks its actions on phones.
  */
-const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic and native-content conversion for the inputs asserted below; reads: the page header stacks its actions on phones, folder deletion confirms, errors localize, tap targets and stable sub keys";
+const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic, native-content conversion, folder-name identity and image alt/caption cleaning for the inputs asserted below; reads: the page header stacks its actions on phones, folder deletion confirms, errors localize, tap targets, stable sub keys, inline editor folder creation and editable image text";
 import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -571,6 +571,57 @@ ok(polishSource.includes("shownItems") && polishSource.includes("myContent.showM
   "library renders a page of cards with show-more, not every card");
 ok(polishSource.includes("progressById"),
   "card progress is computed once per library load, not per count");
+
+/* ── Editor polish (#1213): inline folder identity + image text ────── */
+// One identity rule for page field, import and the editor's inline
+// new-folder option: cleaned name, case-insensitively.
+const folderList = [
+  { id: "f1", name: "Cardiology", createdAt: 1, updatedAt: 1 },
+  { id: "f2", name: "  Neuro   Notes ", createdAt: 1, updatedAt: 1 },
+];
+eq(M.findFolderByName(folderList, " cardiology ")?.id, "f1",
+  "inline folder reuses a case/space twin instead of creating one");
+eq(M.findFolderByName(folderList, "neuro notes")?.id, "f2",
+  "stored folder names match after the same cleaning");
+eq(M.findFolderByName(folderList, "Renal"), null, "unknown folder name creates");
+eq(M.findFolderByName(folderList, "   "), null, "blank folder name resolves to nothing");
+eq(M.findFolderByName(folderList, "<b></b>"), null,
+  "markup-only folder name resolves to nothing");
+// Alt/caption editing cleans exactly like import: destinations and
+// HTML out, cap applied, blank means absent, identity untouched.
+const ref = { id: "i1", mime: "image/png", bytes: 42, alt: "old", caption: "old" };
+const edited = M.withImageText(ref, "ECG [x](https://evil.example)", "<b>Lead</b> II");
+eq(edited.alt, "ECG x", "edited alt strips markdown destinations");
+eq(edited.caption, "Lead II", "edited caption strips HTML");
+eq(edited.id, "i1", "image identity survives text edit");
+eq(edited.bytes, 42, "image bytes survive text edit");
+const cleared = M.withImageText(ref, "  ", "");
+ok(!("alt" in cleared) && !("caption" in cleared),
+  "blanked alt/caption are omitted, not stored empty");
+eq(M.cleanImageText("a".repeat(M.CAPS.imageTextChars + 50)).length,
+  M.CAPS.imageTextChars, "image text cap is the shared CAPS value");
+// Edited text round-trips through export/import like imported text.
+const textDoc = M.exportDocument([], [{
+  id: "a1", kind: "article", title: "T", stem: "T", body: "Body",
+  folderId: null, tags: [], createdAt: 1, updatedAt: 1, explanationImages: [],
+  images: [{ ...edited }],
+}], () => pngDataUrl);
+eq(textDoc.articles[0].images[0].alt, "ECG x", "edited alt exports");
+eq(textDoc.articles[0].images[0].caption, "Lead II", "edited caption exports");
+const textRoundTrip = M.validateImport(textDoc);
+ok(textRoundTrip.ok, `edited-text backup refused: ${textRoundTrip.errors.join("; ")}`);
+eq(textRoundTrip.items[0].images[0].caption, "Lead II",
+  "edited caption survives export/import round-trip");
+// Structural seams: the editor offers the inline option, resolves it
+// through the atomic db helper, and every image list is text-editable.
+ok(polishSource.includes("NEW_FOLDER_VALUE")
+  && polishSource.includes("resolveOrCreateMyFolder(newFolderName)"),
+  "editor creates a folder inline through the atomic resolver");
+ok((polishSource.match(/imageTextFields\(/g) ?? []).length >= 4,
+  "kept, explanation, sub-question and picked images all edit alt/caption");
+ok(dbSource.includes("export async function resolveOrCreateMyFolder")
+  && dbSource.includes("findFolderByName(Array.isArray(all)"),
+  "folder resolution checks twins inside the transaction");
 
 if (failures.length) {
   console.error(`test-my-content: ${failures.length} failure(s)`);

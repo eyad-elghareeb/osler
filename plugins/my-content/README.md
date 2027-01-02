@@ -36,7 +36,10 @@ from Settings → Plugins.
   manually or imported from JSON.
 - Articles: Markdown text with images, read in the plugin section.
 - Folders and tags for organisation; global search finds your items
-  while the plugin is enabled.
+  while the plugin is enabled. The manual editor can create a folder
+  inline (a same-name folder is reused, case-insensitively), and every
+  image's alt text and caption are editable there — imported, kept,
+  explanation, sub-question and newly picked images alike.
 - Images: PNG, JPEG, WebP or GIF (up to 4 per image list — item,
   explanation, or sub-question — 5 MB each). They
   are decoded and re-encoded on the device (metadata stripped, animated
