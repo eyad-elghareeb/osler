@@ -315,7 +315,7 @@ export function validateContent(contentType: string, parsed: any): string[] {
         // Parse, do not prefix-match: `startsWith("http")` admits
         // `http:…` / `httpx://…`, which are not stream addresses.
         let streamOk = false;
-        if (typeof v.source.url === "string" && v.source.url === v.source.url.trim()) {
+        if (typeof v.source.url === "string" && /^https?:\/\//i.test(v.source.url) && v.source.url === v.source.url.trim()) {
           try {
             const parsed = new URL(v.source.url);
             streamOk = (parsed.protocol === "http:" || parsed.protocol === "https:") && !!parsed.hostname;

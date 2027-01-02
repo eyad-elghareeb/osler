@@ -68,7 +68,7 @@ export function isYouTubeVideoId(value: unknown): value is string {
  *  URL as authored (signed query strings must survive verbatim), or
  *  null. */
 export function safeVideoStreamUrl(value: unknown): string | null {
-  if (typeof value !== "string" || !value || value !== value.trim()) return null;
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value) || value !== value.trim()) return null;
   try {
     const url = new URL(value);
     if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) return null;
