@@ -1154,6 +1154,8 @@ export const enAdmin = {
     "admin.review.publishAll": "Publish all",
     "admin.review.discardAll": "Discard all",
     "admin.review.confirmBulkReject": "Reject {n} submission(s)?",
+    "admin.review.confirmApproveAllTitle": "Approve all {n} submission(s)?",
+    "admin.review.confirmApproveAllBody": "Every pending submission will be approved and published for students, including ones you have not opened.",
     "admin.review.confirmStagedPublishTitle": "Publish staged files?",
     "admin.review.confirmStagedPublishBody": "{files} file(s) in {folders} folder(s) will go live for students.",
     "admin.review.confirmStagedDiscardTitle": "Discard staged files?",
