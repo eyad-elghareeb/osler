@@ -114,6 +114,11 @@ describe("immediate release waits for the sitting to finish", () => {
     await makeExam(examId);
     const aAttempt = await start(`r3-a-${suffix}`, examId);
     const bAttempt = await start(`r3-b-${suffix}`, examId);
+    // The sitting's window has ended (round 5: immediate release also
+    // waits until no new attempt can start); only the in-progress
+    // attempt still holds the release.
+    await env.EXAMS_DB.prepare("UPDATE exams SET available_until = ? WHERE id = ?")
+      .bind(Date.now() - 1000, examId).run();
 
     const submitted = await student(`r3-a-${suffix}`, "POST", `/v1/exams/${examId}/attempts/${aAttempt}/submit`, { answers: { q1: 1 } });
     expect(submitted?.status).toBe(200);
@@ -142,6 +147,8 @@ describe("immediate release waits for the sitting to finish", () => {
     const aAttempt = await start(`r3-a-${suffix}`, examId);
     const bAttempt = await start(`r3-b-${suffix}`, examId);
     const cAttempt = await start(`r3-c-${suffix}`, examId);
+    await env.EXAMS_DB.prepare("UPDATE exams SET available_until = ? WHERE id = ?")
+      .bind(Date.now() - 1000, examId).run();
 
     // A leaves the written blank: fully auto-graded. B writes: pending.
     await student(`r3-a-${suffix}`, "POST", `/v1/exams/${examId}/attempts/${aAttempt}/submit`, { answers: { q1: 1 } });

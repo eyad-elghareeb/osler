@@ -760,14 +760,15 @@ describe("runPushCron fan-out pagination and resume", () => {
     expect(statuses.results.map((r: any) => `${r.id}:${r.status}`))
       .toEqual(["e-still-open:active", "e-swept-1:closed", "e-swept-2:closed"]);
     // Idle: nothing left to close, so no push statement at all, and
-    // the whole exam sweep is its usual three statements (the folded
-    // open/close UPDATE, release SELECT, expired-attempts SELECT) —
+    // the whole exam sweep is its usual four statements (the folded
+    // open/close UPDATE, scheduled-release SELECT, round-5
+    // immediate-release SELECT, expired-attempts SELECT) —
     // the RETURNING drop adds nothing when nothing closes.
     pushStatements = 0;
     totalStatements = 0;
     await sweepExpiredExamAttempts(sweepEnv);
     expect(pushStatements).toBe(0);
-    expect(totalStatements).toBe(3);
+    expect(totalStatements).toBe(4);
   }, 30_000);
 });
 

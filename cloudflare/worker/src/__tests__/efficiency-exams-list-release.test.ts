@@ -190,9 +190,9 @@ describe("grading import release check folds its reads", () => {
     for (let i = 0; i < 21; i++) {
       inserts.push(env.EXAMS_DB.prepare(
         `INSERT INTO exams (id, content_id, title, duration_minutes, status, created_by, created_at, updated_at,
-           release_policy, show_answers, notify_email)
-         VALUES (?, ?, ?, 30, 'active', ?, ?, ?, ?, 'score_only', 0)`,
-      ).bind(`exam-${suffix}-g${i}`, contentId, `Grading ${i}`, adminId, now + i, now + i, i === 20 ? "manual" : "immediate"));
+           release_policy, show_answers, notify_email, available_until)
+         VALUES (?, ?, ?, 30, 'active', ?, ?, ?, ?, 'score_only', 0, ?)`,
+      ).bind(`exam-${suffix}-g${i}`, contentId, `Grading ${i}`, adminId, now + i, now + i, i === 20 ? "manual" : "immediate", now - 1000));
       inserts.push(env.EXAMS_DB.prepare(
         `INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at,
            submitted_at, answers, answers_compressed, question_results, question_results_compressed,
@@ -231,9 +231,10 @@ describe("grading import release check folds its reads", () => {
     const freshReads = seen.filter((s) => /FROM exams WHERE id IN/.test(s.sql));
     expect(freshReads).toHaveLength(1);
     expect(freshReads[0].binds).toBe(21);
-    // No separate pending count at all: the settled guard (no in-progress
-    // attempt, no pending written grade) rides each immediate exam's
-    // release flip, so the check and the flip decide atomically. One
+    // No separate pending count at all: the settled guard (window ended,
+    // no in-progress attempt, no pending written grade) rides each
+    // immediate exam's release flip, so the check and the flip decide
+    // atomically. One
     // guarded flip per immediate exam; the manual exam never flips here.
     const pendingReads = seen.filter((s) => /grading_status = 'pending'/.test(s.sql) && /exam_id IN/.test(s.sql));
     expect(pendingReads).toHaveLength(0);

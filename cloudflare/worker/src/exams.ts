@@ -1629,12 +1629,20 @@ async function releaseExamInternal(
   // onlyWhenSettled (the immediate policy) additionally refuses the flip
   // while any attempt is still in progress or awaiting written grading,
   // decided inside the same statement so a classmate's start/submit racing
-  // the flip cannot slip past a count read a moment earlier.
+  // the flip cannot slip past a count read a moment earlier. It also
+  // refuses while a NEW attempt can still start (the exam is active and
+  // its window has not ended): the first settled submit used to release
+  // the full answer key into a still-open sitting, so that student could
+  // retake with the key read, or hand it to a classmate who had not
+  // started yet. The start door's own guard (released_at IS NULL, in its
+  // INSERT) closes the boundary race from the other side.
   const settledGuard = opts.onlyWhenSettled
-    ? ` AND NOT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = exams.id
+    ? ` AND (status = 'closed' OR (status = 'active' AND available_until IS NOT NULL AND available_until < ?))
+        AND NOT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = exams.id
           AND (status = 'in_progress' OR grading_status = 'pending'))`
     : "";
-  const flip = await examDb(ctx.env).prepare(`UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL AND status != 'converted'${settledGuard}`).bind(t, t, exam.id).run<any>();
+  const flip = await examDb(ctx.env).prepare(`UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL AND status != 'converted'${settledGuard}`)
+    .bind(t, t, exam.id, ...(opts.onlyWhenSettled ? [t] : [])).run<any>();
   // Only the release that won the flip proceeds: a manual release racing the
   // scheduled sweep (or another admin) must not double-send the email burst.
   if (Number((flip as any)?.meta?.changes ?? 0) === 0) return false;
@@ -1652,11 +1660,14 @@ async function releaseExamInternal(
  * student the full answer key (show_answers=full) while classmates were
  * still writing, emailed the whole hall mid-exam, and a mixed pack's
  * blank-written submit released scores while other written answers still
- * awaited a grade. The written-grading paths already held this line for
- * pending grades; every immediate path now goes through here, and the last
- * attempt to settle (submit, sweep, or final written grade) flips it.
- * A manual/scheduled release is the admin's explicit decision and is not
- * gated by this.
+ * awaited a grade. Waiting only for attempts already in progress still
+ * released the key into a window where a retake or a late start could
+ * sit with it, so the flip also waits until no new attempt can start
+ * (window ended or exam closed). Every immediate path goes through
+ * here: the last attempt to settle (submit, sweep, or final written
+ * grade), the admin close, a config edit that ends the window, and the
+ * cron sweep once the window passes. A manual/scheduled release is the
+ * admin's explicit decision and is not gated by this.
  */
 async function maybeReleaseImmediateExam(ctx: ExamRouteCtx, exam: any): Promise<boolean> {
   if (!exam || exam.released_at != null || exam.release_policy !== "immediate") return false;
@@ -1978,8 +1989,13 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
       }
     }
 
-    // Only NEW attempts are gated on the exam's state and window.
-    if (exam.status !== "active") return json({ error: "This exam is not accepting attempts", code: "exam_closed" }, 403, origin, log);
+    // Only NEW attempts are gated on the exam's state and window. A
+    // released exam accepts none either: the answer key is out, so a
+    // fresh sitting (a retake, a late start after a manual release, a
+    // window an edit extended past the release) would be sat with it.
+    // Resuming an attempt started before the release stays allowed
+    // above — that student is already mid-paper.
+    if (exam.status !== "active" || exam.released_at != null) return json({ error: "This exam is not accepting attempts", code: "exam_closed" }, 403, origin, log);
     if (exam.available_from != null && t < Number(exam.available_from)) return json({ error: "This exam has not opened yet", code: "exam_not_open" }, 403, origin, log);
     if (exam.available_until != null && t > Number(exam.available_until)) return json({ error: "This exam window has closed", code: "exam_window_closed" }, 403, origin, log);
 
@@ -2013,8 +2029,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     // while another attempt started AND submitted landed a second attempt
     // against a spent single-attempt policy (and, the same shape, past a
     // close/convert/window-end that landed in the gap). The exam's live
-    // status, window, cohort/semester scope and the cap are therefore
-    // re-decided inside the one statement that writes, and
+    // status, release state, window, cohort/semester scope and the cap
+    // are therefore re-decided inside the one statement that writes, and
     // attempt_number is counted there too — an admin moving the exam
     // to a sibling semester in the gap must not let this start land.
     const attemptCap = exam.attempts_policy === "single" ? 1 : maxAttempts;
@@ -2028,7 +2044,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
            (SELECT COUNT(*) FROM exam_attempts WHERE exam_id = e.id AND user_id = ? AND status != 'abandoned') + 1,
            'in_progress', ?, ?, ?, ?, ?
          FROM exams e
-         WHERE e.id = ? AND e.status = 'active'
+         WHERE e.id = ? AND e.status = 'active' AND e.released_at IS NULL
            AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ?
            AND (e.semester_id IS NULL OR trim(e.semester_id) = '' OR e.semester_id = ?)
            AND (e.available_from IS NULL OR e.available_from <= ?)
@@ -2490,6 +2506,26 @@ async function sweepScheduledReleases(env: ExamEnv): Promise<void> {
         await releaseExamInternal(cronCtx(env), exam);
       } catch (e) {
         console.error("exam scheduled release failed", exam.id, e);
+      }
+    }
+    // Immediate exams whose window ended (or that an admin closed) with
+    // every attempt already settled have no submit/grade left to flip
+    // them — this pass is that trigger. The settled/window guard rides
+    // the flip statement itself, so an attempt still in progress or a
+    // window an admin just extended refuses here and flips on whichever
+    // settle/close comes last instead.
+    const immediate = await db.prepare(
+      `SELECT * FROM exams
+       WHERE release_policy = 'immediate' AND released_at IS NULL AND status != 'converted'
+         AND (status = 'closed' OR (status = 'active' AND available_until IS NOT NULL AND available_until < ?))
+       ORDER BY updated_at ASC
+       LIMIT 20`
+    ).bind(t).all<any>();
+    for (const exam of immediate.results ?? []) {
+      try {
+        await maybeReleaseImmediateExam(cronCtx(env), exam);
+      } catch (e) {
+        console.error("exam immediate release failed", exam.id, e);
       }
     }
   } catch (e) {
@@ -3150,7 +3186,8 @@ export function parseExamConfig(body: any): { ok: true; values: Record<string, u
   const releasePolicy = body.releasePolicy === "immediate" ? "immediate" : body.releasePolicy === "manual" ? "manual" : null;
   if (!releasePolicy) return { ok: false, error: "releasePolicy must be 'immediate' or 'manual'" };
   // Scheduled release: only meaningful alongside the manual policy — an
-  // immediate exam releases itself the moment grading finishes.
+  // immediate exam releases itself once the sitting ends and grading
+  // has settled (see maybeReleaseImmediateExam).
   let releaseAt: number | null = null;
   if (body.releaseAt != null) {
     releaseAt = stamp(body.releaseAt);
@@ -3973,7 +4010,15 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
         await syncExamPublished(env, { examId, title, cohortId: cohort.value, semesterId: exam.semester_id ?? null, availableFrom: config.values.availableFrom as number | null });
       }
     }
-    const updated = await getExam(ctx, examId);
+    let updated = await getExam(ctx, examId);
+    // An edit can be the transition that ends the sitting — the window
+    // moved into the past, or the policy switched to immediate on an
+    // already-closed exam — so it carries the same release check the
+    // close route does. The flip's own guards refuse while a new
+    // attempt can still start or one is still settling.
+    if (!onlyFolder && await maybeReleaseImmediateExam(ctx, updated)) {
+      updated = await getExam(ctx, examId);
+    }
     return json({ exam: adminExamPublic(updated, null) }, 200, origin, log);
   }
 
@@ -3988,6 +4033,10 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const closed = await examDb(env).prepare("UPDATE exams SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ? AND status != 'converted'").bind(ctx.now(), ctx.now(), examId).run<any>();
     if (Number((closed as any)?.meta?.changes ?? 0) === 0) return json({ error: "This exam was already converted — it cannot be closed", code: "already_converted" }, 409, origin, log);
     await dropExamPublished(env, examId);
+    // Closing is what ends an immediate exam's sitting when its window
+    // has no end: if every attempt already settled, the grades open
+    // now; an attempt still in progress flips it on submit instead.
+    await maybeReleaseImmediateExam(ctx, { ...exam, status: "closed" });
     await ctx.auditLog(env, session.user.id, "exam_close", examId, { title: exam.title }, log);
     return json({ ok: true }, 200, origin, log);
   }

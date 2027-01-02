@@ -290,6 +290,10 @@ export function ExamFormFields({
         </div>
       </div>
 
+      {form.releasePolicy === "immediate" && (
+        <p className="text-2xs leading-relaxed text-muted-foreground">{t("admin.exams.releaseImmediateHint")}</p>
+      )}
+
       {form.releasePolicy === "manual" && (
         <div className="grid gap-1.5">
           <Label className="text-xs">{t("admin.exams.fieldReleaseAt")}</Label>
