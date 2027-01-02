@@ -519,6 +519,8 @@ export const enAdmin = {
     "admin.staff.granted": "Staff grant saved",
     "admin.staff.revoked": "Staff grant revoked",
     "admin.staff.revoke": "Revoke",
+    "admin.staff.revokeConfirmTitle": "Revoke this staff grant?",
+    "admin.staff.revokeConfirmDesc": "{name} loses this staff access immediately. You can grant it again later.",
     "admin.staff.empty": "No batch staff yet. Grant the first one above.",
     "admin.staff.global": "Global",
     "admin.staff.yourScope": "Your scope: {scope}",
