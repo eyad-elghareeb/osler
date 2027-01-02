@@ -7,7 +7,6 @@ import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
 import { useCohortWorkspace } from "@/components/osler/admin/cohort-workspace";
 import { WorkspaceOverview } from "@/components/osler/admin/workspace-overview";
 import { RouteReady } from "@/components/osler/route-ready";
-import { FadeIn } from "@/components/osler/motion-primitives";
 
 /**
  * The batch workspace overview — this batch only. Instance-wide
@@ -25,13 +24,9 @@ export default function AdminDashboardPage() {
       <RouteReady />
       <AdminPageFrame
         title={t("admin.workspace.overviewTitle", { cohort: batch })}
-        subtitle={t("admin.workspace.overviewSubtitle", { cohort: batch })}
         inlineIcon={LayoutDashboard}
-        breadcrumbs={[{ label: t("admin.workspace.overview") }]}
       >
-        <FadeIn y={8}>
-          <WorkspaceOverview />
-        </FadeIn>
+        <WorkspaceOverview />
       </AdminPageFrame>
     </AdminRouteGuard>
   );

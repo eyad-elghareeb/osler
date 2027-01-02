@@ -8,7 +8,6 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useAdminIdentityOptional } from "@/components/osler/admin/admin-context";
 import { shouldAutoPrime } from "@/components/osler/admin/opt-in-policy";
-import { EmptyState } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 
@@ -65,17 +64,26 @@ export function markSessionAutoLoad(): void {
   writeSession(SESSION_ROUTES_KEY, JSON.stringify([...routes]));
 }
 
-export function OptInBlock({ icon, title, description, busy = false, failed = false, onAction }: OptInBlockProps) {
+export function OptInBlock({ icon: Icon, title, description, busy = false, failed = false, onAction }: OptInBlockProps) {
   const { t } = useI18n();
+  // Compact inline gate, not a full empty-state poster: on a free instance
+  // several deferred sections stack on one page (analytics has five), and
+  // py-16 posters pushed the actual work below the fold. One row — what
+  // will load, why it is deferred, the button — keeps every section's
+  // cost decision visible without eating the viewport.
   return (
-    <EmptyState
-      icon={icon}
-      title={title}
-      description={failed ? t("admin.onDemand.failed") : description ?? t("admin.onDemand.hint")}
-      actions={
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-card px-3.5 py-2.5">
+      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="min-w-0 flex-1 basis-48">
+        <div className="truncate text-sm font-medium">{title}</div>
+        <div className="truncate text-xs text-muted-foreground" title={failed ? t("admin.onDemand.failed") : description ?? t("admin.onDemand.hint")}>
+          {failed ? t("admin.onDemand.failed") : description ?? t("admin.onDemand.hint")}
+        </div>
+      </div>
         <Button
           variant="outline"
-          size="lg"
+          size="sm"
+          className="min-h-11 shrink-0 sm:min-h-9"
           disabled={busy}
           onClick={() => {
             if (busy) return;
@@ -91,8 +99,7 @@ export function OptInBlock({ icon, title, description, busy = false, failed = fa
           {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
           {failed ? t("admin.onDemand.retry") : t("admin.onDemand.load")}
         </Button>
-      }
-    />
+    </div>
   );
 }
 
