@@ -10,7 +10,7 @@
  * mismatched/oversized-pixel images, HTML); reads: the page header
  * stacks its actions on phones.
  */
-const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic and native-content conversion for the inputs asserted below; reads: the page header stacks its actions on phones";
+const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic and native-content conversion for the inputs asserted below; reads: the page header stacks its actions on phones, folder deletion confirms, errors localize, tap targets and stable sub keys";
 import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -533,6 +533,20 @@ eq(articleRoundTrip.items[0].explanationImages.length, 0, "article explanation i
 // 2027-01-02): the header must stack actions below the title there.
 ok(read("plugins/my-content/src/page.tsx").includes("stackActions"),
   "page header stacks actions on phones");
+
+// Folder deletion is destructive-adjacent (items unfile): it confirms
+// first like item deletion, never fires from the chip's X directly.
+// Editor save errors localize like import errors, and the small
+// chip/icon controls carry the coarse-pointer tap target.
+const pageSource = read("plugins/my-content/src/page.tsx");
+ok(pageSource.includes("confirmDeleteFolder") && pageSource.includes("myContent.deleteFolderHint"),
+  "folder deletion confirms before unfiling its items");
+ok((pageSource.match(/localizeError\(error\.message/g) ?? []).length >= 2,
+  "import and editor errors both localize, never raw English in Arabic UI");
+ok((pageSource.match(/osler-touch-target/g) ?? []).length >= 5,
+  "tag chips and compact icon buttons carry 44px coarse tap targets");
+ok(pageSource.includes("key={sub.id}"),
+  "editor sub cards key by stable sub id, not position");
 
 if (failures.length) {
   console.error(`test-my-content: ${failures.length} failure(s)`);

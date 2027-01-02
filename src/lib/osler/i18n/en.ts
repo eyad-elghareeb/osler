@@ -3384,6 +3384,8 @@ export const en = {
     "myContent.edit": "Edit",
     "myContent.delete": "Delete",
     "myContent.deleteNamed": "Delete {name}",
+    "myContent.deleteFolderTitle": "Delete this folder?",
+    "myContent.deleteFolderHint": "“{name}” will be removed. Its {n} item(s) stay on this device, unfiled.",
     "myContent.deleteTitle": "Delete this item?",
     "myContent.deleteHint": "“{name}” and its images will be removed from this device. This cannot be undone.",
     "myContent.due": "Due",
