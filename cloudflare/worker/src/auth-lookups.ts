@@ -60,8 +60,9 @@ export async function spendOauthState(
  * for the spend that follows session issuance. One JOIN statement; a
  * missing, spent or expired ticket and a deleted user all answer
  * null, exactly the refusals the two reads produced. The ticket is
- * NOT spent here — issuance still happens first, so a transient
- * failure leaves the ticket retryable.
+ * NOT spent here — the caller CAS-spends it before minting (and
+ * un-spends on a mint failure, so a transient failure stays
+ * retryable).
  */
 export async function readHandoffUser(
   db: D1Database,

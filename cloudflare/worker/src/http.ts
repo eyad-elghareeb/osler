@@ -383,8 +383,22 @@ export function originConfigError(env: Env, request: Request): string | null {
   return null;
 }
 export function clientIp(request: Request): string {
-  return request.headers.get("CF-Connecting-IP")
-    || request.headers.get("X-Real-IP")
+  // Cloudflare sets CF-Connecting-IP itself and overwrites any value a
+  // caller sends, so it is the one forwarding header that can name the
+  // rate-limit / login-lockout identity on a public host. X-Real-IP and
+  // X-Forwarded-For are caller-writable there: trusting them when the
+  // CF header was absent let a caller rotate its apparent address per
+  // request and walk around every per-IP bucket and the D1 lockout.
+  // They are honoured only for a loopback request host (`wrangler dev`
+  // and local tests, where no CF edge stamps the header); a public
+  // request with no CF header shares the fallback bucket instead.
+  const cf = request.headers.get("CF-Connecting-IP");
+  if (cf) return cf;
+  let host = "";
+  try { host = new URL(request.url).hostname.toLowerCase(); } catch { /* unparseable: not loopback */ }
+  const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost");
+  if (!loopback) return "0.0.0.0";
+  return request.headers.get("X-Real-IP")
     || request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim()
     || "0.0.0.0";
 }
